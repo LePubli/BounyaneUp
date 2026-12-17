@@ -4,3 +4,7 @@ test/data/
 test/jar
 test/server.log
 *.log
+
+mobile/node_modules/
+mobile/android/
+mobile/package-lock.json

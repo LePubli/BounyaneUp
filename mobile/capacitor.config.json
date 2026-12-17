@@ -1,0 +1,14 @@
+{
+  "appId": "fr.lepublicitaire.coursstudio",
+  "appName": "Cours Studio",
+  "webDir": "www",
+  "backgroundColor": "#070a0c",
+  "server": {
+    "url": "https://cours.le-publicitaire.fr",
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

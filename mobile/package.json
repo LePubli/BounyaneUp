@@ -1,0 +1,11 @@
+{
+  "name": "cours-studio-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Coque Android de Cours Studio : ouvre l'appli hébergée sur ton serveur.",
+  "dependencies": {
+    "@capacitor/android": "^6.1.0",
+    "@capacitor/cli": "^6.1.0",
+    "@capacitor/core": "^6.1.0"
+  }
+}

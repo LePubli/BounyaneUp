@@ -2,6 +2,7 @@
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
+const canTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
 /* ============================== helpers ============================== */
 function h(tag, props, ...kids) {
@@ -33,6 +34,7 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   logout: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+  list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
   logo: '<path d="M4 14c2.5-7 5-7 6 0s3.5 7 6-1.5c.8-2.5 2-3.5 4-3.5" />'
 };
@@ -98,7 +100,7 @@ function parseHash() {
 }
 function go(hash) { if (location.hash === hash) { onRoute(); } else location.hash = hash; }
 async function onRoute() {
-  parseHash(); quiz = null; $('#side').classList.remove('open');
+  parseHash(); quiz = null; toggleDrawer(false);
   if (route.name === 'home' && courses.size) { return go('#/c/' + sorted()[0].id); }
   if (route.name === 'course') {
     if (!courses.has(route.id)) { if (courses.size) return go('#/c/' + sorted()[0].id); route = { name: 'home' }; }
@@ -344,8 +346,35 @@ async function newCourse(source) {
 let saveTimers = {};
 function patchSoon(id, body) { clearTimeout(saveTimers[id + Object.keys(body)[0]]); saveTimers[id + Object.keys(body)[0]] = setTimeout(() => api('/api/courses/' + id, { method: 'PATCH', body }).catch(e => flash(e.message)), 600); }
 
+/* ============================== navigation mobile ============================== */
+function toggleDrawer(force) {
+  const side = $('#side'), open = typeof force === 'boolean' ? force : !side.classList.contains('open');
+  side.classList.toggle('open', open); const sc = $('#scrim'); if (sc) sc.classList.toggle('on', open);
+  renderBottom();
+}
+function closeSheet() { const sh = $('#sheet'); if (sh) { sh.hidden = true; sh.replaceChildren(); } }
+function openSheet() {
+  const sh = $('#sheet'); if (!sh) return; sh.hidden = false; toggleDrawer(false);
+  const opt = (ic, title, sub, fn, main) => h('button', { class: 'sheetopt' + (main ? ' main' : ''), onclick: () => { closeSheet(); fn(); } }, h('span', { class: 'ic' }, icon(ic, 24)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
+  sh.replaceChildren(h('div', { class: 'sheetbg', onclick: closeSheet }), h('div', { class: 'sheetbox' }, h('div', { class: 'grab' }), h('h3', {}, 'Nouveau cours'),
+    opt('mic', 'Avec audio ou vidéo', 'Micro, import d’un enregistrement, ou son d’un onglet', () => newCourse('audio'), true),
+    opt('book', 'À partir de notes', 'PDF, photos (même manuscrites) ou texte collé', () => newCourse('notes')),
+    h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px', onclick: closeSheet }, 'Annuler')));
+}
+function renderBottom() {
+  const nav = $('#bnav'); if (!nav) return;
+  const due = dueList().length, open = $('#side').classList.contains('open');
+  const b = (label, ic, on, fn, badge) => h('button', { class: 'bn' + (on ? ' on' : ''), 'aria-label': label, onclick: fn }, icon(ic, 22), h('span', {}, label), badge ? h('i', { class: 'bnb' }, badge) : null);
+  nav.replaceChildren(
+    b('Cours', 'list', open || route.name === 'course', () => toggleDrawer()),
+    b('Réviser', 'cards', !open && route.name === 'review', () => go('#/review'), due || null),
+    h('button', { class: 'bn plus', 'aria-label': 'Nouveau cours', onclick: openSheet }, icon('plus', 26)),
+    b('Graphe', 'graph', !open && route.name === 'graph', () => go('#/graph')),
+    b('Matières', 'book', !open && route.name === 'manage', () => go('#/manage')));
+}
+
 /* ============================== rendu : coque ============================== */
-function render() { renderSide(); renderMain(); }
+function render() { renderSide(); renderMain(); renderBottom(); }
 function dueList(scope) { const out = [], now = Date.now(); courses.forEach(c => { if (scope && c.id !== scope) return; arr(c.cards).forEach((card, i) => { if (!card.due || card.due <= now) out.push({ c, card, i }); }); }); return out; }
 function renderSide() {
   const side = $('#side'), due = dueList().length;
@@ -403,7 +432,7 @@ function viewCourse(c) {
     if ('teacherId' in body) c.teacherId = body.teacherId;
     if ('number' in body) c.number = parseInt(body.number, 10) || null;
     if ('period' in body) c.period = body.period;
-    renderSide(); const eb = $('#eyebrow'); if (eb) eb.textContent = courseLabel(c);
+    renderSide(); const eb = $('#eyebrow'); if (eb) eb.textContent = courseLabel(c); const cv = $('.cv'); if (cv) cv.style.setProperty('--sc', subjColor(c.subject));
   };
   const quickAdd = async (kind, label) => {
     const name = (prompt(label) || '').trim(); if (!name) return null;
@@ -433,7 +462,7 @@ function viewCourse(c) {
   else if (tab === 'notes') content = viewNotes(c);
   else if (!c.analysis) content = h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Écoute le cours (ou colle une transcription) dans l’atelier, puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Aller à l’atelier'));
   else content = ({ resume: tabResume, fiches: tabFiches, mindmap: tabMindmap, quiz: tabQuiz })[tab](c);
-  return h('div', {}, head, meta2, statRow(c), bar, content);
+  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, meta2, statRow(c), bar, content);
 }
 
 /* ============================== notes (PDF, photos) ============================== */
@@ -554,8 +583,8 @@ function viewManage() {
     h('div', { class: 'mgrid' }, metaCard('subjects'), metaCard('teachers'), metaCard('students')));
 }
 function statRow(c) {
-  const a = c.analysis, t = (n, l) => h('div', { class: 'stat' }, h('b', {}, String(n)), h('span', {}, l));
-  return h('div', { class: 'stats' }, t(c.words || 0, 'mots transcrits'), t(arr(c.cards).length, 'fiches de révision'), t(a ? a.concepts.length : 0, 'notions reliées'), t(a ? a.quiz.length : 0, 'questions de quiz'));
+  const a = c.analysis, t = (n, l, col) => h('div', { class: 'stat', style: '--tc:' + col }, h('b', {}, String(n)), h('span', {}, l));
+  return h('div', { class: 'stats' }, t(c.words || 0, 'mots transcrits', 'var(--acc2)'), t(arr(c.cards).length, 'fiches de révision', 'var(--acc)'), t(a ? a.concepts.length : 0, 'notions reliées', 'var(--warm)'), t(a ? a.quiz.length : 0, 'questions de quiz', 'var(--rose)'));
 }
 function stepper(c) {
   const mine = rec.active && rec.courseId === c.id, w = c.words || 0, st = c.status?.stage;
@@ -605,10 +634,10 @@ function viewAtelier(c) {
     hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'eyebrow' }, 'Atelier'), h('h2', {}, 'Profite du cours, je m’occupe du reste.'),
       h('div', { class: 'mute' }, 'Écoute en direct (Zoom) ou en replay : transcription automatique, puis résumé, fiches, mindmap et graphe.'),
       other ? h('div', { class: 'status', style: 'margin-top:16px' }, 'Une écoute est déjà en cours dans un autre cours.') : h('div', { class: 'sources' },
-        h('button', { class: 'source main', onclick: () => startListening('tab') }, h('span', { class: 'ic' }, icon('monitor', 24)), h('b', {}, 'Onglet ou ordinateur'), h('span', {}, 'Zoom, replay vidéo, YouTube… capte le son que tu entends.')),
-        h('button', { class: 'source', onclick: () => startListening('mic') }, h('span', { class: 'ic' }, icon('mic', 24)), h('b', {}, 'Micro'), h('span', {}, 'Pour un cours en salle ou une dictée.')),
+        !canTab ? null : h('button', { class: 'source main', onclick: () => startListening('tab') }, h('span', { class: 'ic' }, icon('monitor', 24)), h('b', {}, 'Onglet ou ordinateur'), h('span', {}, 'Zoom, replay vidéo, YouTube… capte le son que tu entends.')),
+        h('button', { class: 'source' + (canTab ? '' : ' main'), onclick: () => startListening('mic') }, h('span', { class: 'ic' }, icon('mic', 24)), h('b', {}, 'Micro'), h('span', {}, 'Pour un cours en salle ou une dictée.')),
         importTile(), notesTile(c)),
-      h('ol', { class: 'how' },
+      !canTab ? h('p', { class: 'mute small', style: 'margin:18px 0 0' }, 'Sur téléphone, le navigateur ne peut pas capter le son d’un autre onglet : utilise le micro, importe un enregistrement, ou pars de tes notes. La capture du son d’un Zoom se fait depuis un ordinateur (Chrome ou Edge).') : h('ol', { class: 'how' },
         h('li', {}, 'Ouvre ton cours (Zoom dans le navigateur ou la vidéo du replay) dans un onglet.'),
         h('li', {}, 'Clique sur « Onglet ou ordinateur », choisis l’onglet du cours et coche « Partager l’audio de l’onglet ».'),
         h('li', {}, 'Avec l’appli Zoom installée : choisis « Écran entier » et coche « Partager l’audio du système ».'),
@@ -881,6 +910,7 @@ async function init() {
   render(); await onRoute(); startPolling();
 }
 addEventListener('hashchange', onRoute);
+$('#scrim')?.addEventListener('click', () => toggleDrawer(false));
 addEventListener('beforeunload', e => { if (rec.active) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && rec.active && !rec.wake) { try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
 // Sans carte graphique exploitable, Whisper « small » tourne à peu près en temps réel (1 h de cours = 1 h d'attente) :
