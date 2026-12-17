@@ -38,6 +38,12 @@ const ICONS = {
   book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
+  dots: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
   logo: '<path d="M4 14c2.5-7 5-7 6 0s3.5 7 6-1.5c.8-2.5 2-3.5 4-3.5" />'
 };
 function icon(name, size) {
@@ -108,13 +114,12 @@ function parseHash() {
 }
 function go(hash) { if (location.hash === hash) { onRoute(); } else location.hash = hash; }
 async function onRoute() {
-  parseHash(); quiz = null; toggleDrawer(false);
-  if (route.name === 'home' && courses.size) { return go('#/c/' + sorted()[0].id); }
+  parseHash(); quiz = null; toggleDrawer(false); closeModal();
   if (route.name === 'course') {
-    if (!courses.has(route.id)) { if (courses.size) return go('#/c/' + sorted()[0].id); route = { name: 'home' }; }
-    else if (!tx.has(route.id)) { render(); try { const f = await api('/api/courses/' + route.id); tx.set(route.id, f.transcript || ''); } catch {} }
+    if (!courses.has(route.id)) return go('#/');
+    if (!tx.has(route.id)) { render(); try { const f = await api('/api/courses/' + route.id); tx.set(route.id, f.transcript || ''); } catch {} }
   }
-  if (route.name === 'module' && !moduleOf(route.id)) { route = { name: 'home' }; return go(courses.size ? '#/c/' + sorted()[0].id : '#/'); }
+  if (route.name === 'module' && !moduleOf(route.id)) return go('#/');
   if (route.name === 'review') startReview(null);
   render();
 }
@@ -394,52 +399,117 @@ function renderBottom() {
   const due = dueList().length, open = $('#side').classList.contains('open');
   const b = (label, ic, on, fn, badge) => h('button', { class: 'bn' + (on ? ' on' : ''), 'aria-label': label, onclick: fn }, icon(ic, 22), h('span', {}, label), badge ? h('i', { class: 'bnb' }, badge) : null);
   nav.replaceChildren(
-    b('Cours', 'list', open || route.name === 'course', () => toggleDrawer()),
-    b('Réviser', 'cards', !open && route.name === 'review', () => go('#/review'), due || null),
+    b('Accueil', 'home', !open && route.name === 'home', () => go('#/')),
+    b('Cours', 'list', open || route.name === 'course' || route.name === 'module', () => toggleDrawer()),
     h('button', { class: 'bn plus', 'aria-label': 'Nouveau cours', onclick: openSheet }, icon('plus', 26)),
-    b('Graphe', 'graph', !open && route.name === 'graph', () => go('#/graph')),
-    b('Matières', 'book', !open && route.name === 'manage', () => go('#/manage')));
+    b('Réviser', 'cards', !open && route.name === 'review', () => go('#/review'), due || null),
+    b('Graphe', 'graph', !open && route.name === 'graph', () => go('#/graph')));
 }
 
 /* ============================== rendu : coque ============================== */
 function render() { renderSide(); renderMain(); renderBottom(); }
 function dueList(scope) { const out = [], now = Date.now(); courses.forEach(c => { if (scope && c.id !== scope) return; arr(c.cards).forEach((card, i) => { if (!card.due || card.due <= now) out.push({ c, card, i }); }); }); return out; }
-function renderSide() {
-  const side = $('#side'), due = dueList().length;
-  const item = c => h('button', { class: 'item' + (route.name === 'course' && route.id === c.id ? ' on' : ''), style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
-    h('span', { class: 't', dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title),
-    h('span', { class: 'm' }, h('span', { class: 'dot ' + (isBusy(c) ? 'busy' : c.status?.stage === 'error' ? 'err' : c.analysis ? 'ok' : '') }), (teacherOf(c) ? teacherOf(c).name + ' · ' : '') + fmtDate(c.created)));
+const recents = n => [...courses.values()].sort((a, b) => (b.updated || b.created) - (a.updated || a.created)).slice(0, n);
+const placeLabel = c => [c.subject || 'Sans matière', moduleOf(c.moduleId)?.name].filter(Boolean).join(' › ');
+const put = (box, ...kids) => box.replaceChildren(...kids.flat(9).filter(k => k != null && k !== false));
+const dotOf = c => 'dot ' + (isBusy(c) ? 'busy' : c.status?.stage === 'error' ? 'err' : c.analysis ? 'ok' : '');
+
+/* barre latérale : le squelette est construit une fois (le champ de recherche garde le focus), puis chaque zone se redessine seule */
+const fold = new Set((() => { try { return JSON.parse(localStorage.getItem('cs-fold') || '[]'); } catch { return []; } })());
+let finderQ = '';
+function toggleFold(k) { if (fold.has(k)) fold.delete(k); else fold.add(k); try { localStorage.setItem('cs-fold', JSON.stringify([...fold])); } catch {} paintList(); }
+function buildSide(side) {
+  const q = h('input', { type: 'search', placeholder: 'Chercher un cours, un module…', 'aria-label': 'Chercher dans mes cours', autocomplete: 'off', oninput: e => { finderQ = e.target.value; paintLast(); paintList(); } });
+  side.replaceChildren(
+    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'Cours Studio'), h('small', {}, 'Écoute · Comprends · Retiens'))),
+    h('div', { id: 'recbox' }),
+    h('div', { class: 'newrow' },
+      h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Nouveau cours'),
+      h('button', { class: 'btn', title: 'Cours à partir de notes : PDF, photos, texte collé', onclick: () => newCourse('notes') }, icon('book', 17), 'Notes')),
+    h('div', { class: 'nav', id: 'navbox' }),
+    h('div', { id: 'lastbox' }),
+    h('div', { class: 'finder' }, icon('search', 16), q),
+    h('div', { id: 'list' }),
+    h('div', { class: 'sidefoot', id: 'footbox' }));
+}
+function paintRec() {
+  const box = $('#recbox'); if (!box) return;
+  put(box, rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : null);
+}
+function paintNav() {
+  const box = $('#navbox'); if (!box) return; const due = dueList().length;
+  const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
+  put(box, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null),
+    nb('#/graph', 'graph', 'Graphe', route.name === 'graph'), nb('#/manage', 'folder', 'Organiser', route.name === 'manage'));
+}
+function paintLast() {
+  const box = $('#lastbox'); if (!box) return;
+  const c = recents(1)[0]; if (!c || finderQ) { put(box); return; }
+  const on = route.name === 'course' && route.id === c.id;
+  put(box, h('button', { class: 'lastcard' + (on ? ' on' : ''), style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
+    h('span', { class: 'lk' }, 'Dernier cours'),
+    h('b', { class: 'lt', dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title),
+    h('span', { class: 'lm' }, h('span', { class: dotOf(c) }), placeLabel(c))));
+}
+function paintList() {
+  const box = $('#list'); if (!box) return;
+  const q = norm(finderQ), curC = route.name === 'course' ? courses.get(route.id) : null;
+  const hay = c => norm([c.title, c.subject, moduleOf(c.moduleId)?.name, teacherOf(c)?.name, c.number ? 'cours ' + c.number : ''].filter(Boolean).join(' '));
+  const all = sorted().filter(c => !q || hay(c).includes(q));
+  const row = (c, sub) => h('div', { class: 'itemrow' + (sub ? ' sub' : '') },
+    h('button', { class: 'item' + (curC && curC.id === c.id ? ' on' : ''), style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
+      h('span', { class: 't', dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title),
+      h('span', { class: 'm' }, h('span', { class: dotOf(c) }), (teacherOf(c) ? teacherOf(c).name + ' · ' : '') + fmtDate(c.created))),
+    h('button', { class: 'mv', title: 'Changer la matière ou le module', 'aria-label': 'Classer « ' + c.title + ' »', onclick: e => { e.stopPropagation(); openMove(c); } }, icon('dots', 18)));
   // regroupé par matière, puis par module, puis par numéro de cours
   const groups = new Map(), grp = k => { if (!groups.has(k)) groups.set(k, { mods: new Map(), loose: [] }); return groups.get(k); };
   const modGroup = mo => (subjectOf(mo.subjectId) || {}).name || '';
-  for (const mo of meta.modules) grp(modGroup(mo)).mods.set(mo.id, []);
-  for (const c of sorted()) { const mo = c.moduleId && moduleOf(c.moduleId); if (mo) grp(modGroup(mo)).mods.get(mo.id).push(c); else grp(c.subject || '').loose.push(c); }
+  if (!q) for (const mo of meta.modules) grp(modGroup(mo)).mods.set(mo.id, []);
+  for (const c of all) {
+    const mo = c.moduleId && moduleOf(c.moduleId);
+    if (mo) { const g = grp(modGroup(mo)); if (!g.mods.has(mo.id)) g.mods.set(mo.id, []); g.mods.get(mo.id).push(c); } else grp(c.subject || '').loose.push(c);
+  }
   for (const g of groups.values()) { g.loose.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || b.created - a.created); for (const l of g.mods.values()) l.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created); }
   const keys = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'fr'));
-  const modHead = (mo, list) => h('button', { class: 'modh' + (route.name === 'module' && route.id === mo.id ? ' on' : ''), style: '--sc:' + modColor(mo), onclick: () => go('#/m/' + mo.id) },
-    icon(mo.closed ? 'lock' : 'folder', 15), h('span', { class: 'mt', dir: 'auto' }, mo.name), modWorking(mo) ? h('span', { class: 'dot busy' }) : null, h('span', { class: 'cnt' }, list.length));
+  const modBlock = (mo, list) => {
+    const mKey = 'm:' + mo.id, onMod = route.name === 'module' && route.id === mo.id;
+    const folded = !q && fold.has(mKey) && !(curC && curC.moduleId === mo.id) && !onMod;
+    const sy = mo.synth;
+    const st = modWorking(mo) ? ['busy', 'Synthèse en cours…'] : mo.closed ? ['done', 'Clôturé · bilan final'] : mo.stale && sy ? ['stale', 'Synthèse à actualiser']
+      : sy ? ['ok', 'Synthèse à jour'] : ['none', list.some(c => c.analysis) ? 'Synthèse à venir' : 'Pas encore de synthèse'];
+    const head = h('div', { class: 'modrow' + (folded ? ' folded' : '') },
+      h('button', { class: 'fold', 'aria-label': folded ? 'Déplier le module' : 'Replier le module', 'aria-expanded': String(!folded), onclick: () => toggleFold(mKey) }, icon('chev', 14)),
+      h('button', { class: 'mh' + (onMod ? ' on' : ''), style: '--sc:' + modColor(mo), title: 'Ouvrir la synthèse du module', onclick: () => go('#/m/' + mo.id) },
+        h('span', { class: 'ico2' }, icon(mo.closed ? 'lock' : 'folder', 17)),
+        h('span', { class: 'mt2' }, h('b', { dir: 'auto' }, mo.name), h('small', { class: 'ms ' + st[0] }, h('i'), st[1])),
+        h('span', { class: 'cnt' }, list.length)));
+    return [head, ...(folded ? [] : list.map(c => row(c, true)))];
+  };
   const items = keys.flatMap(k => {
-    const g = groups.get(k), total = g.loose.length + [...g.mods.values()].reduce((n, l) => n + l.length, 0);
-    const mods = [...g.mods.entries()].map(([id, list]) => ({ mo: moduleOf(id), list })).sort((a, b) => a.mo.created - b.mo.created);
-    return [keys.length > 1 || k ? h('div', { class: 'grp', style: '--sc:' + subjColor(k) }, h('i'), k || 'Sans matière', h('span', {}, total)) : null,
-      ...mods.flatMap(({ mo, list }) => [modHead(mo, list), ...list.map(c => { const it = item(c); it.classList.add('sub'); return it; })]), ...g.loose.map(item)];
+    const g = groups.get(k), total = g.loose.length + [...g.mods.values()].reduce((n, l) => n + l.length, 0), sKey = 's:' + k;
+    const hasCur = curC && (curC.subject || '') === k;
+    const folded = !q && fold.has(sKey) && !hasCur;
+    const mods = [...g.mods.entries()].map(([id, list]) => ({ mo: moduleOf(id), list })).filter(x => x.mo).sort((a, b) => a.mo.created - b.mo.created);
+    const head = keys.length > 1 || k ? h('button', { class: 'sgrp' + (folded ? ' folded' : ''), style: '--sc:' + subjColor(k), 'aria-expanded': String(!folded), onclick: () => toggleFold(sKey) },
+      icon('chev', 14), h('i'), h('span', { class: 'sn' }, k || 'Sans matière'), h('span', { class: 'sc' }, total)) : null;
+    if (folded) return [head];
+    return [head, ...mods.flatMap(({ mo, list }) => modBlock(mo, list)), ...g.loose.map(c => row(c, false))];
   });
-  side.replaceChildren(
-    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'Cours Studio'), h('small', {}, 'Écoute · Comprends · Retiens'))),
-    rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : document.createComment(''),
-    h('div', { class: 'nav' },
-      h('button', { class: 'btn pri', style: 'margin-bottom:6px', onclick: () => newCourse('audio') }, icon('plus'), 'Nouveau cours'),
-      h('button', { class: 'btn sm ghost', style: 'margin:0 0 10px;width:100%', onclick: () => newCourse('notes') }, icon('book', 16), 'Cours à partir de notes'),
-      h('button', { class: 'navbtn' + (route.name === 'review' ? ' on' : ''), onclick: () => go('#/review') }, icon('cards'), 'Révision du jour', due ? h('span', { class: 'badge' }, due) : null),
-      h('button', { class: 'navbtn' + (route.name === 'graph' ? ' on' : ''), onclick: () => go('#/graph') }, icon('graph'), 'Graphe de connaissances'),
-      h('button', { class: 'navbtn' + (route.name === 'manage' ? ' on' : ''), onclick: () => go('#/manage') }, icon('book'), 'Matières, modules, élèves')),
-    h('div', { class: 'sect' }, 'Mes cours'),
-    h('div', { id: 'list' }, items.length ? items : h('div', { class: 'mute small', style: 'padding:8px 12px' }, 'Aucun cours pour l’instant.')),
-    h('div', { class: 'sidefoot' },
-      hasApk ? h('a', { class: 'btn sm ghost', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk' }, icon('down', 16), 'App Android') : null,
-      h('button', { class: 'btn sm ghost', onclick: () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; localStorage.setItem('cs-theme', t); } }, icon('sun', 16), 'Thème'),
-      h('button', { class: 'btn sm ghost', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 16), 'Quitter')));
+  put(box, items.length ? items : h('div', { class: 'mute small', style: 'padding:8px 12px' }, q ? 'Aucun résultat.' : 'Aucun cours pour l’instant.'));
 }
+function paintFoot() {
+  const box = $('#footbox'); if (!box) return;
+  put(box,
+    hasApk ? h('a', { class: 'btn sm ghost', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk' }, icon('down', 16), 'Android') : null,
+    h('button', { class: 'btn sm ghost', onclick: () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; localStorage.setItem('cs-theme', t); } }, icon('sun', 16), 'Thème'),
+    h('button', { class: 'btn sm ghost', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 16), 'Quitter'));
+}
+function renderSide() {
+  const side = $('#side'); if (!side) return;
+  if (!side.dataset.built) { buildSide(side); side.dataset.built = '1'; }
+  paintRec(); paintNav(); paintLast(); paintList(); paintFoot();
+}
+
 function renderMain() {
   const m = $('#main'); m.replaceChildren();
   const menu = h('button', { class: 'btn sm menu', onclick: () => $('#side').classList.toggle('open') }, '☰ Menu');
@@ -448,7 +518,7 @@ function renderMain() {
   else if (route.name === 'review') body = viewReview();
   else if (route.name === 'manage') body = viewManage();
   else if (route.name === 'module') body = viewModule(moduleOf(route.id));
-  else { const c = cur(); body = c ? viewCourse(c) : viewWelcome(); }
+  else { const c = cur(); body = c ? viewCourse(c) : viewHome(); }
   m.append(h('div', { class: 'wrap' }, menu, body));
   if (route.name === 'graph') initGraph();
   if (rec.active) tickUI();
@@ -460,38 +530,125 @@ function viewWelcome() {
     h('p', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Cours avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'Cours à partir de notes')));
 }
 
+/* ============================== accueil : tableau de bord ============================== */
+function viewHome() {
+  if (!courses.size && !meta.modules.length) return viewWelcome();
+  const due = dueList().length, last = recents(1)[0], hr = new Date().getHours();
+  const hello = hr < 5 ? 'Bonne nuit' : hr < 12 ? 'Bonjour' : hr < 18 ? 'Bon après-midi' : 'Bonsoir';
+  const open = meta.modules.filter(m => !m.closed), shut = meta.modules.filter(m => m.closed);
+  const modCard = mo => {
+    const sy = mo.synth, list = modCourses(mo), done = list.filter(c => c.analysis).length, work = modWorking(mo);
+    const text = sy ? clip(mo.closed && sy.conclusion ? sy.conclusion : sy.overview, 230) : done ? 'La synthèse arrive…' : 'Pas encore de synthèse : elle se crée dès qu’un cours du module est analysé.';
+    return h('button', { class: 'mlive', style: '--sc:' + modColor(mo), onclick: () => go('#/m/' + mo.id) },
+      h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (work ? ' busy' : '') }), subjectOf(mo.subjectId)?.name || 'Sans matière'),
+        mo.closed ? h('span', { class: 'chip ok' }, 'Clôturé') : work ? h('span', { class: 'chip warn' }, 'Mise à jour…') : mo.stale && sy ? h('span', { class: 'chip warn' }, 'À actualiser') : null),
+      h('h3', { dir: 'auto' }, mo.name), h('p', { dir: 'auto' }, text),
+      h('div', { class: 'bar' }, h('span', { style: 'width:' + (list.length ? Math.round(done / list.length * 100) : 0) + '%' })),
+      h('small', {}, done + ' / ' + list.length + (list.length > 1 ? ' cours analysés' : ' cours analysé')));
+  };
+  const courseRow = c => h('button', { class: 'drow', style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
+    h('i'), h('span', { class: 'dt' }, h('b', { dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title), h('small', {}, placeLabel(c) + ' · ' + fmtDate(c.created))), h('span', { class: dotOf(c) }));
+  return h('div', { class: 'dash' },
+    h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Accueil'), h('h2', { class: 'dh' }, hello + '.'))),
+    h('div', { class: 'dtiles' },
+      last ? h('button', { class: 'dtile big', style: '--sc:' + subjColor(last.subject), onclick: () => go('#/c/' + last.id) },
+        h('span', { class: 'lk' }, 'Reprendre le dernier cours'), h('b', { dir: 'auto' }, (last.number ? last.number + '. ' : '') + last.title), h('small', {}, placeLabel(last)), h('span', { class: 'go' }, 'Continuer', icon('chev', 16))) : null,
+      h('button', { class: 'dtile', style: '--sc:var(--rose)', onclick: () => go('#/review') }, h('span', { class: 'lk' }, 'À réviser'), h('b', { class: 'num' }, String(due)), h('small', {}, due ? 'fiche' + (due > 1 ? 's' : '') + ' à revoir' : 'Rien à revoir pour l’instant')),
+      h('div', { class: 'dtile act', style: '--sc:var(--acc)' }, h('span', { class: 'lk' }, 'Ajouter'),
+        h('button', { class: 'btn pri sm', onclick: () => newCourse('audio') }, icon('mic', 16), 'Audio / vidéo'), h('button', { class: 'btn sm', onclick: () => newCourse('notes') }, icon('book', 16), 'Notes'))),
+    open.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Modules en cours'), h('span', { class: 'mute small' }, 'Chaque synthèse se met à jour toute seule à chaque nouveau cours analysé')), h('div', { class: 'mgrid2' }, open.map(modCard))) : null,
+    shut.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Modules clôturés'), h('span', { class: 'mute small' }, 'Bilan final écrit')), h('div', { class: 'mgrid2' }, shut.map(modCard))) : null,
+    courses.size ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Derniers cours')), h('div', { class: 'dlist' }, recents(6).map(courseRow))) : null);
+}
+
+/* ============================== classer un cours (matière, module) ============================== */
+async function patchLinks(c, body) {
+  const prev = c.moduleId || '';
+  try { await api('/api/courses/' + c.id, { method: 'PATCH', body }); } catch (e) { flash(e.message); return false; }
+  if ('subjectId' in body) { const s = subjectOf(body.subjectId); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; const mo = c.moduleId && moduleOf(c.moduleId); if (mo && mo.subjectId && mo.subjectId !== c.subjectId) c.moduleId = ''; }
+  if ('moduleId' in body) {
+    const mo = moduleOf(body.moduleId);
+    if (mo && mo.closed && mo.id !== prev) flash('Ce module est clôturé : rouvre-le pour y ajouter un cours.');
+    else { c.moduleId = mo ? mo.id : ''; if (mo && mo.subjectId) { const sj = subjectOf(mo.subjectId); if (sj) { c.subjectId = sj.id; c.subject = sj.name; } } }
+  }
+  if ('teacherId' in body) c.teacherId = body.teacherId;
+  if ('number' in body) c.number = parseInt(body.number, 10) || null;
+  if ('period' in body) c.period = body.period;
+  c.updated = Date.now();
+  if ('moduleId' in body || 'subjectId' in body) await loadMeta();
+  renderSide();
+  if (route.name === 'course' && route.id === c.id) { const eb = $('#eyebrow'); if (eb) eb.textContent = courseLabel(c); const cv = $('.cv'); if (cv) cv.style.setProperty('--sc', subjColor(c.subject)); }
+  return true;
+}
+function closeModal() { const m = $('#modal'); if (m) m.remove(); document.removeEventListener('keydown', modalKey); document.body.classList.remove('modal-open'); }
+function modalKey(e) { if (e.key === 'Escape') closeModal(); }
+function showModal(title, sub, ...kids) {
+  closeModal();
+  document.body.append(h('div', { class: 'modal', id: 'modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+    h('div', { class: 'modalbg', onclick: closeModal }),
+    h('div', { class: 'modalbox' }, h('div', { class: 'grab' }),
+      h('div', { class: 'mhead' }, h('div', {}, h('h3', {}, title), sub ? h('p', { class: 'mvsub', dir: 'auto' }, sub) : null), h('button', { class: 'xbtn', 'aria-label': 'Fermer', onclick: closeModal }, icon('x', 18))),
+      h('div', { class: 'mbody' }, kids))));
+  document.body.classList.add('modal-open'); document.addEventListener('keydown', modalKey);
+}
+function openMove(c) {
+  const pick = async body => {
+    closeModal();
+    if (await patchLinks(c, body)) { if (route.name === 'course' && route.id === c.id) renderMain(); flash('« ' + clip(c.title, 40) + ' » est classé : ' + placeLabel(c) + '.'); }
+  };
+  const here = (sid, mid) => (c.subjectId || '') === sid && (c.moduleId || '') === mid;
+  const opt = ({ ic, label, sub, sc, on, fn, off, add, indent }) => h('button', { class: 'mvopt' + (on ? ' on' : '') + (add ? ' add' : '') + (indent ? ' in' : ''), style: '--sc:' + sc, disabled: !!off, onclick: fn },
+    icon(ic, 20), h('span', { class: 'mvt', dir: 'auto' }, h('b', {}, label), sub ? h('small', {}, sub) : null), on ? h('span', { class: 'ck' }, icon('check', 18)) : null);
+  const newModule = async s => {
+    const name = (prompt('Nom du nouveau module dans « ' + s.name + ' » ? (ex. Qana’a)') || '').trim(); if (!name) return;
+    try { const mo = await api('/api/meta/modules', { method: 'POST', body: { name, subjectId: s.id } }); meta.modules.push(mo); await pick({ moduleId: mo.id }); } catch (e) { flash(e.message); }
+  };
+  const newSubject = async () => {
+    const name = (prompt('Nom de la nouvelle matière ?') || '').trim(); if (!name) return;
+    try { const it = await api('/api/meta/subjects', { method: 'POST', body: { name } }); meta.subjects.push(it); await pick({ subjectId: it.id, moduleId: '' }); } catch (e) { flash(e.message); }
+  };
+  const blocks = meta.subjects.map(s => {
+    const mods = meta.modules.filter(m => m.subjectId === s.id).sort((a, b) => a.created - b.created);
+    return h('div', { class: 'mvblock', style: '--sc:' + s.color }, h('div', { class: 'mvgrp' }, h('i'), s.name),
+      opt({ ic: 'book', label: 'Directement dans la matière', sub: 'Sans module', sc: s.color, on: here(s.id, ''), fn: () => pick({ subjectId: s.id, moduleId: '' }) }),
+      mods.map(m => opt({ ic: m.closed ? 'lock' : 'folder', label: m.name, sub: m.closed ? 'Clôturé : ne reçoit plus de cours' : modCourses(m).length + (modCourses(m).length > 1 ? ' cours' : ' cours'), sc: s.color, on: here(s.id, m.id), fn: () => pick({ moduleId: m.id }), off: m.closed && m.id !== c.moduleId, indent: true })),
+      opt({ ic: 'plus', label: 'Nouveau module…', sc: s.color, add: true, indent: true, fn: () => newModule(s) }));
+  });
+  showModal('Classer ce cours', (c.number ? c.number + '. ' : '') + c.title,
+    blocks.length ? blocks : h('p', { class: 'mute' }, 'Aucune matière pour l’instant : crée-en une ci-dessous.'),
+    h('div', { class: 'mvblock', style: '--sc:#8fa39d' }, h('div', { class: 'mvgrp' }, h('i'), 'Autre'),
+      opt({ ic: 'list', label: 'Sans matière', sub: 'Ni matière, ni module', sc: '#8fa39d', on: here('', ''), fn: () => pick({ subjectId: '', moduleId: '' }) }),
+      opt({ ic: 'plus', label: 'Nouvelle matière…', sc: '#8fa39d', add: true, fn: newSubject })));
+}
+function classChip(c) {
+  const mo = moduleOf(c.moduleId);
+  return h('button', { class: 'classchip', style: '--sc:' + subjColor(c.subject), title: 'Changer la matière ou le module', 'aria-label': 'Classement : ' + placeLabel(c) + '. Changer.', onclick: () => openMove(c) },
+    h('i'), h('span', { class: 'cc' }, h('b', { dir: 'auto' }, c.subject || 'Sans matière'), mo ? [icon('chev', 14), h('b', { dir: 'auto' }, mo.name)] : h('em', {}, '· sans module')),
+    h('span', { class: 'ccgo' }, icon('folder', 15), 'Classer'));
+}
+// la synthèse vivante du module, visible dans chaque cours qui en fait partie
+function moduleStrip(c) {
+  const mo = moduleOf(c.moduleId); if (!mo) return null;
+  const sy = mo.synth, work = modWorking(mo), n = modCourses(mo).filter(x => x.analysis).length;
+  const state = work ? 'Mise à jour…' : mo.status?.stage === 'error' ? 'Erreur' : mo.closed ? 'Clôturé' : mo.stale && sy ? 'À actualiser' : sy ? 'À jour' : 'À venir';
+  return h('div', { class: 'livestrip', style: '--sc:' + modColor(mo) },
+    h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (work ? ' busy' : '') }), mo.closed ? 'Bilan du module' : 'Synthèse vivante du module'),
+      h('b', { class: 'lm', dir: 'auto' }, mo.name), h('span', { class: 'chip' + (state === 'À jour' ? ' ok' : state === 'À actualiser' || work ? ' warn' : '') }, state), h('span', { class: 'grow' }),
+      h('button', { class: 'btn sm', onclick: () => go('#/m/' + mo.id) }, 'Ouvrir la synthèse', icon('chev', 14))),
+    sy ? h('p', { dir: 'auto' }, clip(mo.closed && sy.conclusion ? sy.conclusion : sy.overview, 380))
+      : h('p', { class: 'mute', dir: 'auto' }, c.analysis ? 'La synthèse du module est en préparation…' : 'Dès que ce cours est analysé, il rejoint la synthèse du module (' + n + ' cours déjà analysé' + (n > 1 ? 's' : '') + ').'));
+}
+
 /* ============================== vue cours ============================== */
 function viewCourse(c) {
   const tabs = [['atelier', 'Atelier'], ['notes', 'Notes' + (arr(c.notes).length ? ' (' + c.notes.length + ')' : '')], ['resume', 'Résumé'], ['fiches', 'Fiches'], ['mindmap', 'Mindmap'], ['quiz', 'Quiz']];
   let del = null;
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!del) { delBtn.textContent = 'Confirmer la suppression'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3000); } else { await api('/api/courses/' + c.id, { method: 'DELETE' }).catch(e => flash(e.message)); courses.delete(c.id); tx.delete(c.id); go('#/'); } } }, 'Supprimer');
-  const setLinks = async body => {
-    try { await api('/api/courses/' + c.id, { method: 'PATCH', body }); } catch (e) { flash(e.message); return; }
-    if ('subjectId' in body) { const s = meta.subjects.find(x => x.id === body.subjectId); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; const mo = c.moduleId && moduleOf(c.moduleId); if (mo && mo.subjectId && mo.subjectId !== c.subjectId) c.moduleId = ''; }
-    if ('moduleId' in body) { const mo = moduleOf(body.moduleId); c.moduleId = mo ? mo.id : ''; if (mo && mo.subjectId) { const sj = subjectOf(mo.subjectId); if (sj) { c.subjectId = sj.id; c.subject = sj.name; } } }
-    if (('moduleId' in body || 'subjectId' in body) && c.analysis) { await loadMeta(); renderSide(); }
-    if ('teacherId' in body) c.teacherId = body.teacherId;
-    if ('number' in body) c.number = parseInt(body.number, 10) || null;
-    if ('period' in body) c.period = body.period;
-    renderSide(); const eb = $('#eyebrow'); if (eb) eb.textContent = courseLabel(c); const cv = $('.cv'); if (cv) cv.style.setProperty('--sc', subjColor(c.subject));
-  };
+  const setLinks = body => patchLinks(c, body);
   const quickAdd = async (kind, label) => {
     const name = (prompt(label) || '').trim(); if (!name) return null;
     try { const it = await api('/api/meta/' + kind, { method: 'POST', body: { name } }); meta[kind].push(it); return it; } catch (e) { flash(e.message); return null; }
   };
-  const subjSel = h('select', { class: 'sel pick', 'aria-label': 'Matière', onchange: async e => {
-    if (e.target.value === '__new') { const it = await quickAdd('subjects', 'Nom de la matière ?'); if (!it) { e.target.value = c.subjectId || ''; return; } await setLinks({ subjectId: it.id }); renderMain(); return; }
-    await setLinks({ subjectId: e.target.value }); } },
-    h('option', { value: '' }, 'Matière…'), meta.subjects.map(s => h('option', { value: s.id, selected: s.id === c.subjectId }, s.name)), h('option', { value: '__new' }, '+ Nouvelle matière'));
-  const modsFor = meta.modules.filter(mo => (!mo.closed || mo.id === c.moduleId) && (!c.subjectId || !mo.subjectId || mo.subjectId === c.subjectId));
-  const modSel = h('select', { class: 'sel pick', 'aria-label': 'Module', onchange: async e => {
-    if (e.target.value === '__new') {
-      if (!c.subjectId) { flash('Choisis d’abord une matière pour créer un module.'); e.target.value = c.moduleId || ''; return; }
-      const name = (prompt('Nom du module ? (ex. Qana’a)') || '').trim(); if (!name) { e.target.value = c.moduleId || ''; return; }
-      try { const mo = await api('/api/meta/modules', { method: 'POST', body: { name, subjectId: c.subjectId } }); meta.modules.push(mo); await setLinks({ moduleId: mo.id }); renderMain(); } catch (er) { flash(er.message); e.target.value = c.moduleId || ''; }
-      return; }
-    await setLinks({ moduleId: e.target.value }); renderMain(); } },
-    h('option', { value: '' }, 'Module…'), modsFor.map(mo => h('option', { value: mo.id, selected: mo.id === c.moduleId }, (c.subjectId ? '' : (subjectOf(mo.subjectId)?.name ? subjectOf(mo.subjectId).name + ' › ' : '')) + mo.name + (mo.closed ? ' (clôturé)' : ''))), h('option', { value: '__new' }, '+ Nouveau module'));
   const teachers = meta.teachers.filter(t => !c.subjectId || !(t.subjectIds || []).length || t.subjectIds.includes(c.subjectId) || t.id === c.teacherId);
   const teachSel = h('select', { class: 'sel pick', 'aria-label': 'Professeur', onchange: async e => {
     if (e.target.value === '__new') { const it = await quickAdd('teachers', 'Nom du professeur ?'); if (!it) { e.target.value = c.teacherId || ''; return; } await setLinks({ teacherId: it.id }); renderMain(); return; }
@@ -505,14 +662,14 @@ function viewCourse(c) {
     h('div', { class: 'grow' }, h('div', { class: 'eyebrow', id: 'eyebrow' }, courseLabel(c)),
       h('input', { class: 'title-in', dir: 'auto', value: c.title, 'aria-label': 'Titre', oninput: e => { c.title = e.target.value; c.autoTitle = false; patchSoon(c.id, { title: e.target.value }); }, onchange: renderSide })),
     h('div', { class: 'row' }, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe'), delBtn));
-  const meta2 = h('div', { class: 'metarow' }, dateIn, subjSel, modSel, teachSel, numIn, perSel);
+  const meta2 = h('div', { class: 'metarow' }, classChip(c), dateIn, teachSel, numIn, perSel);
   const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
   let content;
   if (tab === 'atelier') content = viewAtelier(c);
   else if (tab === 'notes') content = viewNotes(c);
   else if (!c.analysis) content = h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Écoute le cours (ou colle une transcription) dans l’atelier, puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Aller à l’atelier'));
   else content = ({ resume: tabResume, fiches: tabFiches, mindmap: tabMindmap, quiz: tabQuiz })[tab](c);
-  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, meta2, statRow(c), bar, content);
+  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, meta2, moduleStrip(c), statRow(c), bar, content);
 }
 
 /* ============================== notes (PDF, photos) ============================== */
@@ -676,7 +833,7 @@ function viewModule(mo) {
   let del = null;
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
     if (!del) { delBtn.textContent = 'Confirmer (les cours sont gardés)'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3500); return; }
-    try { await api('/api/meta/modules/' + mo.id, { method: 'DELETE' }); meta.modules = meta.modules.filter(x => x !== mo); for (const c of courses.values()) if (c.moduleId === mo.id) c.moduleId = ''; go(courses.size ? '#/c/' + sorted()[0].id : '#/'); } catch (e) { flash(e.message); } } }, 'Supprimer');
+    try { await api('/api/meta/modules/' + mo.id, { method: 'DELETE' }); meta.modules = meta.modules.filter(x => x !== mo); for (const c of courses.values()) if (c.moduleId === mo.id) c.moduleId = ''; go('#/'); } catch (e) { flash(e.message); } } }, 'Supprimer');
   const subjSel = h('select', { class: 'sel pick', 'aria-label': 'Matière du module', onchange: async e => {
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { subjectId: e.target.value } })); const s2 = subjectOf(mo.subjectId); for (const c of list) { c.subjectId = s2 ? s2.id : ''; c.subject = s2 ? s2.name : ''; } renderSide(); renderMain(); } catch (er) { flash(er.message); e.target.value = mo.subjectId || ''; } } },
     h('option', { value: '' }, 'Sans matière'), meta.subjects.map(x => h('option', { value: x.id, selected: x.id === mo.subjectId }, x.name)));
@@ -692,26 +849,32 @@ function viewModule(mo) {
     mo.closed ? h('button', { class: 'btn', onclick: () => call('reopen') }, icon('folder', 18), 'Rouvrir le module') : h('button', { class: 'btn closebtn', disabled: working || !done.length, onclick: closeIt }, icon('lock', 18), 'Clôturer le module'),
     h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 18), 'Graphe du module'));
   const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, (sj ? sj.name : 'Sans matière') + ' · Module · ' + (mo.closed ? 'clôturé le ' + fmtDate(mo.closedAt) : 'en cours')), title), delBtn);
+  const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
   const body = [];
   if (sy) {
-    if (mo.closed && sy.final && sy.conclusion) body.push(h('div', { class: 'card finalcard' }, h('div', { class: 'eyebrow' }, 'Point final · ' + fmtDate(mo.closedAt)), h('h2', {}, 'Bilan du module'), h('div', { class: 'summary', dir: 'auto' }, sy.conclusion)));
-    body.push(h('div', { class: 'card' }, h('h2', {}, 'Vue d’ensemble'), h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(sy.at)), h('div', { class: 'summary', dir: 'auto' }, sy.overview)));
-    if (sy.progression.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours après cours'), h('div', { class: 'prog' }, sy.progression.map((p, i) => {
+    if (closedFinal) body.push(h('div', { class: 'card' }, h('h2', {}, 'Vue d’ensemble'), h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(sy.at)), h('div', { class: 'summary', dir: 'auto' }, sy.overview)));
+    if (sy.progression.length) body.push(h('div', { class: 'card', id: 'sec-prog' }, h('h2', {}, 'Cours après cours'), h('div', { class: 'prog' }, sy.progression.map((p, i) => {
       const c = p.id && courses.get(p.id), inner = [h('span', { class: 'pn' }, (c && c.number) || i + 1), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c ? c.title : p.course), h('small', { dir: 'auto' }, p.gist))];
       return c ? h('button', { class: 'prow', onclick: () => go('#/c/' + c.id + '/resume') }, inner) : h('div', { class: 'prow' }, inner); }))));
-    if (sy.keyPoints.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Points essentiels'), h('ul', { class: 'kp', dir: 'auto' }, sy.keyPoints.map(k => h('li', {}, k)))));
-    if (sy.themes.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Fils rouges'), h('div', { class: 'themes' }, sy.themes.map(x => h('div', { class: 'theme', dir: 'auto' }, h('b', {}, x.name), h('p', {}, x.text))))));
-    if (sy.retain.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'À retenir'), h('ul', { class: 'kp', dir: 'auto' }, sy.retain.map(k => h('li', {}, k)))));
-    if (!mo.closed && sy.next) body.push(h('div', { class: 'card' }, h('h2', {}, 'Pour la suite'), h('div', { class: 'summary', dir: 'auto' }, sy.next)));
+    if (sy.keyPoints.length) body.push(h('div', { class: 'card', id: 'sec-kp' }, h('h2', {}, 'Points essentiels'), h('ul', { class: 'kp', dir: 'auto' }, sy.keyPoints.map(k => h('li', {}, k)))));
+    if (sy.themes.length) body.push(h('div', { class: 'card', id: 'sec-themes' }, h('h2', {}, 'Fils rouges'), h('div', { class: 'themes' }, sy.themes.map(x => h('div', { class: 'theme', dir: 'auto' }, h('b', {}, x.name), h('p', {}, x.text))))));
+    if (sy.retain.length) body.push(h('div', { class: 'card', id: 'sec-retain' }, h('h2', {}, 'À retenir'), h('ul', { class: 'kp', dir: 'auto' }, sy.retain.map(k => h('li', {}, k)))));
+    if (!mo.closed && sy.next) body.push(h('div', { class: 'card', id: 'sec-next' }, h('h2', {}, 'Pour la suite'), h('div', { class: 'summary', dir: 'auto' }, sy.next)));
     body.push(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down'), 'Exporter la synthèse (.md)')));
   } else if (!working) {
     body.push(h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore de synthèse'), h('p', {}, list.length ? 'Dès qu’un cours du module est analysé, la synthèse se crée toute seule, puis se met à jour à chaque nouveau cours.' : 'Rattache des cours à ce module (menu « Module » en haut de chaque cours) ou crée-en un ici. La synthèse se créera et se mettra à jour toute seule à chaque cours analysé.')));
   }
   const rest = list.filter(c => !c.analysis);
   if (rest.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours pas encore analysés'), h('p', { class: 'mute small', style: 'margin:-4px 0 12px' }, 'Ils entreront dans la synthèse une fois analysés.'), h('div', { class: 'prog' }, rest.map(c => h('button', { class: 'prow', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'pn' }, c.number || '·'), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c.title), h('small', {}, isBusy(c) ? 'Analyse en cours…' : fmtDate(c.created))))))));
+  const secs = [['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next]].filter(x => x[2]);
+  const secnav = secs.length ? h('div', { class: 'secnav' }, secs.map(([id, l]) => h('button', { class: 'chipbtn', onclick: () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, l))) : null;
+  const hero = h('div', { class: 'card livehero' + (closedFinal ? ' finalcard' : '') },
+    h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (working ? ' busy' : '') }), closedFinal ? 'Point final · bilan du module' : mo.closed ? 'Module clôturé' : 'Synthèse vivante'),
+      sy ? h('span', { class: 'mute small' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(closedFinal ? mo.closedAt : sy.at)) : null),
+    banner, sy ? h('div', { class: 'summary', dir: 'auto' }, closedFinal ? sy.conclusion : sy.overview) : null, acts);
   return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, h('div', { class: 'metarow' }, subjSel, mo.closed ? h('span', { class: 'chip ok' }, 'Module clôturé') : null),
-    h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
-    banner, acts, h('div', { style: 'height:18px' }), body);
+    hero, h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
+    secnav, h('div', { style: 'height:8px' }), body);
 }
 
 /* ============================== graphe : périmètre ============================== */
