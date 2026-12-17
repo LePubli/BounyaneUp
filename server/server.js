@@ -60,6 +60,8 @@ function applyLinks(c, b) {
   if ('teacherId' in b) c.teacherId = meta.teachers.some(x => x.id === b.teacherId) ? b.teacherId : '';
   if ('number' in b) { const n = parseInt(b.number, 10); c.number = Number.isFinite(n) && n > 0 && n < 10000 ? n : null; }
   if ('period' in b) c.period = PERIODS.includes(b.period) ? b.period : '';
+  if ('source' in b) c.source = b.source === 'notes' ? 'notes' : 'audio';
+  if (typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) { const t = Date.parse(b.date + 'T12:00:00'); if (t > 9.46e11 && t < 4.1e12) c.created = t; }
 }
 const words = t => (t || '').trim() ? t.trim().split(/\s+/).length : 0;
 const light = c => { const { transcript, notes, ...rest } = c; return { ...rest, words: words(transcript), notes: (notes || []).map(({ text, ...n }) => ({ ...n, chars: (text || '').length })) }; };
@@ -232,9 +234,19 @@ async function api(req, res, url) {
   if (p === '/api/courses' && m === 'POST') {
     const b = await readBody(req, 4096);
     const id = crypto.randomBytes(6).toString('hex');
-    const c = { id, title: String(b.title || '').slice(0, 120) || 'Cours du ' + new Date().toLocaleDateString('fr-FR'), autoTitle: !b.title, subject: '', subjectId: '', teacherId: '', number: null, period: '', created: Date.now(), updated: Date.now(), transcript: '', analysis: null, cards: [], status: { stage: 'idle', msg: '' } };
+    const c = { id, title: String(b.title || '').slice(0, 120) || 'Cours du ' + new Date().toLocaleDateString('fr-FR'), autoTitle: !b.title, subject: '', subjectId: '', teacherId: '', number: null, period: '', source: 'audio', created: Date.now(), updated: Date.now(), transcript: '', analysis: null, cards: [], status: { stage: 'idle', msg: '' } };
     applyLinks(c, b);
     courses.set(id, c); persist(c); return send(res, 201, c);
+  }
+  const tm = p.match(/^\/api\/courses\/([a-f0-9]{12})\/notes\/text$/);
+  if (tm && m === 'POST') {
+    const c = courses.get(tm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
+    c.notes = c.notes || [];
+    if (c.notes.length >= 20) return send(res, 400, { error: 'Maximum 20 fichiers de notes par cours.' });
+    const b = await readBody(req, 2 * 1024 * 1024), text = String(b.text || '').trim();
+    if (text.length < 20) return send(res, 400, { error: 'Colle au moins quelques phrases.' });
+    const n = { id: newId(), name: String(b.name || '').trim().slice(0, 120) || 'Notes collées', ext: 'txt', kind: 'text', studentId: meta.students.some(x => x.id === b.studentId) ? b.studentId : ((meta.students.find(x => x.me) || {}).id || ''), size: Buffer.byteLength(text), added: Date.now(), text: text.slice(0, 90000), error: '' };
+    c.notes.push(n); persist(c); const { text: _t, ...out } = n; return send(res, 201, { ...out, chars: n.text.length });
   }
   const nm = p.match(/^\/api\/courses\/([a-f0-9]{12})\/notes(?:\/([a-f0-9]{10})(?:\/(file))?)?$/);
   if (nm) {
@@ -250,13 +262,14 @@ async function api(req, res, url) {
       c.notes.push(n); persist(c); const { text, ...out } = n; return send(res, 201, out);
     }
     const n = c.notes.find(x => x.id === nm[2]); if (!n) return send(res, 404, { error: 'Fichier introuvable' });
+    if (nm[3] && m === 'GET' && n.kind === 'text') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(n.text || ''); }
     if (nm[3] && m === 'GET') {
       let data; try { data = fs.readFileSync(noteFile(c, n)); } catch { return send(res, 404, { error: 'Fichier introuvable' }); }
       res.writeHead(200, { 'Content-Type': (Object.values(FILE_TYPES).find(t => t[1] === n.ext) || ['application/octet-stream'])[0], 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600' }); return res.end(data);
     }
     if (m === 'PATCH') {
       const b = await readBody(req, 4096);
-      if ('studentId' in b) n.studentId = meta.students.some(x => x.id === b.studentId) ? b.studentId : '';
+      if ('studentId' in b) { n.studentId = meta.students.some(x => x.id === b.studentId) ? b.studentId : ''; if (c.analysis && c.analysis.notesUsed) c.analysis.notesUsed = c.analysis.notesUsed.filter(x => x !== n.id); }
       if (typeof b.name === 'string' && b.name.trim()) n.name = b.name.trim().slice(0, 120);
       persist(c); const { text, ...out } = n; return send(res, 200, out);
     }

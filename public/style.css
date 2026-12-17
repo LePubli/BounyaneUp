@@ -297,3 +297,5 @@ aside#side { background: linear-gradient(180deg, var(--panel), var(--bg)); backd
 .nname:hover { color: var(--acc); }
 .sel.mini { padding: 3px 8px; font-size: 12.5px; border-radius: 8px; }
 .chip.bad { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 50%, transparent); }
+
+.sub-in.date { width: 150px; color-scheme: dark; } :root[data-theme="light"] .sub-in.date { color-scheme: light; }

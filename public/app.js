@@ -90,7 +90,7 @@ const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 /* ============================== routage ============================== */
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
-  if (p[0] === 'c' && p[1]) { route = { name: 'course', id: p[1] }; tab = p[2] || (courses.get(p[1])?.analysis ? 'resume' : 'atelier'); }
+  if (p[0] === 'c' && p[1]) { route = { name: 'course', id: p[1] }; const cc = courses.get(p[1]); tab = p[2] || (cc?.analysis ? 'resume' : cc?.source === 'notes' ? 'notes' : 'atelier'); }
   else if (p[0] === 'graph') route = { name: 'graph' };
   else if (p[0] === 'review') route = { name: 'review' };
   else if (p[0] === 'manage') route = { name: 'manage' };
@@ -336,8 +336,9 @@ function startPolling() {
     try { await refreshList(); renderSide(); updateAnalysisUI(); } catch {}
   }, 2500);
 }
-async function newCourse() {
-  try { const c = await api('/api/courses', { method: 'POST', body: {} }); courses.set(c.id, { ...c, words: 0 }); tx.set(c.id, ''); go('#/c/' + c.id + '/atelier'); }
+async function newCourse(source) {
+  source = source === 'notes' ? 'notes' : 'audio';
+  try { const c = await api('/api/courses', { method: 'POST', body: { source } }); courses.set(c.id, { ...c, words: 0, notes: [] }); tx.set(c.id, ''); go('#/c/' + c.id + '/' + (source === 'notes' ? 'notes' : 'atelier')); }
   catch (e) { flash(e.message); }
 }
 let saveTimers = {};
@@ -361,7 +362,8 @@ function renderSide() {
     h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'Cours Studio'), h('small', {}, 'Écoute · Comprends · Retiens'))),
     rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : document.createComment(''),
     h('div', { class: 'nav' },
-      h('button', { class: 'btn pri', style: 'margin-bottom:8px', onclick: newCourse }, icon('plus'), 'Nouveau cours'),
+      h('button', { class: 'btn pri', style: 'margin-bottom:6px', onclick: () => newCourse('audio') }, icon('plus'), 'Nouveau cours'),
+      h('button', { class: 'btn sm ghost', style: 'margin:0 0 10px;width:100%', onclick: () => newCourse('notes') }, icon('book', 16), 'Cours à partir de notes'),
       h('button', { class: 'navbtn' + (route.name === 'review' ? ' on' : ''), onclick: () => go('#/review') }, icon('cards'), 'Révision du jour', due ? h('span', { class: 'badge' }, due) : null),
       h('button', { class: 'navbtn' + (route.name === 'graph' ? ' on' : ''), onclick: () => go('#/graph') }, icon('graph'), 'Graphe de connaissances'),
       h('button', { class: 'navbtn' + (route.name === 'manage' ? ' on' : ''), onclick: () => go('#/manage') }, icon('book'), 'Matières, profs, élèves')),
@@ -387,7 +389,7 @@ function renderMain() {
 function viewWelcome() {
   return h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Bienvenue'), h('h2', {}, 'Profite du cours. Je m’occupe du reste.'),
     h('p', { class: 'soft', style: 'max-width:640px;color:var(--soft)' }, 'Lance l’écoute d’un cours Zoom ou d’un replay : il est transcrit en direct, puis Claude prépare le résumé, les points clés, les fiches de révision, la mindmap et relie les notions entre tous tes cours.'),
-    h('p', {}, h('button', { class: 'btn pri', onclick: newCourse }, icon('plus'), 'Créer mon premier cours')));
+    h('p', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Cours avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'Cours à partir de notes')));
 }
 
 /* ============================== vue cours ============================== */
@@ -417,12 +419,14 @@ function viewCourse(c) {
     await setLinks({ teacherId: e.target.value }); } },
     h('option', { value: '' }, 'Professeur…'), teachers.map(t => h('option', { value: t.id, selected: t.id === c.teacherId }, t.name)), h('option', { value: '__new' }, '+ Nouveau professeur'));
   const numIn = h('input', { class: 'sub-in num', type: 'number', min: 1, max: 9999, inputmode: 'numeric', placeholder: 'N°', value: c.number || '', 'aria-label': 'Numéro du cours', onchange: e => setLinks({ number: e.target.value }) });
+  const isoDay = t => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+  const dateIn = h('input', { class: 'sub-in date', type: 'date', value: isoDay(c.created), 'aria-label': 'Date du cours', onchange: async e => { if (!e.target.value) return; await setLinks({ date: e.target.value }); c.created = Date.parse(e.target.value + 'T12:00:00'); renderSide(); const eb = $('#eyebrow'); if (eb) eb.textContent = courseLabel(c); } });
   const perSel = h('select', { class: 'sel pick', 'aria-label': 'Périodicité', onchange: e => setLinks({ period: e.target.value }) }, Object.entries(PERIODS).map(([k, l]) => h('option', { value: k, selected: k === (c.period || '') }, l)));
   const head = h('div', { class: 'head' },
     h('div', { class: 'grow' }, h('div', { class: 'eyebrow', id: 'eyebrow' }, courseLabel(c)),
       h('input', { class: 'title-in', dir: 'auto', value: c.title, 'aria-label': 'Titre', oninput: e => { c.title = e.target.value; c.autoTitle = false; patchSoon(c.id, { title: e.target.value }); }, onchange: renderSide })),
     delBtn);
-  const meta2 = h('div', { class: 'metarow' }, subjSel, teachSel, numIn, perSel);
+  const meta2 = h('div', { class: 'metarow' }, dateIn, subjSel, teachSel, numIn, perSel);
   const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
   let content;
   if (tab === 'atelier') content = viewAtelier(c);
@@ -434,7 +438,7 @@ function viewCourse(c) {
 
 /* ============================== notes (PDF, photos) ============================== */
 const fmtSize = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' Mo' : Math.max(1, Math.round(n / 1e3)) + ' Ko';
-let noteAuthor = '', uploading = 0;
+let noteAuthor = '', uploading = 0, textOpen = false;
 function myId() { return (meta.students.find(s => s.me) || {}).id || ''; }
 async function uploadNotes(c, files) {
   const okType = f => /pdf|image\/(jpeg|png|webp)/.test(f.type) || /\.(pdf|jpe?g|png|webp)$/i.test(f.name);
@@ -457,6 +461,17 @@ async function uploadNotes(c, files) {
   flash('Notes ajoutées. Clique sur « Mettre à jour avec les notes » pour que Claude les intègre.');
 }
 function notesPending(c) { const used = new Set(arr(c.analysis?.notesUsed)); return arr(c.notes).filter(n => !used.has(n.id)); }
+function textForm(c) {
+  const name = h('input', { class: 'sub-in grow', dir: 'auto', placeholder: 'Titre (ex. Notes de Sara, cours 3)', 'aria-label': 'Titre des notes' });
+  const ta = h('textarea', { class: 'transcript', dir: 'auto', placeholder: 'Colle ici des notes tapées : un document, un message, un résumé d’un camarade…', 'aria-label': 'Texte des notes', style: 'min-height:180px' });
+  const add = async () => {
+    if (ta.value.trim().length < 20) { flash('Colle au moins quelques phrases.'); return; }
+    try { const n = await api('/api/courses/' + c.id + '/notes/text', { method: 'POST', body: { name: name.value, text: ta.value, studentId: noteAuthor || myId() } }); c.notes = [...arr(c.notes), n]; textOpen = false; render(); flash('Texte ajouté. Clique sur « Mettre à jour » pour que Claude l’intègre.'); }
+    catch (e) { flash(e.message); }
+  };
+  return h('div', { class: 'card' }, h('h2', { style: 'margin:0 0 12px;font:600 20px var(--serif)' }, 'Coller des notes en texte'), h('div', { class: 'row', style: 'margin-bottom:10px' }, name), ta,
+    h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn pri', onclick: add }, icon('plus'), 'Ajouter ces notes'), h('button', { class: 'btn ghost', onclick: () => { textOpen = false; renderMain(); } }, 'Annuler')));
+}
 function viewNotes(c) {
   const students = meta.students;
   const authorSel = h('select', { class: 'sel pick', 'aria-label': 'Auteur des notes', onchange: async e => {
@@ -472,7 +487,7 @@ function viewNotes(c) {
     onclick: () => input.click(), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
     ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
     ondrop: e => { e.preventDefault(); drop.classList.remove('over'); uploadNotes(c, e.dataTransfer.files); } },
-    h('div', { class: 'dzico' }, icon('upload', 26)), h('b', {}, uploading ? 'Envoi en cours…' : 'Dépose tes PDF ou photos de notes ici'), h('span', { class: 'mute small' }, 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par Claude'), input);
+    h('div', { class: 'dzico' }, icon('upload', 26)), h('b', {}, uploading ? 'Envoi en cours…' : 'Dépose tes PDF ou photos de notes ici'), h('span', { class: 'mute small' }, 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par Claude · tu peux aussi coller du texte'), input);
   const pend = notesPending(c), busy = isBusy(c);
   const rows = arr(c.notes).map(n => {
     const st = students.find(s => s.id === n.studentId), used = !pend.includes(n);
@@ -481,9 +496,9 @@ function viewNotes(c) {
     const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
       if (!del) { delBtn.textContent = 'Confirmer'; del = setTimeout(() => { del = null; delBtn.textContent = 'Retirer'; }, 3000); return; }
       try { await api('/api/courses/' + c.id + '/notes/' + n.id, { method: 'DELETE' }); c.notes = c.notes.filter(x => x.id !== n.id); render(); } catch (e) { flash(e.message); } } }, 'Retirer');
-    const who = h('select', { class: 'sel mini', 'aria-label': 'Auteur', onchange: async e => { try { await api('/api/courses/' + c.id + '/notes/' + n.id, { method: 'PATCH', body: { studentId: e.target.value } }); n.studentId = e.target.value; n.chars = 0; n.error = ''; flash('Auteur modifié : les notes seront relues à la prochaine mise à jour.'); } catch (er) { flash(er.message); } } },
+    const who = h('select', { class: 'sel mini', 'aria-label': 'Auteur', onchange: async e => { try { await api('/api/courses/' + c.id + '/notes/' + n.id, { method: 'PATCH', body: { studentId: e.target.value } }); n.studentId = e.target.value; if (c.analysis) c.analysis.notesUsed = arr(c.analysis.notesUsed).filter(x => x !== n.id); flash('Auteur modifié : prends « Mettre à jour » pour que Claude en tienne compte.'); } catch (er) { flash(er.message); } } },
       h('option', { value: '' }, 'Auteur inconnu'), students.map(s => h('option', { value: s.id, selected: s.id === n.studentId }, s.name + (s.me ? ' (moi)' : ''))));
-    return h('div', { class: 'note' }, h('div', { class: 'nico', style: '--sc:' + (st?.color || '#8fa39d') }, icon(n.kind === 'pdf' ? 'book' : 'upload', 20)),
+    return h('div', { class: 'note' }, h('div', { class: 'nico', style: '--sc:' + (st?.color || '#8fa39d') }, icon(n.kind === 'pdf' ? 'book' : n.kind === 'text' ? 'spark' : 'upload', 20)),
       h('div', { class: 'ninfo' }, h('a', { class: 'nname', href: '/api/courses/' + c.id + '/notes/' + n.id + '/file', target: '_blank', rel: 'noopener', dir: 'auto' }, n.name),
         h('div', { class: 'row small mute', style: 'gap:8px;flex-wrap:wrap' }, who, fmtSize(n.size), state)), delBtn);
   });
@@ -492,7 +507,8 @@ function viewNotes(c) {
   return h('div', {}, statusBanner(c),
     h('div', { class: 'card' }, h('h2', { style: 'margin:0 0 4px;font:600 22px var(--serif)' }, 'Notes complémentaires'),
       h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Tes notes (même manuscrites) et celles de tes camarades. Claude les lit, les compare à la transcription, complète le cours, corrige les erreurs et signale les divergences en citant l’élève.'),
-      h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute small' }, 'Auteur des prochains fichiers :'), authorSel), drop),
+      h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute small' }, 'Auteur des prochains fichiers :'), authorSel, h('button', { class: 'btn sm', onclick: () => { textOpen = !textOpen; renderMain(); } }, 'Coller du texte')), drop),
+    textOpen ? textForm(c) : null,
     arr(c.notes).length ? h('div', { class: 'card' }, h('div', { class: 'nlist' }, rows), h('div', { class: 'row', style: 'margin-top:16px' }, go2,
       h('span', { class: 'mute small' }, !(str(tx.get(c.id)).length >= 80) ? 'Pas de transcription : l’analyse se fera uniquement à partir des notes.' : 'Le résumé, les fiches, la mindmap et le graphe sont recalculés.'))) : null);
 }
@@ -591,7 +607,7 @@ function viewAtelier(c) {
       other ? h('div', { class: 'status', style: 'margin-top:16px' }, 'Une écoute est déjà en cours dans un autre cours.') : h('div', { class: 'sources' },
         h('button', { class: 'source main', onclick: () => startListening('tab') }, h('span', { class: 'ic' }, icon('monitor', 24)), h('b', {}, 'Onglet ou ordinateur'), h('span', {}, 'Zoom, replay vidéo, YouTube… capte le son que tu entends.')),
         h('button', { class: 'source', onclick: () => startListening('mic') }, h('span', { class: 'ic' }, icon('mic', 24)), h('b', {}, 'Micro'), h('span', {}, 'Pour un cours en salle ou une dictée.')),
-        importTile()),
+        importTile(), notesTile(c)),
       h('ol', { class: 'how' },
         h('li', {}, 'Ouvre ton cours (Zoom dans le navigateur ou la vidéo du replay) dans un onglet.'),
         h('li', {}, 'Clique sur « Onglet ou ordinateur », choisis l’onglet du cours et coche « Partager l’audio de l’onglet ».'),
@@ -614,6 +630,7 @@ let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(
 
 /* ---------- import de fichiers audio / vidéo ---------- */
 let imp = null;
+function notesTile(c) { return h('button', { class: 'source', onclick: () => { location.hash = '#/c/' + c.id + '/notes'; } }, h('span', { class: 'ic' }, icon('book', 24)), h('b', {}, 'Mes notes'), h('span', {}, 'Pas d’audio ? Pars de notes : PDF, photos (même manuscrites) ou texte collé.')); }
 function importTile() {
   const inp = h('input', { type: 'file', accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.mp4,.mkv,.aac,.flac', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); } });
   return h('button', { class: 'source drop', onclick: () => inp.click() }, inp, h('span', { class: 'ic' }, icon('upload', 24)), h('b', {}, 'Importer un fichier'), h('span', {}, 'Audio ou vidéo du cours (mp3, m4a, wav, mp4…). Tu peux aussi le glisser ici.'));
