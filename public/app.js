@@ -639,6 +639,15 @@ function moduleStrip(c) {
       : h('p', { class: 'mute', dir: 'auto' }, c.analysis ? 'La synthèse du module est en préparation…' : 'Dès que ce cours est analysé, il rejoint la synthèse du module (' + n + ' cours déjà analysé' + (n > 1 ? 's' : '') + ').'));
 }
 
+// titre qui passe à la ligne au lieu d'être coupé
+function titleBox(c) {
+  const t = h('textarea', { class: 'title-in', rows: 1, dir: 'auto', 'aria-label': 'Titre',
+    oninput: e => { fit(); c.title = e.target.value; c.autoTitle = false; patchSoon(c.id, { title: e.target.value }); },
+    onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }, onchange: renderSide }, c.title);
+  const fit = () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; };
+  requestAnimationFrame(fit); addEventListener('resize', fit, { once: true });
+  return t;
+}
 /* ============================== vue cours ============================== */
 function viewCourse(c) {
   const tabs = [['atelier', 'Atelier'], ['notes', 'Notes' + (arr(c.notes).length ? ' (' + c.notes.length + ')' : '')], ['resume', 'Résumé'], ['fiches', 'Fiches'], ['mindmap', 'Mindmap'], ['quiz', 'Quiz']];
@@ -660,7 +669,7 @@ function viewCourse(c) {
   const perSel = h('select', { class: 'sel pick', 'aria-label': 'Périodicité', onchange: e => setLinks({ period: e.target.value }) }, Object.entries(PERIODS).map(([k, l]) => h('option', { value: k, selected: k === (c.period || '') }, l)));
   const head = h('div', { class: 'head' },
     h('div', { class: 'grow' }, h('div', { class: 'eyebrow', id: 'eyebrow' }, courseLabel(c)),
-      h('input', { class: 'title-in', dir: 'auto', value: c.title, 'aria-label': 'Titre', oninput: e => { c.title = e.target.value; c.autoTitle = false; patchSoon(c.id, { title: e.target.value }); }, onchange: renderSide })),
+      titleBox(c)),
     h('div', { class: 'row' }, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe'), delBtn));
   const meta2 = h('div', { class: 'metarow' }, classChip(c), dateIn, teachSel, numIn, perSel);
   const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
