@@ -1,8 +1,8 @@
 services:
   app:
-    build: .
+    build: ..
     restart: unless-stopped
-    env_file: .env
+    env_file: ../.env
     volumes:
       - data:/data
     ports:

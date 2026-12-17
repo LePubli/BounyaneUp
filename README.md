@@ -10,7 +10,9 @@
 1. Sur **ton PC**, génère un jeton Claude : `claude setup-token` (copie le jeton affiché).
 2. Sur le VPS : copie ce dossier, puis `cp .env.example .env` et remplis `APP_PASSWORD`, `DOMAIN`, `CLAUDE_CODE_OAUTH_TOKEN`.
 3. Fais pointer ton domaine (enregistrement DNS A) vers l'IP du VPS.
-4. `docker compose up -d --build`
+4. `docker compose -f extras/docker-compose.yml up -d --build` (les fichiers compose et le Caddyfile sont dans `extras/`, pour un VPS sans panneau).
+
+   **Avec un panneau comme DockPanel :** utilise « Git Deploy » sur ce dépôt (Dockerfile à la racine, port 8000, volume `/data`, variables `APP_PASSWORD` et `CLAUDE_CODE_OAUTH_TOKEN`). Il ne doit pas y avoir de fichier compose à la racine du dépôt.
 5. Ouvre `https://ton-domaine`. HTTPS est obligatoire : sans lui le navigateur refuse la capture audio.
 
 Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localhost:8000 user@vps` et ouvre http://localhost:8000 (localhost compte comme sécurisé).
