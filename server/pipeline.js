@@ -5,7 +5,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const [CLAUDE_BIN, ...CLAUDE_PREFIX] = (process.env.CLAUDE_BIN || 'claude').split(' '); // "claude" par défaut (CLAUDE_BIN sert aux tests)
+// Le CLI vient soit d'une installation globale (Docker), soit de node_modules (Git Deploy / Nixpacks).
+const LOCAL_CLAUDE = path.join(__dirname, '..', 'node_modules', '.bin', 'claude');
+const [CLAUDE_BIN, ...CLAUDE_PREFIX] = (process.env.CLAUDE_BIN || (fs.existsSync(LOCAL_CLAUDE) ? LOCAL_CLAUDE : 'claude')).split(' '); // CLAUDE_BIN sert aux tests
 const CLAUDE_MODEL = (process.env.CLAUDE_MODEL || '').trim();
 
 class ClaudeError extends Error {}

@@ -1,0 +1,5 @@
+# Utilisé quand le panneau construit avec Nixpacks (Git Deploy) : appli Node, pas un site statique.
+providers = ["node"]
+
+[start]
+cmd = "node server/server.js"
