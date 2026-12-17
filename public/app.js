@@ -341,6 +341,7 @@ async function refreshList() {
   for (const id of [...courses.keys()]) if (!ids.has(id)) courses.delete(id);
 }
 const isBusy = c => ['queued', 'analyzing'].includes(c.status?.stage);
+let hasApk = false;
 const prevMod = new Map();
 function startPolling() {
   setInterval(async () => {
@@ -435,6 +436,7 @@ function renderSide() {
     h('div', { class: 'sect' }, 'Mes cours'),
     h('div', { id: 'list' }, items.length ? items : h('div', { class: 'mute small', style: 'padding:8px 12px' }, 'Aucun cours pour l’instant.')),
     h('div', { class: 'sidefoot' },
+      hasApk ? h('a', { class: 'btn sm ghost', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk' }, icon('down', 16), 'App Android') : null,
       h('button', { class: 'btn sm ghost', onclick: () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; localStorage.setItem('cs-theme', t); } }, icon('sun', 16), 'Thème'),
       h('button', { class: 'btn sm ghost', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 16), 'Quitter')));
 }
@@ -1071,6 +1073,7 @@ function initGraph() {
 async function init() {
   try { await Promise.all([refreshList(), loadMeta()]); } catch { return; }
   render(); await onRoute(); startPolling();
+  fetch('/downloads/cours-studio.apk', { method: 'HEAD' }).then(r => { if (r.ok) { hasApk = true; renderSide(); } }).catch(() => {});
 }
 addEventListener('hashchange', onRoute);
 $('#scrim')?.addEventListener('click', () => toggleDrawer(false));

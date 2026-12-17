@@ -56,6 +56,17 @@ jobs:
           path: cours-studio.apk
           retention-days: 30
 
+      - name: Ajouter l'APK au site (bouton de téléchargement dans l'appli)
+        run: |
+          mkdir -p public/downloads
+          cp cours-studio.apk public/downloads/cours-studio.apk
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/downloads/cours-studio.apk
+          git commit -m "APK Android mis à jour [skip ci]"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
       - name: Publier l'APK dans les Releases (lien de téléchargement fixe)
         uses: softprops/action-gh-release@v2
         with:
