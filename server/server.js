@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, extractNote, ClaudeError } = require('./pipeline');
+const { analyze, extractNote, summarizeModule, ClaudeError } = require('./pipeline');
 
 const PORT = +process.env.PORT || 8000;
 const DATA = process.env.DATA_DIR || '/data';
@@ -33,8 +33,8 @@ function persist(c) {
 /* ------------------------------ matières, professeurs, élèves ------------------------------ */
 const META_FILE = path.join(DATA, 'meta.json');
 const PALETTE = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564', '#ff9f6b', '#5fd0e8', '#e58bff', '#f2d15a'];
-let meta = { subjects: [], teachers: [], students: [] };
-try { const m = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); meta = { subjects: m.subjects || [], teachers: m.teachers || [], students: m.students || [] }; } catch {}
+let meta = { subjects: [], teachers: [], students: [], modules: [] };
+try { const m = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); meta = { subjects: m.subjects || [], teachers: m.teachers || [], students: m.students || [], modules: m.modules || [] }; } catch {}
 const newId = () => crypto.randomBytes(5).toString('hex');
 const KINDS = { subjects: 'matière', teachers: 'professeur', students: 'élève' };
 const saveMeta = () => { const tmp = META_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(meta)); fs.renameSync(tmp, META_FILE); };
@@ -54,7 +54,16 @@ function subjectByName(name) {
   if (changed) saveMeta();
 }
 function persistLater(c) { const file = path.join(COURSES_DIR, c.id + '.json'); fs.writeFileSync(file, JSON.stringify(c)); }
+const moduleOf = id => meta.modules.find(x => x.id === id);
+const moduleCourses = mo => [...courses.values()].filter(c => c.moduleId === mo.id).sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created);
+// Un cours du module a changé : la synthèse est à refaire (automatiquement tant que le module n'est pas clôturé).
+function touchModule(id) {
+  const mo = id && moduleOf(id); if (!mo) return;
+  mo.rev = (mo.rev || 0) + 1; mo.stale = true; saveMeta();
+  if (!mo.closed && (mo.synth || moduleCourses(mo).some(x => x.analysis))) enqueueModule(mo.id);
+}
 function applyLinks(c, b) {
+  const prevMod = c.moduleId || '';
   if ('subjectId' in b) { const s = meta.subjects.find(x => x.id === b.subjectId); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; }
   else if (typeof b.subject === 'string') { const s = subjectByName(b.subject); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; saveMeta(); }
   if ('teacherId' in b) c.teacherId = meta.teachers.some(x => x.id === b.teacherId) ? b.teacherId : '';
@@ -62,6 +71,15 @@ function applyLinks(c, b) {
   if ('period' in b) c.period = PERIODS.includes(b.period) ? b.period : '';
   if ('source' in b) c.source = b.source === 'notes' ? 'notes' : 'audio';
   if (typeof b.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(b.date)) { const t = Date.parse(b.date + 'T12:00:00'); if (t > 9.46e11 && t < 4.1e12) c.created = t; }
+  // le module doit appartenir à la matière du cours
+  if (c.moduleId) { const mo = moduleOf(c.moduleId); if (!mo || (mo.subjectId && mo.subjectId !== c.subjectId)) c.moduleId = ''; }
+  if ('moduleId' in b) {
+    const mo = moduleOf(b.moduleId);
+    if (!mo) c.moduleId = '';
+    else if (mo.closed && mo.id !== prevMod) { /* module clôturé : plus de nouveau cours */ }
+    else { c.moduleId = mo.id; if (mo.subjectId && c.subjectId !== mo.subjectId) { const s = meta.subjects.find(x => x.id === mo.subjectId); if (s) { c.subjectId = s.id; c.subject = s.name; } } }
+  }
+  if ((c.moduleId || '') !== prevMod && c.analysis) { touchModule(prevMod); touchModule(c.moduleId); }
 }
 const words = t => (t || '').trim() ? t.trim().split(/\s+/).length : 0;
 const light = c => { const { transcript, notes, ...rest } = c; return { ...rest, words: words(transcript), notes: (notes || []).map(({ text, ...n }) => ({ ...n, chars: (text || '').length })) }; };
@@ -86,9 +104,41 @@ function enqueue(id) {
   c.status = { stage: 'queued', msg: "En attente d'analyse…" }; persist(c);
   pump();
 }
+function enqueueModule(mid) {
+  const mo = moduleOf(mid); if (!mo) return;
+  const key = 'mod:' + mid;
+  if (!queue.includes(key) && running !== key) queue.push(key);
+  mo.status = { stage: 'queued', msg: 'En attente…' }; saveMeta();
+  pump();
+}
+async function runModule(mid) {
+  const mo = moduleOf(mid); if (!mo) return pump();
+  running = 'mod:' + mid;
+  const set = (stage, msg) => { mo.status = { stage, msg }; saveMeta(); };
+  const rev0 = mo.rev || 0;
+  try {
+    const list = moduleCourses(mo).filter(c => c.analysis);
+    if (!list.length) { mo.synth = null; mo.stale = false; set('idle', ''); }
+    else {
+      const final = !!mo.closed;
+      set('analyzing', final ? 'Bilan final du module…' : 'Synthèse du module…');
+      const s = await summarizeModule(mo, (meta.subjects.find(x => x.id === mo.subjectId) || {}).name || '', list, final);
+      if (s.progression.length === list.length) s.progression.forEach((p, i) => { p.id = list[i].id; });
+      mo.synth = { ...s, final, at: Date.now(), count: list.length, courses: list.map(c => ({ id: c.id, title: c.title, number: c.number || null })) };
+      mo.stale = (mo.rev || 0) !== rev0;
+      set('done', final ? 'Module clôturé' : 'Synthèse à jour');
+    }
+  } catch (e) {
+    console.error('Synthèse du module échouée :', e.message);
+    mo.stale = true; set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant la synthèse : ' + e.message);
+  }
+  running = false;
+  if (mo.stale && !mo.closed && mo.status.stage === 'done') enqueueModule(mid); else pump();
+}
 async function pump() {
   if (running) return;
   const id = queue.shift(); if (!id) return;
+  if (id.startsWith('mod:')) return runModule(id.slice(4));
   const c = courses.get(id); if (!c) return pump();
   running = id;
   const set = (stage, msg) => { c.status = { stage, msg }; persist(c); };
@@ -110,6 +160,7 @@ async function pump() {
     c.analysis = r.analysis; c.cards = r.cards;
     if (c.autoTitle && r.title) c.title = r.title;
     set('done', 'Analyse terminée');
+    if (c.moduleId) touchModule(c.moduleId);
   } catch (e) {
     console.error('Analyse échouée :', e.message);
     set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant l\'analyse : ' + e.message);
@@ -117,6 +168,7 @@ async function pump() {
   running = false; pump();
 }
 for (const c of courses.values()) if (c.status && ['queued', 'analyzing'].includes(c.status.stage)) enqueue(c.id);
+for (const mo of meta.modules) if (mo.status && ['queued', 'analyzing'].includes(mo.status.stage)) enqueueModule(mo.id);
 
 /* ------------------------------ authentification ------------------------------ */
 const sign = v => crypto.createHmac('sha256', SECRET).update(v).digest('hex');
@@ -195,6 +247,50 @@ async function api(req, res, url) {
   if (p === '/api/me') return send(res, 200, { ok: true });
 
   if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
+  const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen))?)?$/);
+  if (mdm) {
+    const id = mdm[1], act = mdm[2];
+    const sameName = (name, sid, except) => meta.modules.some(x => x !== except && (x.subjectId || '') === (sid || '') && x.name.toLowerCase() === name.toLowerCase());
+    if (!id && m === 'POST') {
+      const b = await readBody(req, 4096), name = String(b.name || '').trim().slice(0, 80);
+      if (!name) return send(res, 400, { error: 'Le nom du module est obligatoire.' });
+      const sid = meta.subjects.some(x => x.id === b.subjectId) ? b.subjectId : '';
+      if (sameName(name, sid)) return send(res, 409, { error: 'Ce module existe déjà dans cette matière.' });
+      const mo = { id: newId(), name, subjectId: sid, closed: false, closedAt: 0, created: Date.now(), stale: false, rev: 0, synth: null, status: { stage: 'idle', msg: '' } };
+      meta.modules.push(mo); saveMeta(); return send(res, 201, mo);
+    }
+    const mo = moduleOf(id); if (!mo) return send(res, 404, { error: 'Module introuvable' });
+    if (!act) {
+      if (m === 'PATCH') {
+        const b = await readBody(req, 4096);
+        const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 80) : mo.name;
+        const sid = 'subjectId' in b ? (meta.subjects.some(x => x.id === b.subjectId) ? b.subjectId : '') : mo.subjectId;
+        if (sameName(name, sid, mo)) return send(res, 409, { error: 'Ce module existe déjà dans cette matière.' });
+        const moved = sid !== mo.subjectId;
+        mo.name = name; mo.subjectId = sid;
+        if (moved) { const s = meta.subjects.find(x => x.id === sid); for (const c of moduleCourses(mo)) { c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; persist(c); } }
+        saveMeta(); return send(res, 200, mo);
+      }
+      if (m === 'DELETE') {
+        for (const c of moduleCourses(mo)) { c.moduleId = ''; persist(c); }
+        meta.modules = meta.modules.filter(x => x !== mo); queue.splice(0, queue.length, ...queue.filter(k => k !== 'mod:' + mo.id)); saveMeta(); return send(res, 200, { ok: true });
+      }
+      return send(res, 405, { error: 'Méthode non permise' });
+    }
+    if (m !== 'POST') return send(res, 405, { error: 'Méthode non permise' });
+    const list = moduleCourses(mo);
+    if (act === 'reopen') {
+      mo.closed = false; mo.closedAt = 0; mo.stale = true; mo.rev = (mo.rev || 0) + 1;
+      if (mo.synth) { mo.synth.final = false; mo.synth.conclusion = ''; }
+      saveMeta(); return send(res, 200, mo);
+    }
+    if (!list.some(c => c.analysis)) return send(res, 400, { error: 'Il faut au moins un cours analysé dans ce module.' });
+    if (act === 'close') {
+      if (list.some(c => ['queued', 'analyzing'].includes(c.status && c.status.stage))) return send(res, 400, { error: 'Attends la fin de l’analyse des cours du module avant de le clôturer.' });
+      mo.closed = true; mo.closedAt = Date.now(); saveMeta(); enqueueModule(mo.id); return send(res, 202, mo);
+    }
+    enqueueModule(mo.id); return send(res, 202, mo); // synthesize
+  }
   const km = p.match(/^\/api\/meta\/(subjects|teachers|students)(?:\/([a-f0-9]{10}))?$/);
   if (km) {
     const kind = km[1], list = meta[kind], id = km[2];
@@ -223,7 +319,7 @@ async function api(req, res, url) {
     }
     if (m === 'DELETE') {
       meta[kind] = list.filter(x => x !== it);
-      if (kind === 'subjects') { meta.teachers.forEach(t => { t.subjectIds = (t.subjectIds || []).filter(s => s !== it.id); }); for (const c of courses.values()) if (c.subjectId === it.id) { c.subjectId = ''; c.subject = ''; persist(c); } }
+      if (kind === 'subjects') { meta.modules.forEach(mo => { if (mo.subjectId === it.id) mo.subjectId = ''; }); meta.teachers.forEach(t => { t.subjectIds = (t.subjectIds || []).filter(s => s !== it.id); }); for (const c of courses.values()) if (c.subjectId === it.id) { c.subjectId = ''; c.subject = ''; persist(c); } }
       if (kind === 'teachers') for (const c of courses.values()) if (c.teacherId === it.id) { c.teacherId = ''; persist(c); }
       saveMeta(); return send(res, 200, { ok: true });
     }
@@ -285,7 +381,7 @@ async function api(req, res, url) {
 
   if (!mm[2]) {
     if (m === 'GET') return send(res, 200, c);
-    if (m === 'DELETE') { courses.delete(c.id); fs.rmSync(path.join(NOTES_DIR, c.id), { recursive: true, force: true }); try { fs.unlinkSync(path.join(COURSES_DIR, c.id + '.json')); } catch {} return send(res, 200, { ok: true }); }
+    if (m === 'DELETE') { courses.delete(c.id); fs.rmSync(path.join(NOTES_DIR, c.id), { recursive: true, force: true }); try { fs.unlinkSync(path.join(COURSES_DIR, c.id + '.json')); } catch {} if (c.moduleId && c.analysis) touchModule(c.moduleId); return send(res, 200, { ok: true }); }
     if (m === 'PATCH') {
       const b = await readBody(req);
       if (typeof b.title === 'string') { c.title = b.title.trim().slice(0, 120) || 'Sans titre'; c.autoTitle = false; }

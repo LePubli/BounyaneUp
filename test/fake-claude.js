@@ -6,6 +6,9 @@ process.stdin.on('data', d => p += d).on('end', () => {
     if (p.includes('Retranscris tout le contenu')) {
       const f = require('fs').readdirSync('.').find(x => x.startsWith('note.'));
       console.log(f ? 'Notes retranscrites depuis ' + f + ' (' + require('fs').statSync(f).size + ' octets) : la membrane plasmique est une bicouche lipidique ; les protéines assurent le transport.' : 'FICHIER ABSENT');
+    } else if (p.includes('MODULE de formation')) {
+      const final = p.includes('CLÔTURÉ');
+      console.log(JSON.stringify({ overview: 'Synthèse du module (' + (p.match(/COURS /g) || []).length + ' cours) : les cours s’enchaînent autour d’un même fil conducteur.', progression: (p.match(/^COURS [^\n]+/gm) || []).filter(x => !x.includes('DU MODULE')).map(x => ({ course: x.replace(/^COURS /, ''), gist: 'Ce cours apporte un élément du module.' })), keyPoints: ['Point cumulé 1', 'Point cumulé 2'], themes: [{ name: 'Fil rouge', text: 'Ce thème traverse plusieurs cours.' }], retain: ['À retenir 1'], conclusion: final ? 'Bilan final : le module est terminé et l’essentiel est acquis.' : '', next: final ? '' : 'Approfondir les prochains cours.' }));
     } else if (p.includes('"flashcards"')) {
       console.log('```json\n' + JSON.stringify({
         title: 'La photosynthèse', summary: 'La photosynthèse est le processus par lequel les plantes convertissent la lumière en énergie chimique.\nElle se déroule dans les chloroplastes et comporte une phase claire et un cycle de Calvin.',

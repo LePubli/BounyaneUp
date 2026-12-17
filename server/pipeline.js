@@ -91,6 +91,38 @@ Réponds UNIQUEMENT par la transcription, sans commentaire.`;
   return out.slice(0, 90000);
 }
 
+/* ------------------------------ synthèse d'un module ------------------------------ */
+const pM = (mo, subjectName, blocks, final) => 'Tu es un assistant pédagogique. Voici les cours déjà analysés d\'un MODULE de formation (matière : ' + (subjectName || 'non précisée') + ' ; module : ' + mo.name + '), dans l\'ordre. Rédige la synthèse d\'ensemble de ce module à partir d\'eux : elle sert à retrouver d\'un coup d\'œil tout ce qui a été vu jusqu\'ici. Écris en français, garde les termes arabes ou techniques d\'origine. N\'invente rien : appuie-toi uniquement sur les cours fournis, relie-les entre eux et signale les nuances ou les évolutions d\'un cours à l\'autre.\n' +
+  (final ? 'Le module est CLÔTURÉ : tous les cours ont eu lieu. Rédige un bilan final dans "conclusion" et laisse "next" vide.' : 'Le module est EN COURS : d\'autres cours peuvent encore s\'ajouter. Dis dans "next" ce qui reste à approfondir ou à relier, et laisse "conclusion" vide.') + `
+
+Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
+{"overview":"synthèse du module en 8 à 14 phrases : fil conducteur, grandes idées, ce qui est acquis","progression":[{"course":"Cours n°1 — titre","gist":"ce que ce cours apporte, en 2 à 3 phrases, et son lien avec le précédent"}],"keyPoints":["10 à 20 points essentiels, cumulés sur tout le module"],"themes":[{"name":"fil rouge","text":"2 à 3 phrases : comment ce thème traverse plusieurs cours"}],"retain":["5 à 8 choses à absolument retenir"],"conclusion":"` + (final ? 'bilan final en 8 à 12 phrases : ce que le module a permis de comprendre, comment les cours s\'enchaînent, l\'essentiel à retenir' : '') + '","next":"' + (final ? '' : '2 à 4 phrases') + `"}
+Contraintes : "progression" contient exactement une entrée par cours, dans le même ordre ; 3 à 6 "themes".
+
+COURS DU MODULE :
+` + blocks;
+
+async function summarizeModule(mo, subjectName, list, final) {
+  const blocks = list.map(c => {
+    const a = c.analysis, d = c.created ? ' (' + new Date(c.created).toLocaleDateString('fr-FR') + ')' : '';
+    const head = 'COURS ' + (c.number ? 'n°' + c.number : '(sans numéro)') + ' — ' + c.title + d;
+    return clip(head + '\nRésumé : ' + a.summary + '\nPoints clés :\n' + L(a.keyPoints).slice(0, 12).map(k => '- ' + k).join('\n') + '\nNotions : ' + L(a.concepts).slice(0, 15).map(k => k.name).join(', '), 4500);
+  }).join('\n\n---\n\n');
+  const R = parseJSON(await runClaude(pM(mo, subjectName, blocks, final)));
+  const out = {
+    overview: S(R.overview),
+    progression: L(R.progression).map(p => ({ course: clip(S(p && p.course), 140), gist: S(p && p.gist) })).filter(p => p.gist),
+    keyPoints: L(R.keyPoints).map(S).filter(Boolean),
+    themes: L(R.themes).map(t => ({ name: clip(S(t && t.name), 80), text: S(t && t.text) })).filter(t => t.name && t.text),
+    retain: L(R.retain).map(S).filter(Boolean),
+    conclusion: S(R.conclusion), next: S(R.next)
+  };
+  if (!out.overview && !out.keyPoints.length) throw new ClaudeError('Synthèse vide, réessaie.');
+  if (final && !out.conclusion) throw new ClaudeError('Bilan final vide, réessaie.');
+  if (!final) out.conclusion = '';
+  return out;
+}
+
 /* ------------------------------ nettoyage ------------------------------ */
 const S = x => typeof x === 'string' ? x.trim() : (x == null ? '' : String(x).trim());
 const L = x => Array.isArray(x) ? x : [];
@@ -134,4 +166,4 @@ async function analyze(course, knownNames, progress, notes = []) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, extractNote, ClaudeError };
+module.exports = { analyze, extractNote, summarizeModule, ClaudeError };

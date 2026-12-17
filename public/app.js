@@ -36,6 +36,8 @@ const ICONS = {
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   logo: '<path d="M4 14c2.5-7 5-7 6 0s3.5 7 6-1.5c.8-2.5 2-3.5 4-3.5" />'
 };
 function icon(name, size) {
@@ -78,14 +80,19 @@ let route = { name: 'home' }, tab = 'atelier';
 let quiz = null, rv = null, gsel = null, showCourseNodes = true;
 const prevStage = new Map();
 
-const meta = { subjects: [], teachers: [], students: [] };   // matières, professeurs, élèves
+const meta = { subjects: [], teachers: [], students: [], modules: [] };   // matières, modules, professeurs, élèves
 async function loadMeta() { try { Object.assign(meta, await api('/api/meta')); } catch (e) { if (e.message === 'auth') throw e; } }
 const subjects = () => meta.subjects.map(s => s.name);
 const GPAL = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564'];
 const subjColor = s => { if (!s) return '#8fa39d'; const m = meta.subjects.find(x => x.name === s); return m ? m.color : GPAL[Math.abs([...s].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7)) % GPAL.length]; };
 const teacherOf = c => meta.teachers.find(t => t.id === c.teacherId);
+const moduleOf = id => meta.modules.find(m => m.id === id);
+const subjectOf = id => meta.subjects.find(s => s.id === id);
+const modCourses = mo => [...courses.values()].filter(c => c.moduleId === mo.id).sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created);
+const modColor = mo => (subjectOf(mo.subjectId) || {}).color || '#8fa39d';
+const modWorking = mo => ['queued', 'analyzing'].includes(mo.status?.stage);
 const PERIODS = { '': 'Périodicité', quotidien: 'Quotidien', hebdo: 'Hebdomadaire', bimensuel: 'Toutes les 2 semaines', mensuel: 'Mensuel', ponctuel: 'Ponctuel' };
-const courseLabel = c => [c.subject || 'Cours', c.number ? 'Cours n°' + c.number : '', teacherOf(c)?.name, PERIODS[c.period] && c.period ? PERIODS[c.period].toLowerCase() : '', fmtDate(c.created)].filter(Boolean).join(' · ');
+const courseLabel = c => [c.subject || 'Cours', moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : '', teacherOf(c)?.name, PERIODS[c.period] && c.period ? PERIODS[c.period].toLowerCase() : '', fmtDate(c.created)].filter(Boolean).join(' · ');
 const sorted = () => [...courses.values()].sort((a, b) => b.created - a.created);
 const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 
@@ -93,7 +100,8 @@ const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
   if (p[0] === 'c' && p[1]) { route = { name: 'course', id: p[1] }; const cc = courses.get(p[1]); tab = p[2] || (cc?.analysis ? 'resume' : cc?.source === 'notes' ? 'notes' : 'atelier'); }
-  else if (p[0] === 'graph') route = { name: 'graph' };
+  else if (p[0] === 'm' && p[1]) route = { name: 'module', id: p[1] };
+  else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
   else if (p[0] === 'review') route = { name: 'review' };
   else if (p[0] === 'manage') route = { name: 'manage' };
   else route = { name: 'home' };
@@ -106,6 +114,7 @@ async function onRoute() {
     if (!courses.has(route.id)) { if (courses.size) return go('#/c/' + sorted()[0].id); route = { name: 'home' }; }
     else if (!tx.has(route.id)) { render(); try { const f = await api('/api/courses/' + route.id); tx.set(route.id, f.transcript || ''); } catch {} }
   }
+  if (route.name === 'module' && !moduleOf(route.id)) { route = { name: 'home' }; return go(courses.size ? '#/c/' + sorted()[0].id : '#/'); }
   if (route.name === 'review') startReview(null);
   render();
 }
@@ -332,15 +341,33 @@ async function refreshList() {
   for (const id of [...courses.keys()]) if (!ids.has(id)) courses.delete(id);
 }
 const isBusy = c => ['queued', 'analyzing'].includes(c.status?.stage);
+const prevMod = new Map();
 function startPolling() {
   setInterval(async () => {
-    if (![...courses.values()].some(isBusy)) return;
-    try { await refreshList(); renderSide(); updateAnalysisUI(); } catch {}
+    const busy = [...courses.values()].some(isBusy), mw = meta.modules.some(modWorking);
+    if (!busy && !mw) return;
+    try {
+      await refreshList(); await loadMeta();
+      let redraw = false;
+      for (const mo of meta.modules) {
+        const ps = prevMod.get(mo.id), st = mo.status?.stage; prevMod.set(mo.id, st);
+        if (ps && ['queued', 'analyzing'].includes(ps) && !['queued', 'analyzing'].includes(st)) {
+          if (st === 'done') flash(mo.closed ? '✓ Module « ' + mo.name + ' » clôturé : le bilan final est prêt.' : '✓ Synthèse du module « ' + mo.name + ' » mise à jour.');
+          if (route.name === 'module' && route.id === mo.id) redraw = true;
+        }
+      }
+      renderSide(); updateAnalysisUI(); updateModuleUI();
+      if (redraw) renderMain();
+    } catch {}
   }, 2500);
 }
-async function newCourse(source) {
+function updateModuleUI() {
+  if (route.name !== 'module') return; const mo = moduleOf(route.id), b = $('#modstat'); if (!mo || !b) return;
+  const t = b.querySelector('.msg'); if (t && modWorking(mo)) t.textContent = (mo.status.msg || 'Synthèse en cours…') + ' — tu peux quitter la page, ça continue sur le serveur.';
+}
+async function newCourse(source, extra) {
   source = source === 'notes' ? 'notes' : 'audio';
-  try { const c = await api('/api/courses', { method: 'POST', body: { source } }); courses.set(c.id, { ...c, words: 0, notes: [] }); tx.set(c.id, ''); go('#/c/' + c.id + '/' + (source === 'notes' ? 'notes' : 'atelier')); }
+  try { const c = await api('/api/courses', { method: 'POST', body: { source, ...(extra || {}) } }); courses.set(c.id, { ...c, words: 0, notes: [] }); tx.set(c.id, ''); go('#/c/' + c.id + '/' + (source === 'notes' ? 'notes' : 'atelier')); }
   catch (e) { flash(e.message); }
 }
 let saveTimers = {};
@@ -381,12 +408,21 @@ function renderSide() {
   const item = c => h('button', { class: 'item' + (route.name === 'course' && route.id === c.id ? ' on' : ''), style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
     h('span', { class: 't', dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title),
     h('span', { class: 'm' }, h('span', { class: 'dot ' + (isBusy(c) ? 'busy' : c.status?.stage === 'error' ? 'err' : c.analysis ? 'ok' : '') }), (teacherOf(c) ? teacherOf(c).name + ' · ' : '') + fmtDate(c.created)));
-  // regroupé par matière (puis par numéro de cours, puis par date)
-  const groups = new Map();
-  for (const c of sorted()) { const k = c.subject || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
-  for (const l of groups.values()) l.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || b.created - a.created);
+  // regroupé par matière, puis par module, puis par numéro de cours
+  const groups = new Map(), grp = k => { if (!groups.has(k)) groups.set(k, { mods: new Map(), loose: [] }); return groups.get(k); };
+  const modGroup = mo => (subjectOf(mo.subjectId) || {}).name || '';
+  for (const mo of meta.modules) grp(modGroup(mo)).mods.set(mo.id, []);
+  for (const c of sorted()) { const mo = c.moduleId && moduleOf(c.moduleId); if (mo) grp(modGroup(mo)).mods.get(mo.id).push(c); else grp(c.subject || '').loose.push(c); }
+  for (const g of groups.values()) { g.loose.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || b.created - a.created); for (const l of g.mods.values()) l.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created); }
   const keys = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'fr'));
-  const items = keys.flatMap(k => [keys.length > 1 || k ? h('div', { class: 'grp', style: '--sc:' + subjColor(k) }, h('i'), k || 'Sans matière', h('span', {}, groups.get(k).length)) : null, ...groups.get(k).map(item)]);
+  const modHead = (mo, list) => h('button', { class: 'modh' + (route.name === 'module' && route.id === mo.id ? ' on' : ''), style: '--sc:' + modColor(mo), onclick: () => go('#/m/' + mo.id) },
+    icon(mo.closed ? 'lock' : 'folder', 15), h('span', { class: 'mt', dir: 'auto' }, mo.name), modWorking(mo) ? h('span', { class: 'dot busy' }) : null, h('span', { class: 'cnt' }, list.length));
+  const items = keys.flatMap(k => {
+    const g = groups.get(k), total = g.loose.length + [...g.mods.values()].reduce((n, l) => n + l.length, 0);
+    const mods = [...g.mods.entries()].map(([id, list]) => ({ mo: moduleOf(id), list })).sort((a, b) => a.mo.created - b.mo.created);
+    return [keys.length > 1 || k ? h('div', { class: 'grp', style: '--sc:' + subjColor(k) }, h('i'), k || 'Sans matière', h('span', {}, total)) : null,
+      ...mods.flatMap(({ mo, list }) => [modHead(mo, list), ...list.map(c => { const it = item(c); it.classList.add('sub'); return it; })]), ...g.loose.map(item)];
+  });
   side.replaceChildren(
     h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'Cours Studio'), h('small', {}, 'Écoute · Comprends · Retiens'))),
     rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : document.createComment(''),
@@ -395,7 +431,7 @@ function renderSide() {
       h('button', { class: 'btn sm ghost', style: 'margin:0 0 10px;width:100%', onclick: () => newCourse('notes') }, icon('book', 16), 'Cours à partir de notes'),
       h('button', { class: 'navbtn' + (route.name === 'review' ? ' on' : ''), onclick: () => go('#/review') }, icon('cards'), 'Révision du jour', due ? h('span', { class: 'badge' }, due) : null),
       h('button', { class: 'navbtn' + (route.name === 'graph' ? ' on' : ''), onclick: () => go('#/graph') }, icon('graph'), 'Graphe de connaissances'),
-      h('button', { class: 'navbtn' + (route.name === 'manage' ? ' on' : ''), onclick: () => go('#/manage') }, icon('book'), 'Matières, profs, élèves')),
+      h('button', { class: 'navbtn' + (route.name === 'manage' ? ' on' : ''), onclick: () => go('#/manage') }, icon('book'), 'Matières, modules, élèves')),
     h('div', { class: 'sect' }, 'Mes cours'),
     h('div', { id: 'list' }, items.length ? items : h('div', { class: 'mute small', style: 'padding:8px 12px' }, 'Aucun cours pour l’instant.')),
     h('div', { class: 'sidefoot' },
@@ -409,6 +445,7 @@ function renderMain() {
   if (route.name === 'graph') body = viewGraph();
   else if (route.name === 'review') body = viewReview();
   else if (route.name === 'manage') body = viewManage();
+  else if (route.name === 'module') body = viewModule(moduleOf(route.id));
   else { const c = cur(); body = c ? viewCourse(c) : viewWelcome(); }
   m.append(h('div', { class: 'wrap' }, menu, body));
   if (route.name === 'graph') initGraph();
@@ -428,7 +465,9 @@ function viewCourse(c) {
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!del) { delBtn.textContent = 'Confirmer la suppression'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3000); } else { await api('/api/courses/' + c.id, { method: 'DELETE' }).catch(e => flash(e.message)); courses.delete(c.id); tx.delete(c.id); go('#/'); } } }, 'Supprimer');
   const setLinks = async body => {
     try { await api('/api/courses/' + c.id, { method: 'PATCH', body }); } catch (e) { flash(e.message); return; }
-    if ('subjectId' in body) { const s = meta.subjects.find(x => x.id === body.subjectId); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; }
+    if ('subjectId' in body) { const s = meta.subjects.find(x => x.id === body.subjectId); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; const mo = c.moduleId && moduleOf(c.moduleId); if (mo && mo.subjectId && mo.subjectId !== c.subjectId) c.moduleId = ''; }
+    if ('moduleId' in body) { const mo = moduleOf(body.moduleId); c.moduleId = mo ? mo.id : ''; if (mo && mo.subjectId) { const sj = subjectOf(mo.subjectId); if (sj) { c.subjectId = sj.id; c.subject = sj.name; } } }
+    if (('moduleId' in body || 'subjectId' in body) && c.analysis) { await loadMeta(); renderSide(); }
     if ('teacherId' in body) c.teacherId = body.teacherId;
     if ('number' in body) c.number = parseInt(body.number, 10) || null;
     if ('period' in body) c.period = body.period;
@@ -442,6 +481,15 @@ function viewCourse(c) {
     if (e.target.value === '__new') { const it = await quickAdd('subjects', 'Nom de la matière ?'); if (!it) { e.target.value = c.subjectId || ''; return; } await setLinks({ subjectId: it.id }); renderMain(); return; }
     await setLinks({ subjectId: e.target.value }); } },
     h('option', { value: '' }, 'Matière…'), meta.subjects.map(s => h('option', { value: s.id, selected: s.id === c.subjectId }, s.name)), h('option', { value: '__new' }, '+ Nouvelle matière'));
+  const modsFor = meta.modules.filter(mo => (!mo.closed || mo.id === c.moduleId) && (!c.subjectId || !mo.subjectId || mo.subjectId === c.subjectId));
+  const modSel = h('select', { class: 'sel pick', 'aria-label': 'Module', onchange: async e => {
+    if (e.target.value === '__new') {
+      if (!c.subjectId) { flash('Choisis d’abord une matière pour créer un module.'); e.target.value = c.moduleId || ''; return; }
+      const name = (prompt('Nom du module ? (ex. Qana’a)') || '').trim(); if (!name) { e.target.value = c.moduleId || ''; return; }
+      try { const mo = await api('/api/meta/modules', { method: 'POST', body: { name, subjectId: c.subjectId } }); meta.modules.push(mo); await setLinks({ moduleId: mo.id }); renderMain(); } catch (er) { flash(er.message); e.target.value = c.moduleId || ''; }
+      return; }
+    await setLinks({ moduleId: e.target.value }); renderMain(); } },
+    h('option', { value: '' }, 'Module…'), modsFor.map(mo => h('option', { value: mo.id, selected: mo.id === c.moduleId }, (c.subjectId ? '' : (subjectOf(mo.subjectId)?.name ? subjectOf(mo.subjectId).name + ' › ' : '')) + mo.name + (mo.closed ? ' (clôturé)' : ''))), h('option', { value: '__new' }, '+ Nouveau module'));
   const teachers = meta.teachers.filter(t => !c.subjectId || !(t.subjectIds || []).length || t.subjectIds.includes(c.subjectId) || t.id === c.teacherId);
   const teachSel = h('select', { class: 'sel pick', 'aria-label': 'Professeur', onchange: async e => {
     if (e.target.value === '__new') { const it = await quickAdd('teachers', 'Nom du professeur ?'); if (!it) { e.target.value = c.teacherId || ''; return; } await setLinks({ teacherId: it.id }); renderMain(); return; }
@@ -454,8 +502,8 @@ function viewCourse(c) {
   const head = h('div', { class: 'head' },
     h('div', { class: 'grow' }, h('div', { class: 'eyebrow', id: 'eyebrow' }, courseLabel(c)),
       h('input', { class: 'title-in', dir: 'auto', value: c.title, 'aria-label': 'Titre', oninput: e => { c.title = e.target.value; c.autoTitle = false; patchSoon(c.id, { title: e.target.value }); }, onchange: renderSide })),
-    delBtn);
-  const meta2 = h('div', { class: 'metarow' }, dateIn, subjSel, teachSel, numIn, perSel);
+    h('div', { class: 'row' }, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe'), delBtn));
+  const meta2 = h('div', { class: 'metarow' }, dateIn, subjSel, modSel, teachSel, numIn, perSel);
   const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
   let content;
   if (tab === 'atelier') content = viewAtelier(c);
@@ -578,10 +626,109 @@ function metaRow(kind, it) {
   if (kind === 'students') extra.push(h('label', { class: 'small mute row', style: 'margin-top:8px' }, h('input', { type: 'radio', name: 'me', checked: !!it.me, onchange: () => api('/api/meta/students/' + it.id, { method: 'PATCH', body: { me: true } }).then(() => { meta.students.forEach(s => { s.me = s === it; }); renderMain(); }).catch(e => flash(e.message)) }), 'C’est moi'));
   return h('div', { class: 'mrow' }, h('div', { class: 'row' }, color, name, used ? h('span', { class: 'chip' }, used + (used > 1 ? ' cours' : ' cours')) : null, it.me ? h('span', { class: 'chip ok' }, 'moi') : null, delBtn), extra);
 }
-function viewManage() {
-  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Organisation'), h('h2', { style: 'margin:0;font-family:var(--serif);font-size:32px' }, 'Matières, professeurs, élèves'))),
-    h('div', { class: 'mgrid' }, metaCard('subjects'), metaCard('teachers'), metaCard('students')));
+function moduleCard() {
+  const input = h('input', { class: 'sub-in grow', dir: 'auto', placeholder: 'Nom du module (ex. Qana’a)', 'aria-label': 'Nom du module' });
+  const subSel = h('select', { class: 'sel pick', 'aria-label': 'Matière du module' }, h('option', { value: '' }, 'Matière…'), meta.subjects.map(x => h('option', { value: x.id }, x.name)));
+  const add = async () => {
+    const name = input.value.trim(); if (!name) return; if (!subSel.value) { flash('Choisis la matière du module.'); return; }
+    try { const mo = await api('/api/meta/modules', { method: 'POST', body: { name, subjectId: subSel.value } }); meta.modules.push(mo); renderMain(); renderSide(); } catch (e) { flash(e.message); }
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  const rows = [...meta.modules].sort((a, b) => (subjectOf(a.subjectId)?.name || '~').localeCompare(subjectOf(b.subjectId)?.name || '~', 'fr') || a.created - b.created).map(mo => {
+    const n = modCourses(mo).length, name = h('input', { class: 'mname', dir: 'auto', value: mo.name, 'aria-label': 'Nom du module', onchange: async e => { try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { name: e.target.value } })); renderSide(); } catch (er) { flash(er.message); name.value = mo.name; } } });
+    let del = null;
+    const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
+      if (!del) { delBtn.textContent = 'Confirmer'; del = setTimeout(() => { del = null; delBtn.textContent = 'Retirer'; }, 3000); return; }
+      try { await api('/api/meta/modules/' + mo.id, { method: 'DELETE' }); meta.modules = meta.modules.filter(x => x !== mo); for (const c of courses.values()) if (c.moduleId === mo.id) c.moduleId = ''; renderMain(); renderSide(); } catch (e) { flash(e.message); } } }, 'Retirer');
+    const sj = subjectOf(mo.subjectId);
+    return h('div', { class: 'mrow' }, h('div', { class: 'row' }, h('span', { class: 'swatch', style: 'background:' + modColor(mo) }), name, h('span', { class: 'chip' }, n + (n > 1 ? ' cours' : ' cours')), mo.closed ? h('span', { class: 'chip ok' }, 'clôturé') : null, h('button', { class: 'btn sm ghost', onclick: () => go('#/m/' + mo.id) }, 'Ouvrir'), delBtn),
+      h('div', { class: 'mute small', style: 'margin-top:6px' }, sj ? sj.name : 'Sans matière'));
+  });
+  return h('div', { class: 'card mcard' }, h('h2', {}, 'Modules'), h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Un module regroupe une série de cours d’une matière (ex. Spiritualité › Qana’a). Il a sa propre synthèse, mise à jour à chaque cours, et peut être clôturé.'),
+    h('div', { class: 'row', style: 'margin-bottom:14px;flex-wrap:wrap' }, input, subSel, h('button', { class: 'btn pri sm', onclick: add }, icon('plus'), 'Ajouter')),
+    h('div', { class: 'mlist' }, rows.length ? rows : h('div', { class: 'mute small' }, 'Aucun pour l’instant.')));
 }
+function viewManage() {
+  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Organisation'), h('h2', { style: 'margin:0;font-family:var(--serif);font-size:32px' }, 'Matières, modules, professeurs, élèves'))),
+    h('div', { class: 'mgrid' }, metaCard('subjects'), moduleCard(), metaCard('teachers'), metaCard('students')));
+}
+
+/* ============================== vue module ============================== */
+function mdOfModule(mo) {
+  const sy = mo.synth, sj = subjectOf(mo.subjectId);
+  return '# ' + mo.name + '\n\n' + (sj ? 'Matière : ' + sj.name + '\n' : '') + (mo.closed ? 'Module clôturé le ' + fmtDate(mo.closedAt) : 'Module en cours') + '\n\n' +
+    (sy.conclusion ? '## Bilan final\n\n' + sy.conclusion + '\n\n' : '') + '## Vue d’ensemble\n\n' + sy.overview + '\n\n## Cours après cours\n\n' + sy.progression.map((p, i) => (i + 1) + '. **' + p.course + '** — ' + p.gist).join('\n') +
+    '\n\n## Points essentiels\n\n' + sy.keyPoints.map(k => '- ' + k).join('\n') + '\n\n## Fils rouges\n\n' + sy.themes.map(t => '- **' + t.name + '** : ' + t.text).join('\n') + '\n\n## À retenir\n\n' + sy.retain.map(k => '- ' + k).join('\n') + '\n';
+}
+function viewModule(mo) {
+  const sj = subjectOf(mo.subjectId), list = modCourses(mo), done = list.filter(c => c.analysis), sy = mo.synth, working = modWorking(mo);
+  const concepts = new Set(); done.forEach(c => c.analysis.concepts.forEach(k => concepts.add(norm(k.name))));
+  const nCards = done.reduce((n, c) => n + arr(c.cards).length, 0);
+  const call = async act => {
+    try { Object.assign(mo, await api('/api/meta/modules/' + mo.id + '/' + act, { method: 'POST' })); prevMod.set(mo.id, mo.status?.stage); renderSide(); renderMain(); } catch (e) { flash(e.message); }
+  };
+  const closeIt = () => { if (confirm('Clôturer le module « ' + mo.name + ' » ?\n\nClaude écrit le bilan final à partir de tous les cours. Tu pourras le rouvrir si besoin.')) call('close'); };
+  const title = h('input', { class: 'title-in', dir: 'auto', value: mo.name, 'aria-label': 'Nom du module', onchange: async e => {
+    const name = e.target.value.trim(); if (!name) { e.target.value = mo.name; return; }
+    try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { name } })); renderSide(); } catch (er) { flash(er.message); e.target.value = mo.name; } } });
+  let del = null;
+  const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
+    if (!del) { delBtn.textContent = 'Confirmer (les cours sont gardés)'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3500); return; }
+    try { await api('/api/meta/modules/' + mo.id, { method: 'DELETE' }); meta.modules = meta.modules.filter(x => x !== mo); for (const c of courses.values()) if (c.moduleId === mo.id) c.moduleId = ''; go(courses.size ? '#/c/' + sorted()[0].id : '#/'); } catch (e) { flash(e.message); } } }, 'Supprimer');
+  const subjSel = h('select', { class: 'sel pick', 'aria-label': 'Matière du module', onchange: async e => {
+    try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { subjectId: e.target.value } })); const s2 = subjectOf(mo.subjectId); for (const c of list) { c.subjectId = s2 ? s2.id : ''; c.subject = s2 ? s2.name : ''; } renderSide(); renderMain(); } catch (er) { flash(er.message); e.target.value = mo.subjectId || ''; } } },
+    h('option', { value: '' }, 'Sans matière'), meta.subjects.map(x => h('option', { value: x.id, selected: x.id === mo.subjectId }, x.name)));
+  const nextNum = Math.max(0, ...list.map(c => c.number || 0)) + 1;
+  const t = (n, l, col) => h('div', { class: 'stat', style: '--tc:' + col }, h('b', {}, String(n)), h('span', {}, l));
+  const banner = working ? h('div', { class: 'status', id: 'modstat' }, h('span', { class: 'spin' }), h('span', { class: 'msg' }, (mo.status.msg || 'Synthèse en cours…') + ' — tu peux quitter la page, ça continue sur le serveur.'))
+    : mo.status?.stage === 'error' ? h('div', { class: 'status err', id: 'modstat' }, h('span', { style: 'flex:1' }, mo.status.msg), h('button', { class: 'btn sm', onclick: () => call('synthesize') }, 'Réessayer'))
+    : (mo.stale && sy && done.length) ? h('div', { class: 'status', id: 'modstat' }, h('span', { style: 'flex:1' }, mo.closed ? 'Un cours a changé depuis la clôture : le bilan n’est plus à jour.' : 'Un cours a changé depuis la dernière synthèse.'), h('button', { class: 'btn sm', onclick: () => call('synthesize') }, mo.closed ? 'Régénérer le bilan' : 'Mettre à jour'))
+    : null;
+  const acts = h('div', { class: 'row modacts' },
+    mo.closed ? null : h('button', { class: 'btn pri', onclick: () => newCourse('audio', { moduleId: mo.id, number: nextNum }) }, icon('plus'), 'Nouveau cours dans ce module'),
+    h('button', { class: 'btn', disabled: working || !done.length, onclick: () => call('synthesize') }, icon('spark', 18), sy ? 'Mettre à jour la synthèse' : 'Générer la synthèse'),
+    mo.closed ? h('button', { class: 'btn', onclick: () => call('reopen') }, icon('folder', 18), 'Rouvrir le module') : h('button', { class: 'btn closebtn', disabled: working || !done.length, onclick: closeIt }, icon('lock', 18), 'Clôturer le module'),
+    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 18), 'Graphe du module'));
+  const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, (sj ? sj.name : 'Sans matière') + ' · Module · ' + (mo.closed ? 'clôturé le ' + fmtDate(mo.closedAt) : 'en cours')), title), delBtn);
+  const body = [];
+  if (sy) {
+    if (mo.closed && sy.final && sy.conclusion) body.push(h('div', { class: 'card finalcard' }, h('div', { class: 'eyebrow' }, 'Point final · ' + fmtDate(mo.closedAt)), h('h2', {}, 'Bilan du module'), h('div', { class: 'summary', dir: 'auto' }, sy.conclusion)));
+    body.push(h('div', { class: 'card' }, h('h2', {}, 'Vue d’ensemble'), h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(sy.at)), h('div', { class: 'summary', dir: 'auto' }, sy.overview)));
+    if (sy.progression.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours après cours'), h('div', { class: 'prog' }, sy.progression.map((p, i) => {
+      const c = p.id && courses.get(p.id), inner = [h('span', { class: 'pn' }, (c && c.number) || i + 1), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c ? c.title : p.course), h('small', { dir: 'auto' }, p.gist))];
+      return c ? h('button', { class: 'prow', onclick: () => go('#/c/' + c.id + '/resume') }, inner) : h('div', { class: 'prow' }, inner); }))));
+    if (sy.keyPoints.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Points essentiels'), h('ul', { class: 'kp', dir: 'auto' }, sy.keyPoints.map(k => h('li', {}, k)))));
+    if (sy.themes.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Fils rouges'), h('div', { class: 'themes' }, sy.themes.map(x => h('div', { class: 'theme', dir: 'auto' }, h('b', {}, x.name), h('p', {}, x.text))))));
+    if (sy.retain.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'À retenir'), h('ul', { class: 'kp', dir: 'auto' }, sy.retain.map(k => h('li', {}, k)))));
+    if (!mo.closed && sy.next) body.push(h('div', { class: 'card' }, h('h2', {}, 'Pour la suite'), h('div', { class: 'summary', dir: 'auto' }, sy.next)));
+    body.push(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down'), 'Exporter la synthèse (.md)')));
+  } else if (!working) {
+    body.push(h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore de synthèse'), h('p', {}, list.length ? 'Dès qu’un cours du module est analysé, la synthèse se crée toute seule, puis se met à jour à chaque nouveau cours.' : 'Rattache des cours à ce module (menu « Module » en haut de chaque cours) ou crée-en un ici. La synthèse se créera et se mettra à jour toute seule à chaque cours analysé.')));
+  }
+  const rest = list.filter(c => !c.analysis);
+  if (rest.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours pas encore analysés'), h('p', { class: 'mute small', style: 'margin:-4px 0 12px' }, 'Ils entreront dans la synthèse une fois analysés.'), h('div', { class: 'prog' }, rest.map(c => h('button', { class: 'prow', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'pn' }, c.number || '·'), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c.title), h('small', {}, isBusy(c) ? 'Analyse en cours…' : fmtDate(c.created))))))));
+  return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, h('div', { class: 'metarow' }, subjSel, mo.closed ? h('span', { class: 'chip ok' }, 'Module clôturé') : null),
+    h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
+    banner, acts, h('div', { style: 'height:18px' }), body);
+}
+
+/* ============================== graphe : périmètre ============================== */
+const inScope = c => { const sc = route.scope; if (!sc) return true; return sc.kind === 'subject' ? c.subjectId === sc.id : sc.kind === 'module' ? c.moduleId === sc.id : c.id === sc.id; };
+function graphScopeBar() {
+  const sc = route.scope, kind = sc ? sc.kind : 'all';
+  const optsFor = k => k === 'subject' ? meta.subjects.map(x => [x.id, x.name])
+    : k === 'module' ? meta.modules.map(m => [m.id, (subjectOf(m.subjectId) ? subjectOf(m.subjectId).name + ' › ' : '') + m.name])
+    : k === 'course' ? [...courses.values()].filter(c => c.analysis).sort((a, b) => a.title.localeCompare(b.title, 'fr')).map(c => [c.id, (c.number ? c.number + '. ' : '') + c.title]) : [];
+  const kindSel = h('select', { class: 'sel', 'aria-label': 'Périmètre du graphe', onchange: e => {
+    gsel = null; const k = e.target.value, o = optsFor(k);
+    if (k !== 'all' && !o.length) { flash(k === 'module' ? 'Aucun module pour l’instant.' : k === 'subject' ? 'Aucune matière pour l’instant.' : 'Aucun cours analysé pour l’instant.'); e.target.value = kind; return; }
+    go(k === 'all' ? '#/graph' : '#/graph/' + k + '/' + o[0][0]); } },
+    [['all', 'Tout confondu'], ['subject', 'Par matière'], ['module', 'Par module'], ['course', 'Par cours']].map(([k, l]) => h('option', { value: k, selected: k === kind }, l)));
+  const idSel = kind === 'all' ? null : h('select', { class: 'sel pick', 'aria-label': 'Choix', onchange: e => { gsel = null; go('#/graph/' + kind + '/' + e.target.value); } },
+    optsFor(kind).map(([id, n]) => h('option', { value: id, selected: id === sc.id }, n)));
+  return h('div', { class: 'metarow', style: 'margin:0 0 16px' }, kindSel, idSel);
+}
+
 function statRow(c) {
   const a = c.analysis, t = (n, l, col) => h('div', { class: 'stat', style: '--tc:' + col }, h('b', {}, String(n)), h('span', {}, l));
   return h('div', { class: 'stats' }, t(c.words || 0, 'mots transcrits', 'var(--acc2)'), t(arr(c.cards).length, 'fiches de révision', 'var(--acc)'), t(a ? a.concepts.length : 0, 'notions reliées', 'var(--warm)'), t(a ? a.quiz.length : 0, 'questions de quiz', 'var(--rose)'));
@@ -701,7 +848,7 @@ addEventListener('drop', e => { if (route.name === 'course' && tab === 'atelier'
 const wl = s => str(s).replace(/[\[\]#^|\\/:]/g, ' ').replace(/\s+/g, ' ').trim();
 function mdOf(c) {
   const a = c.analysis, tree = (n, d) => '  '.repeat(d) + '- ' + n.t + '\n' + n.c.map(k => tree(k, d + 1)).join('');
-  return `# ${c.title}\n\n${c.subject ? "Matière : " + c.subject + "\n" : ""}${c.number ? "Cours n°" + c.number + "\n" : ""}${teacherOf(c) ? "Professeur : " + teacherOf(c).name + "\n" : ""}Date : ${fmtDate(c.created)}\n\n## Résumé\n\n${a.summary}\n\n## Points clés\n\n${a.keyPoints.map(k => '- ' + k).join('\n')}\n\n## Notions\n\n${a.concepts.map(k => `- [[${wl(k.name)}]] : ${k.def}${k.links.length ? '\n' + k.links.map(l => `  - ${l.rel || 'lié à'} [[${wl(l.to)}]]`).join('') : ''}`).join('\n')}\n\n## Mindmap\n\n${tree(a.mindmap, 0)}\n## Fiches\n\n${arr(c.cards).map(f => f.q.replace(/\n/g, ' ') + ' :: ' + f.a.replace(/\n/g, ' ')).join('\n')}\n`;
+  return `# ${c.title}\n\n${c.subject ? "Matière : " + c.subject + "\n" : ""}${moduleOf(c.moduleId) ? "Module : " + moduleOf(c.moduleId).name + "\n" : ""}${c.number ? "Cours n°" + c.number + "\n" : ""}${teacherOf(c) ? "Professeur : " + teacherOf(c).name + "\n" : ""}Date : ${fmtDate(c.created)}\n\n## Résumé\n\n${a.summary}\n\n## Points clés\n\n${a.keyPoints.map(k => '- ' + k).join('\n')}\n\n## Notions\n\n${a.concepts.map(k => `- [[${wl(k.name)}]] : ${k.def}${k.links.length ? '\n' + k.links.map(l => `  - ${l.rel || 'lié à'} [[${wl(l.to)}]]`).join('') : ''}`).join('\n')}\n\n## Mindmap\n\n${tree(a.mindmap, 0)}\n## Fiches\n\n${arr(c.cards).map(f => f.q.replace(/\n/g, ' ') + ' :: ' + f.a.replace(/\n/g, ' ')).join('\n')}\n`;
 }
 const ankiOf = c => arr(c.cards).map(f => f.q.replace(/[\t\n]+/g, ' ') + '\t' + f.a.replace(/[\t\n]+/g, ' ')).join('\n');
 function tabResume(c) {
@@ -793,10 +940,17 @@ function buildGraph() {
   const nodes = new Map(), edgeSet = new Map();
   const node = name => { const k = norm(name); if (!k) return null; let n = nodes.get(k); if (!n) { n = { k, name, def: '', courses: new Set(), subject: '', type: 'c', x: 0, y: 0, vx: 0, vy: 0, deg: 0 }; nodes.set(k, n); } return n; };
   const link = (a, b, rel) => { if (!a || !b || a === b) return; const key = a.k < b.k ? a.k + '|' + b.k : b.k + '|' + a.k; if (!edgeSet.has(key)) { edgeSet.set(key, { a, b, rel }); a.deg++; b.deg++; } };
+  const struct = (k, name, type, subject, ref, cid) => { let n = nodes.get(k); if (!n) { n = { k, name, def: '', courses: new Set(), subject, type, ref, x: 0, y: 0, vx: 0, vy: 0, deg: 0 }; nodes.set(k, n); } n.courses.add(cid); return n; };
   courses.forEach(c => {
-    if (!c.analysis) return;
-    const cn = showCourseNodes ? { k: 'course:' + c.id, name: c.title, def: '', courses: new Set([c.id]), subject: c.subject, type: 'course', x: 0, y: 0, vx: 0, vy: 0, deg: 0 } : null;
-    if (cn) nodes.set(cn.k, cn);
+    if (!c.analysis || !inScope(c)) return;
+    const cn = showCourseNodes ? { k: 'course:' + c.id, name: c.title, def: '', courses: new Set([c.id]), subject: c.subject, type: 'course', ref: c.id, x: 0, y: 0, vx: 0, vy: 0, deg: 0 } : null;
+    if (cn) {
+      nodes.set(cn.k, cn);
+      const mo = c.moduleId && moduleOf(c.moduleId), sj = subjectOf(c.subjectId) || (mo && subjectOf(mo.subjectId));
+      const sn = sj ? struct('subject:' + sj.id, sj.name, 'subject', sj.name, sj.id, c.id) : null;
+      const mn = mo ? struct('module:' + mo.id, mo.name, 'module', sj ? sj.name : '', mo.id, c.id) : null;
+      if (mn) { link(mn, cn, ''); if (sn) link(sn, mn, ''); } else if (sn) link(sn, cn, '');
+    }
     c.analysis.concepts.forEach(k => {
       const n = node(k.name); if (!n) return;
       if (k.def && k.def.length > n.def.length) n.def = k.def; n.courses.add(c.id); if (!n.subject) n.subject = c.subject;
@@ -810,25 +964,27 @@ function buildGraph() {
   return { nodes: list, edges };
 }
 function viewGraph() {
-  const any = [...courses.values()].some(c => c.analysis);
-  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Carte de ce que tu sais'), h('h1', { class: 'page' }, 'Graphe de connaissances')),
-    h('label', { class: 'small mute row' }, h('input', { type: 'checkbox', checked: showCourseNodes, onchange: e => { showCourseNodes = e.target.checked; gsel = null; renderMain(); } }), 'Afficher les cours')),
+  const any = [...courses.values()].some(c => c.analysis && inScope(c)), sc = route.scope;
+  const name = !sc ? 'Tout confondu' : sc.kind === 'subject' ? (subjectOf(sc.id) || {}).name : sc.kind === 'module' ? (moduleOf(sc.id) || {}).name : (courses.get(sc.id) || {}).title;
+  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Carte de ce que tu sais' + (sc ? ' · ' + (sc.kind === 'subject' ? 'matière' : sc.kind === 'module' ? 'module' : 'cours') : '')), h('h1', { class: 'page', dir: 'auto' }, sc && name ? 'Graphe · ' + name : 'Graphe de connaissances')),
+    h('label', { class: 'small mute row' }, h('input', { type: 'checkbox', checked: showCourseNodes, onchange: e => { showCourseNodes = e.target.checked; gsel = null; renderMain(); } }), 'Afficher matières, modules et cours')),
+    graphScopeBar(),
     any ? h('div', {}, h('div', { class: 'gwrap', id: 'gwrap' }), h('div', { class: 'card', id: 'gdetail', style: 'margin-top:16px' }, h('span', { class: 'mute' }, 'Touche une notion pour voir sa définition et les cours où elle apparaît. Glisse le fond pour te déplacer, la molette pour zoomer, tire un nœud pour le déplacer.')))
-      : h('div', { class: 'card empty' }, h('h2', {}, 'Le graphe se remplit au fil des cours'), h('p', {}, 'Chaque cours analysé ajoute ses notions. Celles qui reviennent d’un cours à l’autre se rejoignent automatiquement.')));
+      : h('div', { class: 'card empty' }, h('h2', {}, sc ? 'Rien à afficher ici' : 'Le graphe se remplit au fil des cours'), h('p', {}, sc ? 'Aucun cours analysé dans ce périmètre pour l’instant.' : 'Chaque cours analysé ajoute ses notions. Celles qui reviennent d’un cours à l’autre se rejoignent automatiquement.')));
 }
 function initGraph() {
   const box = $('#gwrap'); if (!box) return;
   G = buildGraph(); const { nodes, edges } = G, N = nodes.length; if (!N) return;
   const cv = h('canvas'); box.append(cv);
   const view = { k: 1, x: 0, y: 0 }; let alpha = 1, hover = null, drag = null, pan = null, moved = 0, need = true, W = 0, Hh = 0, dpr = 1;
-  const rad = n => n.type === 'course' ? 9 : 4.5 + Math.min(9, Math.sqrt(n.deg) * 2.1) + (n.courses.size > 1 ? 2 : 0);
+  const rad = n => n.type === 'subject' ? 14 : n.type === 'module' ? 11 : n.type === 'course' ? 9 : 4.5 + Math.min(9, Math.sqrt(n.deg) * 2.1) + (n.courses.size > 1 ? 2 : 0);
   const sim = () => {
     const K = 1;
     for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
       const a = nodes[i], b = nodes[j]; let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy; if (d2 > 250000) continue; if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
       const d = Math.sqrt(d2), f = 4200 * K / d2 * alpha; a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
     }
-    edges.forEach(e => { const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.sqrt(dx * dx + dy * dy) || .01, len = (e.a.type === 'course' || e.b.type === 'course') ? 125 : 92, f = (d - len) * .035 * alpha; e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f; });
+    edges.forEach(e => { const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.sqrt(dx * dx + dy * dy) || .01, len = (e.a.type !== 'c' || e.b.type !== 'c') ? 125 : 92, f = (d - len) * .035 * alpha; e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f; });
     nodes.forEach(n => { n.vx -= n.x * .004 * alpha; n.vy -= n.y * .004 * alpha; if (n === drag) { n.vx = n.vy = 0; return; } n.vx *= .8; n.vy *= .8; n.x += n.vx; n.y += n.vy; });
     alpha *= .985;
   };
@@ -858,19 +1014,22 @@ function initGraph() {
       const r = rad(n), col = subjColor(n.subject), dim = focus && n !== focus && !fnb.has(n);
       ctx.globalAlpha = dim ? .18 : 1;
       if (!dim) { const g = ctx.createRadialGradient(n.x, n.y, r * .4, n.x, n.y, r * 3.2); g.addColorStop(0, col + '55'); g.addColorStop(1, col + '00'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 6.283); ctx.fill(); }
-      if (n.type === 'course') ctx.fillStyle = col; else { const gg = ctx.createRadialGradient(n.x - r * .35, n.y - r * .4, r * .05, n.x, n.y, r * 1.05); gg.addColorStop(0, '#ffffffcc'); gg.addColorStop(.4, col); gg.addColorStop(1, col); ctx.fillStyle = gg; }
+      if (n.type !== 'c') ctx.fillStyle = col; else { const gg = ctx.createRadialGradient(n.x - r * .35, n.y - r * .4, r * .05, n.x, n.y, r * 1.05); gg.addColorStop(0, '#ffffffcc'); gg.addColorStop(.4, col); gg.addColorStop(1, col); ctx.fillStyle = gg; }
       ctx.beginPath();
-      if (n.type === 'course') { ctx.moveTo(n.x, n.y - r - 2); ctx.lineTo(n.x + r + 2, n.y); ctx.lineTo(n.x, n.y + r + 2); ctx.lineTo(n.x - r - 2, n.y); ctx.closePath(); } else ctx.arc(n.x, n.y, r, 0, 6.283);
+      if (n.type === 'course') { ctx.moveTo(n.x, n.y - r - 2); ctx.lineTo(n.x + r + 2, n.y); ctx.lineTo(n.x, n.y + r + 2); ctx.lineTo(n.x - r - 2, n.y); ctx.closePath(); }
+      else if (n.type === 'module') { if (ctx.roundRect) ctx.roundRect(n.x - r, n.y - r, 2 * r, 2 * r, 4); else ctx.rect(n.x - r, n.y - r, 2 * r, 2 * r); }
+      else if (n.type === 'subject') { for (let i = 0; i < 6; i++) { const an = Math.PI / 3 * i - Math.PI / 6; ctx[i ? 'lineTo' : 'moveTo'](n.x + Math.cos(an) * (r + 2), n.y + Math.sin(an) * (r + 2)); } ctx.closePath(); }
+      else ctx.arc(n.x, n.y, r, 0, 6.283);
       ctx.fill();
-      if (n.courses.size > 1 && n.type !== 'course') { ctx.strokeStyle = ink; ctx.lineWidth = 1.6; ctx.stroke(); }
+      if (n.courses.size > 1 && n.type === 'c') { ctx.strokeStyle = ink; ctx.lineWidth = 1.6; ctx.stroke(); }
       if (n === gsel) { ctx.strokeStyle = ink; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(n.x, n.y, r + 5, 0, 6.283); ctx.stroke(); }
-      const showLabel = n === focus || fnb.has(n) || n.type === 'course' || n.deg >= 2 || N <= 60 || view.k > 1.4;
-      if (showLabel && !dim) labels.push({ n, r, t: clip(n.name, 30), p: (n === focus ? 4 : fnb.has(n) ? 3 : n.type === 'course' ? 2 : 1) + n.deg / 100 });
+      const showLabel = n === focus || fnb.has(n) || n.type !== 'c' || n.deg >= 2 || N <= 60 || view.k > 1.4;
+      if (showLabel && !dim) labels.push({ n, r, t: clip(n.name, 30), p: (n === focus ? 4 : fnb.has(n) || n.type === 'subject' || n.type === 'module' ? 3 : n.type === 'course' ? 2 : 1) + n.deg / 100 });
     });
     ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.strokeStyle = bg;
     labels.sort((a, b) => b.p - a.p); const boxes = [];
     labels.forEach(L => { // pas de chevauchement : les étiquettes prioritaires passent d'abord
-      ctx.font = (L.n.type === 'course' ? '700 ' : '500 ') + '12px system-ui,sans-serif';
+      ctx.font = (L.n.type !== 'c' ? '700 ' : '500 ') + '12px system-ui,sans-serif';
       const w = ctx.measureText(L.t).width + 8, x = L.n.x - w / 2, y = L.n.y - L.r - 20, hh = 16;
       if (L.p < 3 && boxes.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + hh > b.y)) return;
       boxes.push({ x, y, w, h: hh }); ctx.strokeText(L.t, L.n.x, L.n.y - L.r - 7); ctx.fillStyle = ink; ctx.fillText(L.t, L.n.x, L.n.y - L.r - 7);
@@ -891,14 +1050,18 @@ function initGraph() {
   const zb = (txt, f) => h('button', { class: 'btn sm', 'aria-label': txt, onclick: () => { const k = Math.min(5, Math.max(.2, view.k * f)); view.x = W / 2 - (W / 2 - view.x) * (k / view.k); view.y = Hh / 2 - (Hh / 2 - view.y) * (k / view.k); view.k = k; need = true; } }, txt);
   box.append(h('div', { class: 'gctl' }, zb('+', 1.3), zb('−', 1 / 1.3), h('button', { class: 'btn sm', onclick: fit }, 'Recentrer')));
   const subs = [...new Set(nodes.map(n => n.subject).filter(Boolean))];
-  box.append(h('div', { class: 'glegend' }, subs.map(s => h('span', {}, h('i', { style: 'background:' + subjColor(s) }), s)), h('span', {}, '◆ cours'), h('span', {}, '○ anneau = notion présente dans plusieurs cours')));
+  box.append(h('div', { class: 'glegend' }, subs.map(s => h('span', {}, h('i', { style: 'background:' + subjColor(s) }), s)), showCourseNodes ? [h('span', {}, '⬢ matière'), h('span', {}, '■ module'), h('span', {}, '◆ cours')] : null, h('span', {}, '○ anneau = notion présente dans plusieurs cours')));
   function detail() {
     const d = $('#gdetail'); if (!d) return; const n = gsel;
     if (!n) { d.replaceChildren(h('span', { class: 'mute' }, 'Touche une notion pour voir sa définition et les cours où elle apparaît.')); return; }
     const nbs = []; edges.forEach(e => { if (e.a === n) nbs.push([e.b, e.rel]); else if (e.b === n) nbs.push([e.a, e.rel]); });
-    d.replaceChildren(h('div', { class: 'eyebrow' }, n.type === 'course' ? 'Cours' : 'Notion'), h('h2', { dir: 'auto', style: 'margin:4px 0 8px' }, n.name),
-      n.type === 'course' ? h('button', { class: 'btn sm', onclick: () => go('#/c/' + [...n.courses][0] + '/resume') }, 'Ouvrir ce cours') : h('p', { dir: 'auto', style: 'margin:0 0 10px;color:var(--soft)' }, n.def || 'Pas de définition.'),
-      n.type === 'course' ? null : h('div', {}, h('span', { class: 'mute small' }, 'Vu dans : '), [...n.courses].map(id => courses.get(id)).filter(Boolean).map(c => h('button', { class: 'tag', style: 'cursor:pointer', onclick: () => go('#/c/' + c.id + '/resume') }, c.title))),
+    const label = { course: 'Cours', module: 'Module', subject: 'Matière', c: 'Notion' }[n.type];
+    const openBtn = n.type === 'course' ? h('button', { class: 'btn sm', onclick: () => go('#/c/' + n.ref + '/resume') }, 'Ouvrir ce cours')
+      : n.type === 'module' ? h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => go('#/m/' + n.ref) }, 'Ouvrir le module'), h('button', { class: 'btn sm ghost', onclick: () => go('#/graph/module/' + n.ref) }, 'Graphe de ce module'))
+      : n.type === 'subject' ? h('div', { class: 'row' }, h('span', { class: 'mute small' }, n.courses.size + (n.courses.size > 1 ? ' cours analysés' : ' cours analysé')), h('button', { class: 'btn sm ghost', onclick: () => go('#/graph/subject/' + n.ref) }, 'Graphe de cette matière'))
+      : h('p', { dir: 'auto', style: 'margin:0 0 10px;color:var(--soft)' }, n.def || 'Pas de définition.');
+    d.replaceChildren(h('div', { class: 'eyebrow' }, label), h('h2', { dir: 'auto', style: 'margin:4px 0 8px' }, n.name), openBtn,
+      n.type !== 'c' ? null : h('div', {}, h('span', { class: 'mute small' }, 'Vu dans : '), [...n.courses].map(id => courses.get(id)).filter(Boolean).map(c => h('button', { class: 'tag', style: 'cursor:pointer', onclick: () => go('#/c/' + c.id + '/resume') }, c.title))),
       nbs.length ? h('div', { style: 'margin-top:8px' }, h('span', { class: 'mute small' }, 'Liens : '), nbs.map(([m, rel]) => h('button', { class: 'tag', dir: 'auto', style: 'cursor:pointer', onclick: () => setSel(m) }, (rel ? rel + ' → ' : '') + m.name))) : null);
   }
   if (gsel) { const again = nodes.find(n => n.k === gsel.k); setSel(again || null); }

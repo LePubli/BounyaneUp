@@ -399,3 +399,37 @@ aside#side { background: linear-gradient(180deg, var(--panel), var(--bg)); backd
 }
 @media (max-width: 340px) { .metarow { grid-template-columns: 1fr; } .title-in { font-size: 25px; } }
 @media (max-width: 900px) { .metarow .sub-in.date { grid-column: 1 / -1; } }
+
+/* ===================== modules ===================== */
+.modh { display: flex; align-items: center; gap: 8px; width: calc(100% - 8px); margin: 6px 4px 2px; padding: 9px 10px; border: 0; border-radius: 12px; background: color-mix(in srgb, var(--sc) 10%, transparent); color: var(--ink); text-align: left; font-weight: 600; font-size: 14px; }
+.modh .ico { color: var(--sc); flex: none; }
+.modh .mt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modh .cnt { font-size: 11.5px; color: var(--mute); font-weight: 600; }
+.modh:hover, .modh.on { background: color-mix(in srgb, var(--sc) 22%, transparent); }
+.modh.on { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--sc) 55%, transparent); }
+.item.sub { margin-left: 16px; width: calc(100% - 20px); }
+.item.sub::before { left: -6px; opacity: .35; }
+
+.finalcard { border-color: transparent; background: linear-gradient(135deg, color-mix(in srgb, var(--sc, var(--acc)) 20%, var(--panel)), color-mix(in srgb, var(--warm) 14%, var(--panel))) padding-box, linear-gradient(135deg, var(--sc, var(--acc)), var(--warm)) border-box; box-shadow: 0 40px 90px -50px var(--sc, var(--acc)); }
+.finalcard .eyebrow { color: var(--warm); }
+.closebtn { border-color: color-mix(in srgb, var(--warm) 55%, transparent); color: var(--warm); }
+.modacts { flex-wrap: wrap; gap: 10px; margin: 18px 0 0; }
+.mv .stats { margin-bottom: 18px; }
+.prog { display: grid; gap: 10px; }
+.prow { display: flex; align-items: flex-start; gap: 14px; width: 100%; text-align: left; padding: 14px 16px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel2); transition: .2s; color: inherit; }
+button.prow:hover { border-color: var(--sc, var(--acc)); transform: translateY(-1px); }
+.prow .pn { flex: none; width: 34px; height: 34px; border-radius: 11px; display: grid; place-items: center; font: 700 14px var(--sans); background: color-mix(in srgb, var(--sc, var(--acc)) 22%, transparent); color: var(--sc, var(--acc)); }
+.prow .pt { display: grid; gap: 3px; min-width: 0; }
+.prow b { font: 600 16.5px var(--serif); }
+.prow small { color: var(--soft); font-size: 14px; line-height: 1.5; }
+.themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.theme { padding: 16px 18px; border-radius: 16px; border: 1px solid var(--line); background: var(--panel2); border-top: 3px solid var(--sc, var(--acc)); }
+.theme b { font: 600 17px var(--serif); } .theme p { margin: 6px 0 0; color: var(--soft); font-size: 14.5px; line-height: 1.55; }
+
+@media (max-width: 900px) {
+  .item.sub { margin-left: 12px; width: calc(100% - 16px); }
+  .modh { padding: 12px 12px; }
+  .modacts .btn { flex: 1 1 100%; justify-content: center; }
+  .themes { grid-template-columns: 1fr; }
+  .prow { padding: 12px 13px; }
+}
