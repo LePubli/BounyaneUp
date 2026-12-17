@@ -1,0 +1,725 @@
+/* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
+const SVGNS = 'http://www.w3.org/2000/svg';
+const $ = (s, r = document) => r.querySelector(s);
+const SR = 16000;
+
+/* ============================== helpers ============================== */
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k === 'class') e.className = v;
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (v === true) e.setAttribute(k, '');
+    else if (v !== false && v != null) e.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(9)) { if (kid == null || kid === false) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return e;
+}
+function S(tag, props, ...kids) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(props || {})) if (v != null) e.setAttribute(k, v);
+  for (const kid of kids.flat(9)) { if (kid == null) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return e;
+}
+const ICONS = {
+  mic: '<path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z"/><path d="M19 11a7 7 0 0 1-14 0M12 18v3"/>',
+  monitor: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+  stop: '<rect x="6.5" y="6.5" width="11" height="11" rx="2" fill="currentColor"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  graph: '<circle cx="6" cy="7" r="2.2"/><circle cx="18" cy="6" r="2.2"/><circle cx="12" cy="18" r="2.2"/><path d="M8 8l8-1M7 9l4 7M17 8l-4 8"/>',
+  cards: '<rect x="3" y="7" width="14" height="12" rx="2"/><path d="M7 4h12a2 2 0 0 1 2 2v9"/>',
+  down: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
+  upload: '<path d="M12 16V5M7 9l5-5 5 5M5 20h14"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  logout: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
+  spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+  logo: '<path d="M4 14c2.5-7 5-7 6 0s3.5 7 6-1.5c.8-2.5 2-3.5 4-3.5" />'
+};
+function icon(name, size) {
+  const s = document.createElementNS(SVGNS, 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('class', 'ico'); s.setAttribute('fill', 'none');
+  s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '1.8'); s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  if (size) { s.style.width = s.style.height = size + 'px'; }
+  s.innerHTML = ICONS[name] || '';
+  return s;
+}
+const str = x => typeof x === 'string' ? x.trim() : (x == null ? '' : String(x).trim());
+const arr = x => Array.isArray(x) ? x : [];
+const norm = s => str(s).toLowerCase().normalize('NFD').replace(/[̀-ًͯ-ٰٟ]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
+const fmtDate = t => new Date(t).toLocaleDateString('fr-FR');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const mmss = s => { s = Math.max(0, Math.floor(s)); const hh = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return (hh ? hh + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
+const countWords = t => str(t) ? t.trim().split(/\s+/).length : 0;
+let toastT;
+function flash(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 5200); }
+function download(name, text, mime = 'text/plain') {
+  const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: mime + ';charset=utf-8' })), download: name.replace(/[\\/:*?"<>|]+/g, ' ') });
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+}
+
+/* ============================== API ============================== */
+async function api(path, opt = {}) {
+  const r = await fetch(path, { method: opt.method || 'GET', headers: opt.body ? { 'Content-Type': 'application/json' } : {}, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
+  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('auth'); }
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error || 'Erreur ' + r.status), { status: r.status });
+  return j;
+}
+
+/* ============================== état ============================== */
+const courses = new Map();      // id -> cours (sans transcription)
+const tx = new Map();           // id -> transcription complète
+const dirty = new Set();
+let route = { name: 'home' }, tab = 'atelier';
+let quiz = null, rv = null, gsel = null, showCourseNodes = true;
+const prevStage = new Map();
+
+const subjects = () => [...new Set([...courses.values()].map(c => c.subject).filter(Boolean))];
+const GPAL = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564'];
+const subjColor = s => s ? GPAL[subjects().indexOf(s) % GPAL.length] : '#8fa39d';
+const sorted = () => [...courses.values()].sort((a, b) => b.created - a.created);
+const cur = () => route.name === 'course' ? courses.get(route.id) : null;
+
+/* ============================== routage ============================== */
+function parseHash() {
+  const p = location.hash.replace(/^#\/?/, '').split('/');
+  if (p[0] === 'c' && p[1]) { route = { name: 'course', id: p[1] }; tab = p[2] || (courses.get(p[1])?.analysis ? 'resume' : 'atelier'); }
+  else if (p[0] === 'graph') route = { name: 'graph' };
+  else if (p[0] === 'review') route = { name: 'review' };
+  else route = { name: 'home' };
+}
+function go(hash) { if (location.hash === hash) { onRoute(); } else location.hash = hash; }
+async function onRoute() {
+  parseHash(); quiz = null; $('#side').classList.remove('open');
+  if (route.name === 'home' && courses.size) { return go('#/c/' + sorted()[0].id); }
+  if (route.name === 'course') {
+    if (!courses.has(route.id)) { if (courses.size) return go('#/c/' + sorted()[0].id); route = { name: 'home' }; }
+    else if (!tx.has(route.id)) { render(); try { const f = await api('/api/courses/' + route.id); tx.set(route.id, f.transcript || ''); } catch {} }
+  }
+  if (route.name === 'review') startReview(null);
+  render();
+}
+
+/* ============================== connexion ============================== */
+function showLogin() {
+  const box = $('#login'); box.hidden = false;
+  const inp = h('input', { type: 'password', placeholder: 'Mot de passe', autocomplete: 'current-password', 'aria-label': 'Mot de passe' });
+  const err = h('div', { class: 'small', style: 'color:var(--bad);min-height:20px' });
+  const submit = async () => {
+    try { await api('/api/login', { method: 'POST', body: { password: inp.value } }); box.hidden = true; init(); }
+    catch (e) { err.textContent = e.message; inp.select(); }
+  };
+  inp.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
+  box.replaceChildren(h('div', { class: 'loginbox' }, h('div', { class: 'logo' }, icon('logo', 30)), h('h1', {}, 'Cours Studio'), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), inp, err, h('button', { class: 'btn pri', style: 'width:100%', onclick: submit }, 'Entrer')));
+  setTimeout(() => inp.focus(), 50);
+}
+
+/* ============================== Whisper (dans le navigateur) ============================== */
+const MODELS = {
+  tiny: { id: 'onnx-community/whisper-tiny', label: 'Ultra léger · ~40 Mo' },
+  base: { id: 'onnx-community/whisper-base', label: 'Rapide · ~80 Mo' },
+  small: { id: 'onnx-community/whisper-small', label: 'Équilibré · ~250 Mo (recommandé)' },
+  turbo: { id: 'onnx-community/whisper-large-v3-turbo', label: 'Précision max · ~800 Mo (carte graphique récente)', gpuOnly: true }
+};
+const asr = { state: 'idle', device: null, pct: 0, model: null, worker: null, files: {}, pending: new Map(), loadP: null, gpu: null, nextId: 1 };
+let modelKey = localStorage.getItem('cs-model') || 'small';
+async function detectGpu() {
+  if (asr.gpu) return asr.gpu;
+  asr.gpu = { gpu: false, f16: false };
+  try { if (navigator.gpu) { const a = await navigator.gpu.requestAdapter(); if (a) asr.gpu = { gpu: true, f16: a.features.has('shader-f16') }; } } catch {}
+  return asr.gpu;
+}
+function ensureModel() {
+  if (asr.state === 'ready' && asr.model === modelKey) return Promise.resolve();
+  if (asr.loadP && asr.model === modelKey) return asr.loadP;
+  asr.model = modelKey; asr.state = 'loading'; asr.pct = 0; asr.files = {}; updateModelUI();
+  asr.loadP = (async () => {
+    const g = await detectGpu();
+    let key = modelKey; if (MODELS[key].gpuOnly && !(g.gpu && g.f16)) key = 'small';
+    const tryLoad = (device, id) => new Promise((resolve, reject) => {
+      if (asr.worker) asr.worker.terminate();
+      const w = asr.worker = new Worker('/asr-worker.js', { type: 'module' });
+      w.onmessage = ({ data }) => {
+        if (data.type === 'progress') {
+          const p = data.p || {};
+          if (p.file && p.total) { asr.files[p.file] = { l: p.loaded || 0, t: p.total }; const L = Object.values(asr.files); const tot = L.reduce((a, b) => a + b.t, 0); asr.pct = tot ? L.reduce((a, b) => a + b.l, 0) / tot : 0; updateModelUI(); }
+        } else if (data.type === 'ready') { asr.device = data.device; resolve(); }
+        else if (data.type === 'result') { const r = asr.pending.get(data.id); if (r) { asr.pending.delete(data.id); r.resolve(data.text); } }
+        else if (data.type === 'error') { if (data.phase === 'load') reject(new Error(data.message)); else { const r = asr.pending.get(data.id); if (r) { asr.pending.delete(data.id); r.reject(new Error(data.message)); } } }
+      };
+      w.onerror = e => reject(new Error(e.message || 'Le module Whisper n\'a pas pu démarrer.'));
+      w.postMessage({ type: 'load', model: id, device, f16: g.f16 });
+    });
+    try {
+      if (g.gpu) await tryLoad('webgpu', MODELS[key].id);
+      else await tryLoad('wasm', MODELS[key === 'turbo' ? 'small' : key].id);
+    } catch (e) {
+      if (!g.gpu) throw e;
+      asr.files = {}; await tryLoad('wasm', MODELS[key === 'turbo' ? 'base' : (key === 'small' ? 'base' : key)].id); // repli processeur
+    }
+    asr.state = 'ready'; updateModelUI();
+  })().catch(e => { asr.state = 'error'; asr.loadP = null; asr.err = e.message; updateModelUI(); throw e; });
+  return asr.loadP;
+}
+function runAsr(pcm) {
+  return new Promise((resolve, reject) => {
+    const id = asr.nextId++; asr.pending.set(id, { resolve, reject });
+    asr.worker.postMessage({ type: 'run', id, audio: pcm, lang: 'french' }, [pcm.buffer]);
+  });
+}
+function updateModelUI() {
+  const el = $('#modelchip'); if (!el) return;
+  let t;
+  if (asr.state === 'loading') t = 'Chargement du modèle… ' + Math.round(asr.pct * 100) + ' %';
+  else if (asr.state === 'ready') t = 'Whisper prêt · ' + (asr.device === 'webgpu' ? 'carte graphique' : 'processeur');
+  else if (asr.state === 'error') t = 'Modèle indisponible : ' + clip(asr.err || 'erreur', 80);
+  else t = 'Le modèle se télécharge au premier lancement';
+  el.textContent = t; el.className = 'chip' + (asr.state === 'ready' ? ' ok' : asr.state === 'error' ? ' warn' : '');
+  const b = $('#modelbar'); if (b) { b.parentElement.hidden = asr.state !== 'loading'; b.style.width = Math.round(asr.pct * 100) + '%'; }
+}
+
+/* ============================== capture audio ============================== */
+const rec = { active: false, stopping: false, courseId: null, kind: null, t0: 0, stream: null, ctx: null, node: null, analyser: null, chunks: [], len: 0, queue: [], busy: false, pendingSec: 0, level: 0, wake: null, unlock: null, saver: null, failed: 0 };
+const HALLU = /^(sous[- ]?titr\w*.*|merci d'avoir (regard|écout)\w*.*|abonnez[- ]vous.*|amara\.org.*|(sous[- ]titres?|subtitles?) (par|by).*|à bientôt.*|\*[^*]*\*|\[[^\]]*\]|\([^)]*\)|♪.*|\.+|…+)$/i;
+function cleanText(t) {
+  t = str(t).replace(/\s+/g, ' ');
+  if (!t || t.length < 2 || HALLU.test(t.replace(/[!?.]+$/, '').trim())) return '';
+  return t;
+}
+async function startListening(kind) {
+  const c = cur(); if (!c || rec.active) return;
+  let stream;
+  try {
+    stream = kind === 'tab'
+      ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' })
+      : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) { flash(e.name === 'NotAllowedError' ? 'Partage annulé ou refusé.' : 'Impossible de démarrer : ' + e.message); return; }
+  const at = stream.getAudioTracks()[0];
+  if (!at) { stream.getTracks().forEach(t => t.stop()); flash('Aucun son partagé. Recommence en cochant « Partager l’audio de l’onglet » (ou du système).'); return; }
+  try {
+    const ctx = new AudioContext({ sampleRate: SR }); await ctx.resume();
+    await ctx.audioWorklet.addModule('/pcm-worklet.js');
+    const src = ctx.createMediaStreamSource(new MediaStream([at]));
+    const node = new AudioWorkletNode(ctx, 'pcm'), analyser = ctx.createAnalyser(); analyser.fftSize = 256; analyser.smoothingTimeConstant = .75;
+    src.connect(analyser); src.connect(node);
+    node.port.onmessage = e => { rec.chunks.push(e.data); rec.len += e.data.length; drain(false); };
+    Object.assign(rec, { active: true, stopping: false, courseId: c.id, kind, t0: Date.now(), stream, ctx, node, analyser, chunks: [], len: 0, queue: [], pendingSec: 0, failed: 0 });
+  } catch (e) { stream.getTracks().forEach(t => t.stop()); flash('Audio impossible à initialiser : ' + e.message); return; }
+  stream.getTracks().forEach(t => t.addEventListener('ended', () => stopListening()));
+  if (!tx.has(c.id)) tx.set(c.id, '');
+  try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {}
+  navigator.locks?.request('cs-rec', () => new Promise(r => rec.unlock = r));
+  rec.saver = setInterval(saveAll, 10000);
+  ensureModel().catch(e => flash('Whisper : ' + e.message));
+  render(); tickUI();
+}
+function flatten() { const out = new Float32Array(rec.len); let o = 0; for (const c of rec.chunks) { out.set(c, o); o += c.length; } return out; }
+function drain(force) {
+  for (;;) {
+    if (rec.len < SR * .8) { if (force) { rec.chunks = []; rec.len = 0; } return; }
+    if (!force && rec.len < 22 * SR) return;
+    const flat = flatten(); let cut = flat.length;
+    if (flat.length >= 22 * SR) { // coupe au moment le plus silencieux entre 16 s et 28 s
+      const lo = 16 * SR, hi = Math.min(flat.length, 28 * SR), fr = 1600; let best = hi, bestE = Infinity;
+      for (let s = lo; s + fr <= hi; s += fr) { let e = 0; for (let k = s; k < s + fr; k++) e += flat[k] * flat[k]; if (e < bestE) { bestE = e; best = s + fr; } }
+      cut = best;
+    }
+    submit(flat.slice(0, cut));
+    const rest = flat.slice(cut); rec.chunks = rest.length ? [rest] : []; rec.len = rest.length;
+  }
+}
+function submit(pcm) {
+  let e = 0; for (let i = 0; i < pcm.length; i += 8) e += pcm[i] * pcm[i]; const rms = Math.sqrt(e / (pcm.length / 8));
+  if (rms < 0.003) return; // silence : rien à transcrire
+  rec.queue.push({ pcm, dur: pcm.length / SR }); rec.pendingSec += pcm.length / SR; pumpAsr();
+}
+async function pumpAsr() {
+  if (rec.busy) return; rec.busy = true;
+  try {
+    while (rec.queue.length) {
+      try { await ensureModel(); } catch (e) { rec.queue = []; rec.pendingSec = 0; flash('Whisper ne démarre pas : ' + e.message); break; }
+      const j = rec.queue.shift();
+      try { addText(await runAsr(j.pcm)); } catch (e) { rec.failed++; console.error(e); }
+      rec.pendingSec = Math.max(0, rec.pendingSec - j.dur);
+    }
+  } finally { rec.busy = false; }
+}
+function addText(raw) { addTextFor(rec.courseId, raw); }
+function addTextFor(id, raw) {
+  const t = cleanText(raw); if (!t || !id) return;
+  const old = tx.get(id) || '';
+  if (old.trim().endsWith(t)) return;
+  tx.set(id, old ? old.replace(/\s+$/, '') + '\n\n' + t : t); dirty.add(id);
+  const c = courses.get(id); if (c) c.words = countWords(tx.get(id));
+  const ta = $('#tr'); if (ta && route.id === id && document.activeElement !== ta) { ta.value = tx.get(id); ta.scrollTop = ta.scrollHeight; }
+  updateCount();
+}
+async function saveAll() {
+  for (const id of [...dirty]) { dirty.delete(id); try { await api('/api/courses/' + id, { method: 'PATCH', body: { transcript: tx.get(id) } }); } catch { dirty.add(id); } }
+}
+async function stopListening() {
+  if (!rec.active || rec.stopping) return;
+  rec.stopping = true; const id = rec.courseId; render();
+  rec.stream.getTracks().forEach(t => t.stop());
+  await sleep(250);
+  try { rec.node.disconnect(); } catch {}
+  drain(true);
+  while (rec.queue.length || rec.busy) { await sleep(300); if (!rec.busy && rec.queue.length) pumpAsr(); }
+  clearInterval(rec.saver); try { rec.unlock?.(); } catch {} try { rec.wake?.release(); } catch {}
+  try { await rec.ctx.close(); } catch {}
+  rec.active = false; rec.stopping = false; rec.stream = null; dirty.add(id);
+  await saveAll(); render();
+  if (countWords(tx.get(id)) >= 15) await runAnalyze(id, true);
+  else flash('Pas assez de texte capté pour lancer l’analyse.');
+}
+async function runAnalyze(id, auto) {
+  try { await saveAll(); await api('/api/courses/' + id + '/analyze', { method: 'POST' }); await refreshList(); render(); if (auto) flash('Transcription terminée : Claude prépare tes notes…'); }
+  catch (e) { flash(e.message); }
+}
+function updateCount() {
+  const id = route.id; const w = countWords(tx.get(id)); const e = $('#count'); if (e) e.textContent = w + ' mots';
+  const b = $('#anabtn'); if (b) b.disabled = str(tx.get(id)).length < 80;
+}
+// animation temps réel : minuteur, onde, niveau sonore
+function tickUI() {
+  if (!rec.active) return;
+  const tm = $('#timer'); if (tm) tm.textContent = mmss((Date.now() - rec.t0) / 1000);
+  const lag = $('#lagchip'); if (lag) { lag.textContent = rec.pendingSec > 3 ? 'Retard de transcription : ' + Math.round(rec.pendingSec) + ' s' : 'Transcription à jour'; lag.className = 'chip' + (rec.pendingSec > 40 ? ' warn' : ' ok'); }
+  const cv = $('#wave');
+  if (cv && rec.analyser) {
+    const a = rec.analyser, f = new Uint8Array(a.frequencyBinCount); a.getByteFrequencyData(f);
+    const w = cv.clientWidth, hh = cv.clientHeight, dpr = devicePixelRatio || 1;
+    if (cv.width !== w * dpr) { cv.width = w * dpr; cv.height = hh * dpr; }
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, hh);
+    const n = Math.min(72, Math.floor(w / 9)), cs = getComputedStyle(document.documentElement);
+    const grad = g.createLinearGradient(0, 0, w, 0); grad.addColorStop(0, cs.getPropertyValue('--acc').trim()); grad.addColorStop(1, cs.getPropertyValue('--acc2').trim());
+    g.fillStyle = grad; let sum = 0;
+    for (let i = 0; i < n; i++) {
+      const v = f[Math.floor(Math.pow(i / n, 1.6) * 90)] / 255; sum += v;
+      const bh = Math.max(3, v * hh * .95), x = i * (w / n) + 2;
+      g.beginPath(); g.roundRect(x, (hh - bh) / 2, Math.max(2, w / n - 5), bh, 3); g.fill();
+    }
+    rec.level = rec.level * .6 + Math.min(1, sum / n * 2.2) * .4;
+    const hero = $('#hero'); if (hero) hero.style.setProperty('--lvl', rec.level.toFixed(3));
+  }
+  requestAnimationFrame(tickUI);
+}
+
+/* ============================== données ============================== */
+async function refreshList() {
+  const list = await api('/api/courses');
+  const ids = new Set(list.map(c => c.id));
+  for (const c of list) {
+    const old = courses.get(c.id), ps = prevStage.get(c.id);
+    courses.set(c.id, c);
+    if (ps && ['queued', 'analyzing'].includes(ps) && c.status?.stage === 'done') {
+      flash('✓ « ' + c.title + ' » est prêt : résumé, fiches, mindmap, graphe.');
+      if (route.name === 'course' && route.id === c.id && tab === 'atelier') { tab = 'resume'; location.hash = '#/c/' + c.id + '/resume'; }
+    }
+    prevStage.set(c.id, c.status?.stage);
+    if (old && !tx.has(c.id)) { /* transcription chargée à la demande */ }
+  }
+  for (const id of [...courses.keys()]) if (!ids.has(id)) courses.delete(id);
+}
+const isBusy = c => ['queued', 'analyzing'].includes(c.status?.stage);
+function startPolling() {
+  setInterval(async () => {
+    if (![...courses.values()].some(isBusy)) return;
+    try { await refreshList(); renderSide(); updateAnalysisUI(); } catch {}
+  }, 2500);
+}
+async function newCourse() {
+  try { const c = await api('/api/courses', { method: 'POST', body: {} }); courses.set(c.id, { ...c, words: 0 }); tx.set(c.id, ''); go('#/c/' + c.id + '/atelier'); }
+  catch (e) { flash(e.message); }
+}
+let saveTimers = {};
+function patchSoon(id, body) { clearTimeout(saveTimers[id + Object.keys(body)[0]]); saveTimers[id + Object.keys(body)[0]] = setTimeout(() => api('/api/courses/' + id, { method: 'PATCH', body }).catch(e => flash(e.message)), 600); }
+
+/* ============================== rendu : coque ============================== */
+function render() { renderSide(); renderMain(); }
+function dueList(scope) { const out = [], now = Date.now(); courses.forEach(c => { if (scope && c.id !== scope) return; arr(c.cards).forEach((card, i) => { if (!card.due || card.due <= now) out.push({ c, card, i }); }); }); return out; }
+function renderSide() {
+  const side = $('#side'), due = dueList().length;
+  const items = sorted().map(c => h('button', { class: 'item' + (route.name === 'course' && route.id === c.id ? ' on' : ''), style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
+    h('span', { class: 't', dir: 'auto' }, c.title),
+    h('span', { class: 'm' }, h('span', { class: 'dot ' + (isBusy(c) ? 'busy' : c.status?.stage === 'error' ? 'err' : c.analysis ? 'ok' : '') }), (c.subject ? c.subject + ' · ' : '') + fmtDate(c.created))));
+  side.replaceChildren(
+    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'Cours Studio'), h('small', {}, 'Écoute · Comprends · Retiens'))),
+    rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : document.createComment(''),
+    h('div', { class: 'nav' },
+      h('button', { class: 'btn pri', style: 'margin-bottom:8px', onclick: newCourse }, icon('plus'), 'Nouveau cours'),
+      h('button', { class: 'navbtn' + (route.name === 'review' ? ' on' : ''), onclick: () => go('#/review') }, icon('cards'), 'Révision du jour', due ? h('span', { class: 'badge' }, due) : null),
+      h('button', { class: 'navbtn' + (route.name === 'graph' ? ' on' : ''), onclick: () => go('#/graph') }, icon('graph'), 'Graphe de connaissances')),
+    h('div', { class: 'sect' }, 'Mes cours'),
+    h('div', { id: 'list' }, items.length ? items : h('div', { class: 'mute small', style: 'padding:8px 12px' }, 'Aucun cours pour l’instant.')),
+    h('div', { class: 'sidefoot' },
+      h('button', { class: 'btn sm ghost', onclick: () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; localStorage.setItem('cs-theme', t); } }, icon('sun', 16), 'Thème'),
+      h('button', { class: 'btn sm ghost', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 16), 'Quitter')));
+}
+function renderMain() {
+  const m = $('#main'); m.replaceChildren();
+  const menu = h('button', { class: 'btn sm menu', onclick: () => $('#side').classList.toggle('open') }, '☰ Menu');
+  let body;
+  if (route.name === 'graph') body = viewGraph();
+  else if (route.name === 'review') body = viewReview();
+  else { const c = cur(); body = c ? viewCourse(c) : viewWelcome(); }
+  m.append(h('div', { class: 'wrap' }, menu, body));
+  if (route.name === 'graph') initGraph();
+  if (rec.active) tickUI();
+  updateModelUI();
+}
+function viewWelcome() {
+  return h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Bienvenue'), h('h2', {}, 'Profite du cours. Je m’occupe du reste.'),
+    h('p', { class: 'soft', style: 'max-width:640px;color:var(--soft)' }, 'Lance l’écoute d’un cours Zoom ou d’un replay : il est transcrit en direct, puis Claude prépare le résumé, les points clés, les fiches de révision, la mindmap et relie les notions entre tous tes cours.'),
+    h('p', {}, h('button', { class: 'btn pri', onclick: newCourse }, icon('plus'), 'Créer mon premier cours')));
+}
+
+/* ============================== vue cours ============================== */
+function viewCourse(c) {
+  const tabs = [['atelier', 'Atelier'], ['resume', 'Résumé'], ['fiches', 'Fiches'], ['mindmap', 'Mindmap'], ['quiz', 'Quiz']];
+  let del = null;
+  const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!del) { delBtn.textContent = 'Confirmer la suppression'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3000); } else { await api('/api/courses/' + c.id, { method: 'DELETE' }).catch(e => flash(e.message)); courses.delete(c.id); tx.delete(c.id); go('#/'); } } }, 'Supprimer');
+  const head = h('div', { class: 'head' },
+    h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, (c.subject || 'Cours') + ' · ' + fmtDate(c.created)),
+      h('input', { class: 'title-in', dir: 'auto', value: c.title, 'aria-label': 'Titre', oninput: e => { c.title = e.target.value; c.autoTitle = false; patchSoon(c.id, { title: e.target.value }); }, onchange: renderSide })),
+    h('input', { class: 'sub-in', dir: 'auto', list: 'subs', placeholder: 'Matière', value: c.subject || '', 'aria-label': 'Matière', onchange: e => { c.subject = e.target.value.trim(); patchSoon(c.id, { subject: c.subject }); renderSide(); } }),
+    h('datalist', { id: 'subs' }, subjects().map(s => h('option', { value: s }))), delBtn);
+  const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
+  let content;
+  if (tab === 'atelier') content = viewAtelier(c);
+  else if (!c.analysis) content = h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Écoute le cours (ou colle une transcription) dans l’atelier, puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Aller à l’atelier'));
+  else content = ({ resume: tabResume, fiches: tabFiches, mindmap: tabMindmap, quiz: tabQuiz })[tab](c);
+  return h('div', {}, head, statRow(c), bar, content);
+}
+function statRow(c) {
+  const a = c.analysis, t = (n, l) => h('div', { class: 'stat' }, h('b', {}, String(n)), h('span', {}, l));
+  return h('div', { class: 'stats' }, t(c.words || 0, 'mots transcrits'), t(arr(c.cards).length, 'fiches de révision'), t(a ? a.concepts.length : 0, 'notions reliées'), t(a ? a.quiz.length : 0, 'questions de quiz'));
+}
+function stepper(c) {
+  const mine = rec.active && rec.courseId === c.id, w = c.words || 0, st = c.status?.stage;
+  const s = [
+    ['Écoute', mine ? 'now' : (w > 0 ? 'done' : '')],
+    ['Transcription', mine && (rec.pendingSec > 0 || asr.state === 'loading') ? 'now' : (w > 0 && !mine ? 'done' : '')],
+    ['Analyse Claude', isBusy(c) ? 'now' : st === 'error' ? 'fail' : (c.analysis ? 'done' : '')],
+    ['Prêt', c.analysis && !isBusy(c) ? 'done' : '']];
+  const out = [];
+  s.forEach(([label, state], i) => { if (i) out.push(h('div', { class: 'stepline' })); out.push(h('div', { class: 'step ' + state }, h('span', { class: 'n' }, state === 'done' ? '✓' : i + 1), label)); });
+  return h('div', { class: 'steps', id: 'steps' }, out);
+}
+function statusBanner(c) {
+  const st = c.status?.stage;
+  if (isBusy(c)) return h('div', { class: 'status', id: 'banner' }, h('span', { class: 'spin' }), h('span', {}, (c.status.msg || 'Analyse…') + ' — tu peux quitter la page, ça continue sur le serveur.'));
+  if (st === 'error') return h('div', { class: 'status err', id: 'banner' }, h('span', { style: 'flex:1' }, c.status.msg), h('button', { class: 'btn sm', onclick: () => runAnalyze(c.id) }, 'Réessayer'));
+  return h('div', { id: 'banner', hidden: true });
+}
+function updateAnalysisUI() {
+  const c = cur(); if (!c) return;
+  const b = $('#banner'); if (b) b.replaceWith(statusBanner(c));
+  const s = $('#steps'); if (s) s.replaceWith(stepper(c));
+  if (c.analysis && tab === 'atelier' && !isBusy(c) && !rec.active) {/* la bascule vers « Résumé » est gérée dans refreshList */}
+}
+function viewAtelier(c) {
+  const mine = rec.active && rec.courseId === c.id, other = rec.active && !mine;
+  let hero;
+  if (imp && imp.id === c.id) {
+    hero = h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Import en cours'), h('h2', { dir: 'auto' }, imp.name),
+      h('div', { class: 'impnum' }, h('b', { id: 'imppct' }, Math.round(imp.pct * 100) + ' %'), h('span', { id: 'impeta', class: 'mute' }, imp.phase)),
+      h('div', { class: 'bar big' }, h('i', { id: 'impbar', style: 'width:' + Math.round(imp.pct * 100) + '%' })),
+      h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: () => { imp.cancel = true; } }, 'Annuler'), h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'mute small' }, 'Tu peux changer de page, l’import continue tant que cet onglet reste ouvert.')),
+      h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })));
+  } else if (mine) {
+    hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'live' },
+      h('button', { class: 'orb', 'aria-label': 'Terminer', onclick: stopListening, disabled: rec.stopping }, icon('stop')),
+      h('div', {}, h('div', { class: 'eyebrow' }, rec.stopping ? 'Finalisation…' : 'Écoute en cours · ' + (rec.kind === 'tab' ? 'son partagé' : 'micro')), h('div', { class: 'timer', id: 'timer' }, mmss((Date.now() - rec.t0) / 1000)),
+        h('canvas', { class: 'wave', id: 'wave' }),
+        h('div', { class: 'chips' }, h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'chip ok', id: 'lagchip' }, 'Transcription à jour'))),
+      h('button', { class: 'btn pri', onclick: stopListening, disabled: rec.stopping }, icon('spark'), 'Terminer et analyser')),
+      h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })),
+      h('p', { class: 'mute small', style: 'margin:14px 0 0' }, 'Profite du cours : tu peux changer d’onglet, mais garde cette page ouverte. Le texte apparaît ci-dessous et se sauvegarde tout seul.'));
+  } else {
+    const g = asr.gpu;
+    const sel = h('select', { class: 'sel', 'aria-label': 'Modèle de transcription', onchange: e => { modelKey = e.target.value; localStorage.setItem('cs-model', modelKey); asr.state = asr.model === modelKey ? asr.state : 'idle'; updateModelUI(); } },
+      Object.entries(MODELS).filter(([, m]) => !m.gpuOnly || (g && g.gpu && g.f16)).map(([k, m]) => h('option', { value: k, selected: k === modelKey }, m.label)));
+    hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'eyebrow' }, 'Atelier'), h('h2', {}, 'Profite du cours, je m’occupe du reste.'),
+      h('div', { class: 'mute' }, 'Écoute en direct (Zoom) ou en replay : transcription automatique, puis résumé, fiches, mindmap et graphe.'),
+      other ? h('div', { class: 'status', style: 'margin-top:16px' }, 'Une écoute est déjà en cours dans un autre cours.') : h('div', { class: 'sources' },
+        h('button', { class: 'source main', onclick: () => startListening('tab') }, h('span', { class: 'ic' }, icon('monitor', 24)), h('b', {}, 'Onglet ou ordinateur'), h('span', {}, 'Zoom, replay vidéo, YouTube… capte le son que tu entends.')),
+        h('button', { class: 'source', onclick: () => startListening('mic') }, h('span', { class: 'ic' }, icon('mic', 24)), h('b', {}, 'Micro'), h('span', {}, 'Pour un cours en salle ou une dictée.')),
+        importTile()),
+      h('ol', { class: 'how' },
+        h('li', {}, 'Ouvre ton cours (Zoom dans le navigateur ou la vidéo du replay) dans un onglet.'),
+        h('li', {}, 'Clique sur « Onglet ou ordinateur », choisis l’onglet du cours et coche « Partager l’audio de l’onglet ».'),
+        h('li', {}, 'Avec l’appli Zoom installée : choisis « Écran entier » et coche « Partager l’audio du système ».'),
+        h('li', {}, 'À la fin du cours (ou quand tu arrêtes le partage), tout est généré automatiquement.')),
+      h('div', { class: 'row', style: 'margin-top:16px' }, sel, h('span', { class: 'chip', id: 'modelchip' }), h('button', { class: 'btn sm ghost', onclick: () => ensureModel().catch(e => flash(e.message)) }, 'Précharger'),
+        h('span', { class: 'mute small' }, 'Chrome ou Edge sur ordinateur.')),
+      h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })));
+    detectGpu().then(() => { if (!$('select.sel option[value="turbo"]') && asr.gpu.gpu && asr.gpu.f16 && route.name === 'course' && tab === 'atelier' && !rec.active) renderMain(); });
+  }
+  const ta = h('textarea', { id: 'tr', class: 'transcript', dir: 'auto', placeholder: 'La transcription apparaît ici en direct. Tu peux aussi coller un texte, ou corriger à la main.', oninput: e => { tx.set(c.id, e.target.value); c.words = countWords(e.target.value); dirty.add(c.id); patchTranscriptSoon(c.id); updateCount(); } });
+  ta.value = tx.get(c.id) || '';
+  return h('div', {}, hero, stepper(c), statusBanner(c),
+    h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'), h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), ta,
+      h('div', { class: 'row', style: 'margin-top:14px' },
+        h('button', { id: 'anabtn', class: 'btn pri', disabled: str(tx.get(c.id)).length < 80 || isBusy(c) || (rec.active && rec.courseId === c.id), onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
+        h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'))));
+}
+let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }
+
+/* ---------- import de fichiers audio / vidéo ---------- */
+let imp = null;
+function importTile() {
+  const inp = h('input', { type: 'file', accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.mp4,.mkv,.aac,.flac', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); } });
+  return h('button', { class: 'source drop', onclick: () => inp.click() }, inp, h('span', { class: 'ic' }, icon('upload', 24)), h('b', {}, 'Importer un fichier'), h('span', {}, 'Audio ou vidéo du cours (mp3, m4a, wav, mp4…). Tu peux aussi le glisser ici.'));
+}
+function toMono(ab) { const n = ab.length, out = new Float32Array(n), ch = ab.numberOfChannels; for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) out[i] += d[i] / ch; } return out; }
+function impUI() { if (!imp) return; const p = $('#imppct'); if (p) p.textContent = Math.round(imp.pct * 100) + ' %'; const b = $('#impbar'); if (b) b.style.width = Math.round(imp.pct * 100) + '%'; const e = $('#impeta'); if (e) e.textContent = imp.phase; }
+async function importAudio(file) {
+  const c = cur(); if (!c || rec.active || imp) { flash('Termine d’abord l’écoute ou l’import en cours.'); return; }
+  if (file.size > 1.5e9) { flash('Fichier trop volumineux (max 1,5 Go).'); return; }
+  const id = c.id; imp = { id, name: file.name, pct: 0, phase: 'Lecture du fichier…', cancel: false }; render();
+  let pcm;
+  try {
+    const ctx = new AudioContext({ sampleRate: SR });
+    const ab = await ctx.decodeAudioData(await file.arrayBuffer()); ctx.close();
+    pcm = toMono(ab);
+  } catch (e) { imp = null; render(); flash('Impossible de lire ce fichier : ' + (e.message || 'format non pris en charge') + '. Essaie mp3, m4a, wav ou mp4.'); return; }
+  const total = pcm.length; imp.phase = 'Chargement du modèle Whisper…'; impUI(); updateModelUI();
+  try { await ensureModel(); } catch (e) { imp = null; render(); flash('Whisper ne démarre pas : ' + e.message); return; }
+  let pos = 0, n = 0; const t0 = Date.now();
+  while (pos < total && !imp.cancel) {
+    let cut = Math.min(total, pos + 28 * SR);
+    if (total - pos > 28 * SR) { let best = cut, bestE = Infinity; for (let s = pos + 16 * SR; s + 1600 <= pos + 28 * SR; s += 1600) { let e = 0; for (let k = s; k < s + 1600; k++) e += pcm[k] * pcm[k]; if (e < bestE) { bestE = e; best = s + 1600; } } cut = best; }
+    const piece = pcm.slice(pos, cut); pos = cut;
+    let e = 0; for (let i = 0; i < piece.length; i += 8) e += piece[i] * piece[i];
+    if (Math.sqrt(e / (piece.length / 8)) >= 0.003) { try { addTextFor(id, await runAsr(piece)); } catch (err) { console.error(err); } }
+    imp.pct = pos / total; const el = (Date.now() - t0) / 1000, rest = el / imp.pct - el;
+    imp.phase = 'Transcription · ' + mmss(pos / SR) + ' sur ' + mmss(total / SR) + (el > 8 ? ' · reste environ ' + mmss(rest) : ''); impUI();
+    if (++n % 8 === 0) { dirty.add(id); saveAll(); }
+  }
+  const cancelled = imp.cancel; imp = null; dirty.add(id); await saveAll(); render();
+  if (cancelled) flash('Import annulé : le texte déjà transcrit est conservé.');
+  else if (countWords(tx.get(id)) >= 15) await runAnalyze(id, true);
+  else flash('Aucune parole détectée dans ce fichier.');
+}
+addEventListener('dragover', e => { if (route.name === 'course' && tab === 'atelier' && e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
+addEventListener('drop', e => { if (route.name === 'course' && tab === 'atelier' && e.dataTransfer?.files?.length) { e.preventDefault(); importAudio(e.dataTransfer.files[0]); } });
+
+/* ---------- résumé ---------- */
+const wl = s => str(s).replace(/[\[\]#^|\\/:]/g, ' ').replace(/\s+/g, ' ').trim();
+function mdOf(c) {
+  const a = c.analysis, tree = (n, d) => '  '.repeat(d) + '- ' + n.t + '\n' + n.c.map(k => tree(k, d + 1)).join('');
+  return `# ${c.title}\n\n${c.subject ? 'Matière : ' + c.subject + '\n' : ''}Date : ${fmtDate(c.created)}\n\n## Résumé\n\n${a.summary}\n\n## Points clés\n\n${a.keyPoints.map(k => '- ' + k).join('\n')}\n\n## Notions\n\n${a.concepts.map(k => `- [[${wl(k.name)}]] : ${k.def}${k.links.length ? '\n' + k.links.map(l => `  - ${l.rel || 'lié à'} [[${wl(l.to)}]]`).join('') : ''}`).join('\n')}\n\n## Mindmap\n\n${tree(a.mindmap, 0)}\n## Fiches\n\n${arr(c.cards).map(f => f.q.replace(/\n/g, ' ') + ' :: ' + f.a.replace(/\n/g, ' ')).join('\n')}\n`;
+}
+const ankiOf = c => arr(c.cards).map(f => f.q.replace(/[\t\n]+/g, ' ') + '\t' + f.a.replace(/[\t\n]+/g, ' ')).join('\n');
+function tabResume(c) {
+  const a = c.analysis;
+  return h('div', {}, isBusy(c) ? statusBanner(c) : null,
+    h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, a.summary)),
+    h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, k)))),
+    h('div', { class: 'card ccard' }, h('h2', {}, 'Notions du cours'), a.concepts.length ? a.concepts.map(k => h('div', { class: 'concept', dir: 'auto' }, h('b', {}, k.name), k.def ? ' — ' + k.def : '', k.links.length ? h('div', {}, k.links.map(l => h('span', { class: 'tag' }, (l.rel ? l.rel + ' → ' : '→ ') + l.to))) : null)) : h('span', { class: 'mute' }, 'Aucune notion extraite.')),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn', onclick: () => download(c.title + '.md', mdOf(c), 'text/markdown') }, icon('down'), 'Notes Obsidian (.md)'),
+      h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)'),
+      h('button', { class: 'btn ghost', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Voir la transcription')));
+}
+function tabFiches(c) {
+  const due = dueList(c.id).length;
+  return h('div', {}, h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + c.cards.length + ')'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
+    h('div', { class: 'fcs' }, c.cards.map(f => { const el = h('button', { class: 'fc', onclick: () => el.classList.toggle('flip') }, h('div', {}, h('div', { class: 'f', dir: 'auto' }, f.q), h('div', { class: 'b', dir: 'auto' }, f.a))); return el; })));
+}
+function tabQuiz(c) {
+  const qs = c.analysis.quiz;
+  if (!qs.length) return h('div', { class: 'card empty' }, 'Pas de quiz pour ce cours.');
+  if (!quiz || quiz.id !== c.id) quiz = { id: c.id, i: 0, score: 0, picked: null };
+  if (quiz.i >= qs.length) return h('div', { class: 'card empty' }, h('h2', {}, 'Score : ' + quiz.score + ' / ' + qs.length), h('button', { class: 'btn pri', onclick: () => { quiz = null; renderMain(); } }, 'Recommencer'));
+  const q = qs[quiz.i], ans = Math.min(q.answer, q.choices.length - 1);
+  return h('div', { class: 'card' }, h('div', { class: 'eyebrow' }, 'Question ' + (quiz.i + 1) + ' sur ' + qs.length),
+    h('h2', { dir: 'auto', style: 'font-size:22px;margin:8px 0 14px' }, q.q),
+    q.choices.map((ch, i) => h('button', { class: 'choice' + (quiz.picked != null ? (i === ans ? ' ok' : i === quiz.picked ? ' no' : '') : ''), dir: 'auto', disabled: quiz.picked != null, onclick: () => { quiz.picked = i; if (i === ans) quiz.score++; renderMain(); } }, ch)),
+    quiz.picked != null ? h('div', { style: 'margin-top:12px' }, q.explain ? h('p', { dir: 'auto', class: 'soft', style: 'color:var(--soft)' }, q.explain) : null, h('button', { class: 'btn pri', onclick: () => { quiz.i++; quiz.picked = null; renderMain(); } }, quiz.i + 1 >= qs.length ? 'Voir le score' : 'Question suivante')) : null);
+}
+
+/* ---------- mindmap ---------- */
+function tabMindmap(c) {
+  const root = JSON.parse(JSON.stringify(c.analysis.mindmap)); if (!root.t || root.t === '…') root.t = c.title;
+  const rowH = 36, cw = t => Math.min(t.length, 46) * 7.4 + 30;
+  let y = 0; const cols = [];
+  (function walk(n, d) { n.d = d; cols[d] = Math.max(cols[d] || 0, cw(n.t)); if (!n.c.length) { n.y = y; y += rowH; } else { n.c.forEach(k => walk(k, d + 1)); n.y = (n.c[0].y + n.c[n.c.length - 1].y) / 2; } })(root, 0);
+  const gap = 64, xs = []; let x = 14; cols.forEach((w, i) => { xs[i] = x; x += w + gap; });
+  const W = x - gap + 16, H = Math.max(y, rowH) + 16;
+  let zoom = 1;
+  const svg = S('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Mindmap' });
+  const edges = S('g', { fill: 'none' }), nodes = S('g'); svg.append(edges, nodes);
+  (function draw(n, color) {
+    const w = cw(n.t), nx = xs[n.d], cy = n.y + 16;
+    n.c.forEach((k, i) => {
+      const kc = n.d === 0 ? GPAL[i % GPAL.length] : color, kx = xs[k.d], ky = k.y + 16, x1 = nx + w;
+      edges.append(S('path', { d: `M${x1} ${cy} C${x1 + gap / 2} ${cy} ${kx - gap / 2} ${ky} ${kx} ${ky}`, stroke: kc, 'stroke-width': n.d === 0 ? 2.6 : 1.8, 'stroke-opacity': .7 }));
+      draw(k, kc);
+    });
+    const root0 = n.d === 0;
+    nodes.append(S('g', {}, S('title', {}, n.t),
+      S('rect', { x: nx, y: n.y + 2, width: w, height: 28, rx: 14, fill: root0 ? 'url(#g0)' : color, 'fill-opacity': root0 ? 1 : .16, stroke: root0 ? 'none' : color, 'stroke-width': 1.3 }),
+      S('text', { x: nx + 15, y: n.y + 21, style: root0 ? 'fill:#04201a;font-weight:700' : '' }, clip(n.t, 46))));
+  })(root, '#3ee0b4');
+  svg.prepend(S('defs', {}, S('linearGradient', { id: 'g0', x1: 0, x2: 1 }, S('stop', { offset: 0, 'stop-color': '#3ee0b4' }), S('stop', { offset: 1, 'stop-color': '#56b6ff' }))));
+  const setZ = z => { zoom = Math.min(2.2, Math.max(.4, z)); svg.setAttribute('width', W * zoom); svg.setAttribute('height', H * zoom); };
+  setZ(Math.min(1.6, Math.max(1, 980 / W))); // la carte remplit la largeur disponible
+  return h('div', {}, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('button', { class: 'btn sm', onclick: () => setZ(zoom * 1.2) }, 'Zoom +'), h('button', { class: 'btn sm', onclick: () => setZ(zoom / 1.2) }, 'Zoom −'), h('button', { class: 'btn sm', onclick: () => setZ(1) }, 'Taille réelle'), h('span', { class: 'mute small' }, 'Survole un nœud pour lire son texte complet.')), h('div', { class: 'mapbox' }, svg));
+}
+
+/* ============================== révision ============================== */
+function startReview(scope, force) {
+  let q = dueList(scope);
+  if (!q.length && force && scope) { const c = courses.get(scope); q = arr(c.cards).map((card, i) => ({ c, card, i })); }
+  for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
+  rv = { queue: q, shown: false, done: 0, total: q.length };
+}
+function viewReview() {
+  if (!rv) startReview(null);
+  if (!rv.queue.length) return h('div', { class: 'card empty' }, h('h2', {}, rv.total ? 'Bravo, c’est fini !' : 'Rien à réviser pour l’instant'), h('p', {}, rv.total ? rv.total + ' fiches passées en revue. Les fiches ratées reviennent demain, les réussies plus tard.' : 'Les fiches arrivent dès qu’un cours est analysé, puis reviennent selon tes réponses.'));
+  const it = rv.queue[0];
+  const answer = async ok => {
+    const r = rv.queue[0]; rv.shown = false;
+    if (ok) { rv.queue.shift(); rv.done++; } else rv.queue.push(rv.queue.shift());
+    try { const res = await api('/api/courses/' + r.c.id + '/cards/' + r.i + '/review', { method: 'POST', body: { ok } }); r.c.cards[r.i] = res.card; } catch (e) { flash(e.message); }
+    renderSide(); renderMain();
+  };
+  window.__rvKey = e => { if (route.name !== 'review' || !rv?.queue.length) return; if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); rv.shown = true; renderMain(); } else if (rv.shown && e.key === '1') answer(false); else if (rv.shown && e.key === '2') answer(true); };
+  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Révision espacée'), h('h1', { class: 'page' }, rv.done + ' / ' + rv.total))), h('div', { class: 'bar', style: 'margin:0 0 18px' }, h('i', { style: 'width:' + Math.round(rv.done / rv.total * 100) + '%' })),
+    h('div', { class: 'card bigcard' + (rv.shown ? ' ans' : ''), dir: 'auto', onclick: () => { rv.shown = true; renderMain(); } },
+      h('span', { class: 'flabel' }, (rv.shown ? 'Réponse' : 'Question') + ' · ' + (it.c.subject || it.c.title)), h('span', { class: 'ftext' }, rv.shown ? it.card.a : it.card.q)),
+    rv.shown ? h('div', { class: 'row', style: 'justify-content:center' }, h('button', { class: 'btn', onclick: () => answer(false) }, 'À revoir ', h('kbd', {}, '1')), h('button', { class: 'btn pri', onclick: () => answer(true) }, 'Je savais ', h('kbd', {}, '2')))
+      : h('div', { class: 'mute small', style: 'text-align:center' }, 'Touche la carte ou appuie sur ', h('kbd', {}, 'Espace'), ' pour voir la réponse · ', it.c.title));
+}
+addEventListener('keydown', e => { if (window.__rvKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName)) window.__rvKey(e); });
+
+/* ============================== graphe de connaissances (canvas) ============================== */
+let G = null;
+function buildGraph() {
+  const nodes = new Map(), edgeSet = new Map();
+  const node = name => { const k = norm(name); if (!k) return null; let n = nodes.get(k); if (!n) { n = { k, name, def: '', courses: new Set(), subject: '', type: 'c', x: 0, y: 0, vx: 0, vy: 0, deg: 0 }; nodes.set(k, n); } return n; };
+  const link = (a, b, rel) => { if (!a || !b || a === b) return; const key = a.k < b.k ? a.k + '|' + b.k : b.k + '|' + a.k; if (!edgeSet.has(key)) { edgeSet.set(key, { a, b, rel }); a.deg++; b.deg++; } };
+  courses.forEach(c => {
+    if (!c.analysis) return;
+    const cn = showCourseNodes ? { k: 'course:' + c.id, name: c.title, def: '', courses: new Set([c.id]), subject: c.subject, type: 'course', x: 0, y: 0, vx: 0, vy: 0, deg: 0 } : null;
+    if (cn) nodes.set(cn.k, cn);
+    c.analysis.concepts.forEach(k => {
+      const n = node(k.name); if (!n) return;
+      if (k.def && k.def.length > n.def.length) n.def = k.def; n.courses.add(c.id); if (!n.subject) n.subject = c.subject;
+      if (cn) link(cn, n, '');
+      k.links.forEach(l => { const m = node(l.to); if (m) { if (!m.courses.size) m.courses.add(c.id); if (!m.subject) m.subject = c.subject; link(n, m, l.rel); } });
+    });
+  });
+  let list = [...nodes.values()]; if (list.length > 400) { list.sort((a, b) => b.deg - a.deg); list = list.slice(0, 400); }
+  const keep = new Set(list), edges = [...edgeSet.values()].filter(e => keep.has(e.a) && keep.has(e.b));
+  list.forEach((n, i) => { const ang = i * 2.399963, r = 14 * Math.sqrt(i + 1); n.x = Math.cos(ang) * r; n.y = Math.sin(ang) * r; });
+  return { nodes: list, edges };
+}
+function viewGraph() {
+  const any = [...courses.values()].some(c => c.analysis);
+  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Carte de ce que tu sais'), h('h1', { class: 'page' }, 'Graphe de connaissances')),
+    h('label', { class: 'small mute row' }, h('input', { type: 'checkbox', checked: showCourseNodes, onchange: e => { showCourseNodes = e.target.checked; gsel = null; renderMain(); } }), 'Afficher les cours')),
+    any ? h('div', {}, h('div', { class: 'gwrap', id: 'gwrap' }), h('div', { class: 'card', id: 'gdetail', style: 'margin-top:16px' }, h('span', { class: 'mute' }, 'Touche une notion pour voir sa définition et les cours où elle apparaît. Glisse le fond pour te déplacer, la molette pour zoomer, tire un nœud pour le déplacer.')))
+      : h('div', { class: 'card empty' }, h('h2', {}, 'Le graphe se remplit au fil des cours'), h('p', {}, 'Chaque cours analysé ajoute ses notions. Celles qui reviennent d’un cours à l’autre se rejoignent automatiquement.')));
+}
+function initGraph() {
+  const box = $('#gwrap'); if (!box) return;
+  G = buildGraph(); const { nodes, edges } = G, N = nodes.length; if (!N) return;
+  const cv = h('canvas'); box.append(cv);
+  const view = { k: 1, x: 0, y: 0 }; let alpha = 1, hover = null, drag = null, pan = null, moved = 0, need = true, W = 0, Hh = 0, dpr = 1;
+  const rad = n => n.type === 'course' ? 9 : 4.5 + Math.min(9, Math.sqrt(n.deg) * 2.1) + (n.courses.size > 1 ? 2 : 0);
+  const sim = () => {
+    const K = 1;
+    for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
+      const a = nodes[i], b = nodes[j]; let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy; if (d2 > 250000) continue; if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
+      const d = Math.sqrt(d2), f = 4200 * K / d2 * alpha; a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+    }
+    edges.forEach(e => { const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.sqrt(dx * dx + dy * dy) || .01, len = (e.a.type === 'course' || e.b.type === 'course') ? 125 : 92, f = (d - len) * .035 * alpha; e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f; });
+    nodes.forEach(n => { n.vx -= n.x * .004 * alpha; n.vy -= n.y * .004 * alpha; if (n === drag) { n.vx = n.vy = 0; return; } n.vx *= .8; n.vy *= .8; n.x += n.vx; n.y += n.vy; });
+    alpha *= .985;
+  };
+  for (let i = 0; i < 260; i++) sim(); alpha = .02;
+  const fit = () => {
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; nodes.forEach(n => { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); });
+    view.k = Math.min(2, Math.min(W / (x1 - x0 + 160), Hh / (y1 - y0 + 160))); view.x = W / 2 - (x0 + x1) / 2 * view.k; view.y = Hh / 2 - (y0 + y1) / 2 * view.k; need = true;
+  };
+  const resize = () => { dpr = devicePixelRatio || 1; W = box.clientWidth; Hh = box.clientHeight; cv.width = W * dpr; cv.height = Hh * dpr; need = true; };
+  resize(); fit(); new ResizeObserver(() => { resize(); }).observe(box);
+  const nb = new Set(); const setSel = n => { gsel = n; nb.clear(); if (n) edges.forEach(e => { if (e.a === n) nb.add(e.b); if (e.b === n) nb.add(e.a); }); detail(); need = true; };
+  const toWorld = (px, py) => [(px - view.x) / view.k, (py - view.y) / view.k];
+  const pick = (px, py) => { const [wx, wy] = toWorld(px, py); let best = null, bd = 1e9; nodes.forEach(n => { const d = Math.hypot(n.x - wx, n.y - wy); if (d < rad(n) + 6 / view.k && d < bd) { bd = d; best = n; } }); return best; };
+  const cs = () => getComputedStyle(document.documentElement);
+  const draw = () => {
+    const ctx = cv.getContext('2d'), st = cs(), bg = st.getPropertyValue('--bg').trim(), ink = st.getPropertyValue('--ink').trim(), mute = st.getPropertyValue('--mute').trim();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, Hh);
+    ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
+    const focus = gsel || hover, fnb = new Set(); if (focus) edges.forEach(e => { if (e.a === focus) fnb.add(e.b); if (e.b === focus) fnb.add(e.a); });
+    edges.forEach(e => {
+      const hot = focus && (e.a === focus || e.b === focus);
+      ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y);
+      ctx.strokeStyle = hot ? subjColor(focus.subject) : mute; ctx.globalAlpha = focus ? (hot ? .95 : .08) : .3; ctx.lineWidth = (hot ? 2 : 1) / view.k * Math.max(1, view.k); ctx.stroke();
+    });
+    ctx.globalAlpha = 1; const labels = [];
+    nodes.forEach(n => {
+      const r = rad(n), col = subjColor(n.subject), dim = focus && n !== focus && !fnb.has(n);
+      ctx.globalAlpha = dim ? .18 : 1;
+      if (!dim) { const g = ctx.createRadialGradient(n.x, n.y, r * .4, n.x, n.y, r * 3.2); g.addColorStop(0, col + '55'); g.addColorStop(1, col + '00'); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(n.x, n.y, r * 3.2, 0, 6.283); ctx.fill(); }
+      if (n.type === 'course') ctx.fillStyle = col; else { const gg = ctx.createRadialGradient(n.x - r * .35, n.y - r * .4, r * .05, n.x, n.y, r * 1.05); gg.addColorStop(0, '#ffffffcc'); gg.addColorStop(.4, col); gg.addColorStop(1, col); ctx.fillStyle = gg; }
+      ctx.beginPath();
+      if (n.type === 'course') { ctx.moveTo(n.x, n.y - r - 2); ctx.lineTo(n.x + r + 2, n.y); ctx.lineTo(n.x, n.y + r + 2); ctx.lineTo(n.x - r - 2, n.y); ctx.closePath(); } else ctx.arc(n.x, n.y, r, 0, 6.283);
+      ctx.fill();
+      if (n.courses.size > 1 && n.type !== 'course') { ctx.strokeStyle = ink; ctx.lineWidth = 1.6; ctx.stroke(); }
+      if (n === gsel) { ctx.strokeStyle = ink; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.arc(n.x, n.y, r + 5, 0, 6.283); ctx.stroke(); }
+      const showLabel = n === focus || fnb.has(n) || n.type === 'course' || n.deg >= 2 || N <= 60 || view.k > 1.4;
+      if (showLabel && !dim) labels.push({ n, r, t: clip(n.name, 30), p: (n === focus ? 4 : fnb.has(n) ? 3 : n.type === 'course' ? 2 : 1) + n.deg / 100 });
+    });
+    ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 3.5; ctx.strokeStyle = bg;
+    labels.sort((a, b) => b.p - a.p); const boxes = [];
+    labels.forEach(L => { // pas de chevauchement : les étiquettes prioritaires passent d'abord
+      ctx.font = (L.n.type === 'course' ? '700 ' : '500 ') + '12px system-ui,sans-serif';
+      const w = ctx.measureText(L.t).width + 8, x = L.n.x - w / 2, y = L.n.y - L.r - 20, hh = 16;
+      if (L.p < 3 && boxes.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + hh > b.y)) return;
+      boxes.push({ x, y, w, h: hh }); ctx.strokeText(L.t, L.n.x, L.n.y - L.r - 7); ctx.fillStyle = ink; ctx.fillText(L.t, L.n.x, L.n.y - L.r - 7);
+    });
+  };
+  (function loop() { if (!cv.isConnected) return; if (alpha > .012 || drag) { sim(); need = true; } if (need) { need = false; draw(); } requestAnimationFrame(loop); })();
+  const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointerdown', e => { const [px, py] = pos(e), n = pick(px, py); moved = 0; cv.setPointerCapture(e.pointerId); if (n) { drag = n; alpha = Math.max(alpha, .3); } else pan = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; cv.style.cursor = 'grabbing'; });
+  cv.addEventListener('pointermove', e => {
+    const [px, py] = pos(e);
+    if (drag) { const [wx, wy] = toWorld(px, py); drag.x = wx; drag.y = wy; moved++; alpha = Math.max(alpha, .15); }
+    else if (pan) { view.x = pan.vx + e.clientX - pan.x; view.y = pan.vy + e.clientY - pan.y; moved++; need = true; }
+    else { const n = pick(px, py); if (n !== hover) { hover = n; cv.style.cursor = n ? 'pointer' : 'grab'; need = true; } }
+  });
+  const up = e => { if (moved < 4) { const [px, py] = pos(e), n = pick(px, py); setSel(n && n === gsel ? null : n); } drag = null; pan = null; cv.style.cursor = hover ? 'pointer' : 'grab'; };
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', () => { drag = null; pan = null; });
+  cv.addEventListener('wheel', e => { e.preventDefault(); const [px, py] = pos(e), f = e.deltaY > 0 ? .88 : 1.14, k = Math.min(5, Math.max(.2, view.k * f)); view.x = px - (px - view.x) * (k / view.k); view.y = py - (py - view.y) * (k / view.k); view.k = k; need = true; }, { passive: false });
+  const zb = (txt, f) => h('button', { class: 'btn sm', 'aria-label': txt, onclick: () => { const k = Math.min(5, Math.max(.2, view.k * f)); view.x = W / 2 - (W / 2 - view.x) * (k / view.k); view.y = Hh / 2 - (Hh / 2 - view.y) * (k / view.k); view.k = k; need = true; } }, txt);
+  box.append(h('div', { class: 'gctl' }, zb('+', 1.3), zb('−', 1 / 1.3), h('button', { class: 'btn sm', onclick: fit }, 'Recentrer')));
+  const subs = [...new Set(nodes.map(n => n.subject).filter(Boolean))];
+  box.append(h('div', { class: 'glegend' }, subs.map(s => h('span', {}, h('i', { style: 'background:' + subjColor(s) }), s)), h('span', {}, '◆ cours'), h('span', {}, '○ anneau = notion présente dans plusieurs cours')));
+  function detail() {
+    const d = $('#gdetail'); if (!d) return; const n = gsel;
+    if (!n) { d.replaceChildren(h('span', { class: 'mute' }, 'Touche une notion pour voir sa définition et les cours où elle apparaît.')); return; }
+    const nbs = []; edges.forEach(e => { if (e.a === n) nbs.push([e.b, e.rel]); else if (e.b === n) nbs.push([e.a, e.rel]); });
+    d.replaceChildren(h('div', { class: 'eyebrow' }, n.type === 'course' ? 'Cours' : 'Notion'), h('h2', { dir: 'auto', style: 'margin:4px 0 8px' }, n.name),
+      n.type === 'course' ? h('button', { class: 'btn sm', onclick: () => go('#/c/' + [...n.courses][0] + '/resume') }, 'Ouvrir ce cours') : h('p', { dir: 'auto', style: 'margin:0 0 10px;color:var(--soft)' }, n.def || 'Pas de définition.'),
+      n.type === 'course' ? null : h('div', {}, h('span', { class: 'mute small' }, 'Vu dans : '), [...n.courses].map(id => courses.get(id)).filter(Boolean).map(c => h('button', { class: 'tag', style: 'cursor:pointer', onclick: () => go('#/c/' + c.id + '/resume') }, c.title))),
+      nbs.length ? h('div', { style: 'margin-top:8px' }, h('span', { class: 'mute small' }, 'Liens : '), nbs.map(([m, rel]) => h('button', { class: 'tag', dir: 'auto', style: 'cursor:pointer', onclick: () => setSel(m) }, (rel ? rel + ' → ' : '') + m.name))) : null);
+  }
+  if (gsel) { const again = nodes.find(n => n.k === gsel.k); setSel(again || null); }
+}
+
+/* ============================== démarrage ============================== */
+async function init() {
+  try { await refreshList(); } catch { return; }
+  render(); await onRoute(); startPolling();
+}
+addEventListener('hashchange', onRoute);
+addEventListener('beforeunload', e => { if (rec.active) { e.preventDefault(); e.returnValue = ''; } });
+document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && rec.active && !rec.wake) { try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
+(async () => { try { await api('/api/me'); await init(); } catch { /* showLogin() déjà appelé */ } })();
+detectGpu();

@@ -1,0 +1,18 @@
+# Pour un panneau Docker (Portainer, Dockge, CasaOS…) : colle ce contenu dans "Stacks".
+# Prérequis : l'image a été construite une fois sur le VPS : docker build -t cours-studio:latest ~/cours-studio
+services:
+  cours-studio:
+    image: cours-studio:latest
+    container_name: cours-studio
+    restart: unless-stopped
+    environment:
+      APP_PASSWORD: "change-moi-par-un-long-mot-de-passe"
+      CLAUDE_CODE_OAUTH_TOKEN: "colle-ici-le-jeton-de-claude-setup-token"
+      # CLAUDE_MODEL: ""
+    volumes:
+      - cours_data:/data
+    ports:
+      - "8000:8000"   # le proxy HTTPS du panneau pointe vers ce port
+
+volumes:
+  cours_data:

@@ -1,0 +1,24 @@
+// Faux "claude -p" pour les tests : lit le prompt sur stdin, renvoie un JSON plausible.
+let p = '';
+process.stdin.on('data', d => p += d).on('end', () => {
+  setTimeout(() => {
+    if (p.includes('"flashcards"')) {
+      console.log('```json\n' + JSON.stringify({
+        title: 'La photosynthèse', summary: 'La photosynthèse est le processus par lequel les plantes convertissent la lumière en énergie chimique.\nElle se déroule dans les chloroplastes et comporte une phase claire et un cycle de Calvin.',
+        keyPoints: ['La chlorophylle capte la lumière', 'La phase claire produit ATP et NADPH', 'Le cycle de Calvin fixe le CO2', 'Le dioxygène est un déchet de la réaction'],
+        flashcards: [{ q: 'Où a lieu la photosynthèse ?', a: 'Dans les chloroplastes.' }, { q: 'Que produit la phase claire ?', a: 'ATP, NADPH et O2.' }, { q: 'Que fixe le cycle de Calvin ?', a: 'Le CO2.' }],
+        quiz: [{ q: 'Quel gaz est rejeté ?', choices: ['CO2', 'O2', 'N2', 'H2'], answer: 1, explain: 'L’eau est photolysée et libère du dioxygène.' }]
+      }) + '\n```');
+    } else if (p.includes('"mindmap"')) {
+      console.log(JSON.stringify({
+        mindmap: { t: 'Photosynthèse', c: [{ t: 'Phase claire', c: [{ t: 'Thylakoïdes', c: [] }, { t: 'ATP + NADPH', c: [] }] }, { t: 'Cycle de Calvin', c: [{ t: 'Stroma', c: [] }, { t: 'Fixation du CO2', c: [] }] }, { t: 'Acteurs', c: [{ t: 'Chlorophylle', c: [] }, { t: 'Lumière', c: [] }] }] },
+        concepts: [
+          { name: 'Photosynthèse', def: 'Conversion de la lumière en énergie chimique.', links: [{ to: 'Chloroplaste', rel: 'a lieu dans' }, { to: 'Cycle de Calvin', rel: 'comprend' }] },
+          { name: 'Chloroplaste', def: 'Organite des cellules végétales.', links: [{ to: 'Chlorophylle', rel: 'contient' }] },
+          { name: 'Chlorophylle', def: 'Pigment vert qui capte la lumière.', links: [{ to: 'Lumière', rel: 'absorbe' }] },
+          { name: 'Cycle de Calvin', def: 'Fixation du CO2 en sucres.', links: [{ to: 'ATP', rel: 'consomme' }] },
+          { name: 'ATP', def: 'Molécule porteuse d’énergie.', links: [] }, { name: 'Lumière', def: 'Source d’énergie.', links: [] }]
+      }));
+    } else console.log('Notes : ' + p.slice(0, 60));
+  }, 400);
+});

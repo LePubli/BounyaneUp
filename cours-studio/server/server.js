@@ -1,0 +1,184 @@
+'use strict';
+// Serveur : fichiers statiques + API JSON + file d'analyse (Claude). Aucune dépendance npm.
+const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { analyze, ClaudeError } = require('./pipeline');
+
+const PORT = +process.env.PORT || 8000;
+const DATA = process.env.DATA_DIR || '/data';
+const PUB = path.join(__dirname, '..', 'public');
+const PASSWORD = process.env.APP_PASSWORD || '';
+if (!PASSWORD) { console.error('APP_PASSWORD manquant : définis-le dans le fichier .env'); process.exit(1); }
+const SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update('cours-studio:' + PASSWORD).digest('hex');
+const COURSES_DIR = path.join(DATA, 'courses');
+fs.mkdirSync(COURSES_DIR, { recursive: true });
+if (process.env.HOME) fs.mkdirSync(process.env.HOME, { recursive: true });
+
+/* ------------------------------ stockage ------------------------------ */
+const courses = new Map();
+for (const f of fs.readdirSync(COURSES_DIR)) {
+  if (!f.endsWith('.json')) continue;
+  try { const c = JSON.parse(fs.readFileSync(path.join(COURSES_DIR, f), 'utf8')); courses.set(c.id, c); } catch (e) { console.error('Fichier illisible', f); }
+}
+const ID_RE = /^[a-f0-9]{12}$/;
+function persist(c) {
+  c.updated = Date.now();
+  const file = path.join(COURSES_DIR, c.id + '.json'), tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(c)); fs.renameSync(tmp, file);
+}
+const words = t => (t || '').trim() ? t.trim().split(/\s+/).length : 0;
+const light = c => { const { transcript, ...rest } = c; return { ...rest, words: words(transcript) }; };
+
+/* ------------------------------ file d'analyse ------------------------------ */
+const queue = [];
+let running = false;
+function enqueue(id) {
+  const c = courses.get(id); if (!c) return;
+  if (!queue.includes(id) && !(running === id)) queue.push(id);
+  c.status = { stage: 'queued', msg: "En attente d'analyse…" }; persist(c);
+  pump();
+}
+async function pump() {
+  if (running) return;
+  const id = queue.shift(); if (!id) return;
+  const c = courses.get(id); if (!c) return pump();
+  running = id;
+  const set = (stage, msg) => { c.status = { stage, msg }; persist(c); };
+  try {
+    set('analyzing', 'Préparation…');
+    const names = []; courses.forEach(o => { if (o.id !== id && o.analysis) o.analysis.concepts.forEach(k => names.push(k.name)); });
+    const r = await analyze(c, [...new Set(names)], m => set('analyzing', m));
+    c.analysis = r.analysis; c.cards = r.cards;
+    if (c.autoTitle && r.title) c.title = r.title;
+    set('done', 'Analyse terminée');
+  } catch (e) {
+    console.error('Analyse échouée :', e.message);
+    set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant l\'analyse : ' + e.message);
+  }
+  running = false; pump();
+}
+for (const c of courses.values()) if (c.status && ['queued', 'analyzing'].includes(c.status.stage)) enqueue(c.id);
+
+/* ------------------------------ authentification ------------------------------ */
+const sign = v => crypto.createHmac('sha256', SECRET).update(v).digest('hex');
+const sha = s => crypto.createHash('sha256').update(String(s)).digest();
+function newToken() { const exp = String(Date.now() + 30 * 864e5); return exp + '.' + sign(exp); }
+function validToken(t) {
+  if (!t) return false; const [exp, sig] = t.split('.'); if (!exp || !sig || +exp < Date.now()) return false;
+  const a = Buffer.from(sig), b = Buffer.from(sign(exp)); return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+const cookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(s => s.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, v.join('=')]));
+const isAuthed = req => validToken(cookies(req).cs);
+const attempts = new Map();
+const ipOf = req => (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+/* ------------------------------ http helpers ------------------------------ */
+function send(res, code, obj, headers = {}) {
+  const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': typeof obj === 'string' ? 'text/plain; charset=utf-8' : 'application/json; charset=utf-8', 'Cache-Control': 'no-store', ...headers });
+  res.end(body);
+}
+function readBody(req, limit = 12 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', d => { size += d.length; if (size > limit) { reject(new Error('Trop volumineux')); req.destroy(); } else chunks.push(d); });
+    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('JSON invalide')); } });
+    req.on('error', reject);
+  });
+}
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json' };
+function serveStatic(req, res, pathname) {
+  let p = path.normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
+  if (!p || p.endsWith('/') || p.endsWith('\\')) p += 'index.html';
+  const file = path.join(PUB, p);
+  if (!file.startsWith(PUB)) return send(res, 403, 'Interdit');
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      if (path.extname(p)) return send(res, 404, 'Introuvable');
+      return fs.readFile(path.join(PUB, 'index.html'), (e, d) => {
+        if (e) return send(res, 404, 'Introuvable');
+        res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(d);
+      });
+    }
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+    res.end(data);
+  });
+}
+
+/* ------------------------------ API ------------------------------ */
+const STEP = [1, 2, 4, 8, 16, 32];
+async function api(req, res, url) {
+  const m = req.method, p = url.pathname.replace(/\/+$/, '');
+  const secure = (req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https';
+
+  if (p === '/api/login' && m === 'POST') {
+    const ip = ipOf(req), a = attempts.get(ip) || { n: 0, t: Date.now() };
+    if (Date.now() - a.t > 10 * 60e3) { a.n = 0; a.t = Date.now(); }
+    if (a.n >= 8) return send(res, 429, { error: 'Trop d\'essais, réessaie dans quelques minutes.' });
+    const body = await readBody(req, 4096);
+    if (crypto.timingSafeEqual(sha(body.password || ''), sha(PASSWORD))) {
+      attempts.delete(ip);
+      return send(res, 200, { ok: true }, { 'Set-Cookie': `cs=${newToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${secure ? '; Secure' : ''}` });
+    }
+    a.n++; attempts.set(ip, a);
+    return send(res, 401, { error: 'Mot de passe incorrect.' });
+  }
+  if (p === '/api/logout' && m === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': 'cs=; HttpOnly; Path=/; Max-Age=0' });
+  if (!isAuthed(req)) return send(res, 401, { error: 'Connexion requise.' });
+  if (p === '/api/me') return send(res, 200, { ok: true });
+
+  if (p === '/api/courses' && m === 'GET') return send(res, 200, [...courses.values()].map(light));
+  if (p === '/api/courses' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    const id = crypto.randomBytes(6).toString('hex');
+    const c = { id, title: String(b.title || '').slice(0, 120) || 'Cours du ' + new Date().toLocaleDateString('fr-FR'), autoTitle: !b.title, subject: String(b.subject || '').slice(0, 80), created: Date.now(), updated: Date.now(), transcript: '', analysis: null, cards: [], status: { stage: 'idle', msg: '' } };
+    courses.set(id, c); persist(c); return send(res, 201, c);
+  }
+  const mm = p.match(/^\/api\/courses\/([a-f0-9]{12})(?:\/(analyze|cards\/(\d+)\/review))?$/);
+  if (!mm) return send(res, 404, { error: 'Introuvable' });
+  const c = courses.get(mm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
+
+  if (!mm[2]) {
+    if (m === 'GET') return send(res, 200, c);
+    if (m === 'DELETE') { courses.delete(c.id); try { fs.unlinkSync(path.join(COURSES_DIR, c.id + '.json')); } catch {} return send(res, 200, { ok: true }); }
+    if (m === 'PATCH') {
+      const b = await readBody(req);
+      if (typeof b.title === 'string') { c.title = b.title.trim().slice(0, 120) || 'Sans titre'; c.autoTitle = false; }
+      if (typeof b.subject === 'string') c.subject = b.subject.trim().slice(0, 80);
+      if (typeof b.transcript === 'string') c.transcript = b.transcript;
+      persist(c); return send(res, 200, { ok: true, updated: c.updated });
+    }
+  }
+  if (mm[2] === 'analyze' && m === 'POST') {
+    if ((c.transcript || '').trim().length < 80) return send(res, 400, { error: 'La transcription est trop courte pour être analysée.' });
+    enqueue(c.id); return send(res, 202, { ok: true });
+  }
+  if (mm[3] !== undefined && m === 'POST') {
+    const card = (c.cards || [])[+mm[3]]; if (!card) return send(res, 404, { error: 'Fiche introuvable' });
+    const b = await readBody(req, 1024);
+    if (b.ok) { card.box = Math.min(5, (card.box || 0) + 1); card.due = Date.now() + STEP[card.box] * 864e5; }
+    else { card.box = 0; card.due = Date.now() + 864e5; }
+    persist(c); return send(res, 200, { ok: true, card });
+  }
+  return send(res, 405, { error: 'Méthode non permise' });
+}
+
+const server = http.createServer(async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('Permissions-Policy', 'display-capture=(self), microphone=(self), camera=()');
+  try {
+    const url = new URL(req.url, 'http://x');
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, 'Méthode non permise');
+    return serveStatic(req, res, url.pathname);
+  } catch (e) {
+    console.error(e.message);
+    if (!res.headersSent) send(res, /Trop volumineux|JSON/.test(e.message) ? 400 : 500, { error: e.message });
+  }
+});
+server.listen(PORT, '0.0.0.0', () => console.log('Cours Studio prêt sur le port ' + PORT));
+for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => server.close(() => process.exit(0)));
