@@ -33,6 +33,7 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   logout: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+  book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
   logo: '<path d="M4 14c2.5-7 5-7 6 0s3.5 7 6-1.5c.8-2.5 2-3.5 4-3.5" />'
 };
 function icon(name, size) {
@@ -75,9 +76,14 @@ let route = { name: 'home' }, tab = 'atelier';
 let quiz = null, rv = null, gsel = null, showCourseNodes = true;
 const prevStage = new Map();
 
-const subjects = () => [...new Set([...courses.values()].map(c => c.subject).filter(Boolean))];
+const meta = { subjects: [], teachers: [], students: [] };   // matières, professeurs, élèves
+async function loadMeta() { try { Object.assign(meta, await api('/api/meta')); } catch (e) { if (e.message === 'auth') throw e; } }
+const subjects = () => meta.subjects.map(s => s.name);
 const GPAL = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564'];
-const subjColor = s => s ? GPAL[subjects().indexOf(s) % GPAL.length] : '#8fa39d';
+const subjColor = s => { if (!s) return '#8fa39d'; const m = meta.subjects.find(x => x.name === s); return m ? m.color : GPAL[Math.abs([...s].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7)) % GPAL.length]; };
+const teacherOf = c => meta.teachers.find(t => t.id === c.teacherId);
+const PERIODS = { '': 'Périodicité', quotidien: 'Quotidien', hebdo: 'Hebdomadaire', bimensuel: 'Toutes les 2 semaines', mensuel: 'Mensuel', ponctuel: 'Ponctuel' };
+const courseLabel = c => [c.subject || 'Cours', c.number ? 'Cours n°' + c.number : '', teacherOf(c)?.name, PERIODS[c.period] && c.period ? PERIODS[c.period].toLowerCase() : '', fmtDate(c.created)].filter(Boolean).join(' · ');
 const sorted = () => [...courses.values()].sort((a, b) => b.created - a.created);
 const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 
@@ -87,6 +93,7 @@ function parseHash() {
   if (p[0] === 'c' && p[1]) { route = { name: 'course', id: p[1] }; tab = p[2] || (courses.get(p[1])?.analysis ? 'resume' : 'atelier'); }
   else if (p[0] === 'graph') route = { name: 'graph' };
   else if (p[0] === 'review') route = { name: 'review' };
+  else if (p[0] === 'manage') route = { name: 'manage' };
   else route = { name: 'home' };
 }
 function go(hash) { if (location.hash === hash) { onRoute(); } else location.hash = hash; }
@@ -172,7 +179,7 @@ function updateModelUI() {
   const el = $('#modelchip'); if (!el) return;
   let t;
   if (asr.state === 'loading') t = 'Chargement du modèle… ' + Math.round(asr.pct * 100) + ' %';
-  else if (asr.state === 'ready') t = 'Whisper prêt · ' + (asr.device === 'webgpu' ? 'carte graphique' : 'processeur');
+  else if (asr.state === 'ready') t = 'Whisper prêt · ' + (asr.device === 'webgpu' ? 'carte graphique' : 'processeur, plus lent');
   else if (asr.state === 'error') t = 'Modèle indisponible : ' + clip(asr.err || 'erreur', 80);
   else t = 'Le modèle se télécharge au premier lancement';
   el.textContent = t; el.className = 'chip' + (asr.state === 'ready' ? ' ok' : asr.state === 'error' ? ' warn' : '');
@@ -341,16 +348,23 @@ function render() { renderSide(); renderMain(); }
 function dueList(scope) { const out = [], now = Date.now(); courses.forEach(c => { if (scope && c.id !== scope) return; arr(c.cards).forEach((card, i) => { if (!card.due || card.due <= now) out.push({ c, card, i }); }); }); return out; }
 function renderSide() {
   const side = $('#side'), due = dueList().length;
-  const items = sorted().map(c => h('button', { class: 'item' + (route.name === 'course' && route.id === c.id ? ' on' : ''), style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
-    h('span', { class: 't', dir: 'auto' }, c.title),
-    h('span', { class: 'm' }, h('span', { class: 'dot ' + (isBusy(c) ? 'busy' : c.status?.stage === 'error' ? 'err' : c.analysis ? 'ok' : '') }), (c.subject ? c.subject + ' · ' : '') + fmtDate(c.created))));
+  const item = c => h('button', { class: 'item' + (route.name === 'course' && route.id === c.id ? ' on' : ''), style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
+    h('span', { class: 't', dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title),
+    h('span', { class: 'm' }, h('span', { class: 'dot ' + (isBusy(c) ? 'busy' : c.status?.stage === 'error' ? 'err' : c.analysis ? 'ok' : '') }), (teacherOf(c) ? teacherOf(c).name + ' · ' : '') + fmtDate(c.created)));
+  // regroupé par matière (puis par numéro de cours, puis par date)
+  const groups = new Map();
+  for (const c of sorted()) { const k = c.subject || ''; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(c); }
+  for (const l of groups.values()) l.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || b.created - a.created);
+  const keys = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'fr'));
+  const items = keys.flatMap(k => [keys.length > 1 || k ? h('div', { class: 'grp', style: '--sc:' + subjColor(k) }, h('i'), k || 'Sans matière', h('span', {}, groups.get(k).length)) : null, ...groups.get(k).map(item)]);
   side.replaceChildren(
     h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'Cours Studio'), h('small', {}, 'Écoute · Comprends · Retiens'))),
     rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : document.createComment(''),
     h('div', { class: 'nav' },
       h('button', { class: 'btn pri', style: 'margin-bottom:8px', onclick: newCourse }, icon('plus'), 'Nouveau cours'),
       h('button', { class: 'navbtn' + (route.name === 'review' ? ' on' : ''), onclick: () => go('#/review') }, icon('cards'), 'Révision du jour', due ? h('span', { class: 'badge' }, due) : null),
-      h('button', { class: 'navbtn' + (route.name === 'graph' ? ' on' : ''), onclick: () => go('#/graph') }, icon('graph'), 'Graphe de connaissances')),
+      h('button', { class: 'navbtn' + (route.name === 'graph' ? ' on' : ''), onclick: () => go('#/graph') }, icon('graph'), 'Graphe de connaissances'),
+      h('button', { class: 'navbtn' + (route.name === 'manage' ? ' on' : ''), onclick: () => go('#/manage') }, icon('book'), 'Matières, profs, élèves')),
     h('div', { class: 'sect' }, 'Mes cours'),
     h('div', { id: 'list' }, items.length ? items : h('div', { class: 'mute small', style: 'padding:8px 12px' }, 'Aucun cours pour l’instant.')),
     h('div', { class: 'sidefoot' },
@@ -363,6 +377,7 @@ function renderMain() {
   let body;
   if (route.name === 'graph') body = viewGraph();
   else if (route.name === 'review') body = viewReview();
+  else if (route.name === 'manage') body = viewManage();
   else { const c = cur(); body = c ? viewCourse(c) : viewWelcome(); }
   m.append(h('div', { class: 'wrap' }, menu, body));
   if (route.name === 'graph') initGraph();
@@ -380,17 +395,81 @@ function viewCourse(c) {
   const tabs = [['atelier', 'Atelier'], ['resume', 'Résumé'], ['fiches', 'Fiches'], ['mindmap', 'Mindmap'], ['quiz', 'Quiz']];
   let del = null;
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!del) { delBtn.textContent = 'Confirmer la suppression'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3000); } else { await api('/api/courses/' + c.id, { method: 'DELETE' }).catch(e => flash(e.message)); courses.delete(c.id); tx.delete(c.id); go('#/'); } } }, 'Supprimer');
+  const setLinks = async body => {
+    try { await api('/api/courses/' + c.id, { method: 'PATCH', body }); } catch (e) { flash(e.message); return; }
+    if ('subjectId' in body) { const s = meta.subjects.find(x => x.id === body.subjectId); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; }
+    if ('teacherId' in body) c.teacherId = body.teacherId;
+    if ('number' in body) c.number = parseInt(body.number, 10) || null;
+    if ('period' in body) c.period = body.period;
+    renderSide(); const eb = $('#eyebrow'); if (eb) eb.textContent = courseLabel(c);
+  };
+  const quickAdd = async (kind, label) => {
+    const name = (prompt(label) || '').trim(); if (!name) return null;
+    try { const it = await api('/api/meta/' + kind, { method: 'POST', body: { name } }); meta[kind].push(it); return it; } catch (e) { flash(e.message); return null; }
+  };
+  const subjSel = h('select', { class: 'sel pick', 'aria-label': 'Matière', onchange: async e => {
+    if (e.target.value === '__new') { const it = await quickAdd('subjects', 'Nom de la matière ?'); if (!it) { e.target.value = c.subjectId || ''; return; } await setLinks({ subjectId: it.id }); renderMain(); return; }
+    await setLinks({ subjectId: e.target.value }); } },
+    h('option', { value: '' }, 'Matière…'), meta.subjects.map(s => h('option', { value: s.id, selected: s.id === c.subjectId }, s.name)), h('option', { value: '__new' }, '+ Nouvelle matière'));
+  const teachers = meta.teachers.filter(t => !c.subjectId || !(t.subjectIds || []).length || t.subjectIds.includes(c.subjectId) || t.id === c.teacherId);
+  const teachSel = h('select', { class: 'sel pick', 'aria-label': 'Professeur', onchange: async e => {
+    if (e.target.value === '__new') { const it = await quickAdd('teachers', 'Nom du professeur ?'); if (!it) { e.target.value = c.teacherId || ''; return; } await setLinks({ teacherId: it.id }); renderMain(); return; }
+    await setLinks({ teacherId: e.target.value }); } },
+    h('option', { value: '' }, 'Professeur…'), teachers.map(t => h('option', { value: t.id, selected: t.id === c.teacherId }, t.name)), h('option', { value: '__new' }, '+ Nouveau professeur'));
+  const numIn = h('input', { class: 'sub-in num', type: 'number', min: 1, max: 9999, inputmode: 'numeric', placeholder: 'N°', value: c.number || '', 'aria-label': 'Numéro du cours', onchange: e => setLinks({ number: e.target.value }) });
+  const perSel = h('select', { class: 'sel pick', 'aria-label': 'Périodicité', onchange: e => setLinks({ period: e.target.value }) }, Object.entries(PERIODS).map(([k, l]) => h('option', { value: k, selected: k === (c.period || '') }, l)));
   const head = h('div', { class: 'head' },
-    h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, (c.subject || 'Cours') + ' · ' + fmtDate(c.created)),
+    h('div', { class: 'grow' }, h('div', { class: 'eyebrow', id: 'eyebrow' }, courseLabel(c)),
       h('input', { class: 'title-in', dir: 'auto', value: c.title, 'aria-label': 'Titre', oninput: e => { c.title = e.target.value; c.autoTitle = false; patchSoon(c.id, { title: e.target.value }); }, onchange: renderSide })),
-    h('input', { class: 'sub-in', dir: 'auto', list: 'subs', placeholder: 'Matière', value: c.subject || '', 'aria-label': 'Matière', onchange: e => { c.subject = e.target.value.trim(); patchSoon(c.id, { subject: c.subject }); renderSide(); } }),
-    h('datalist', { id: 'subs' }, subjects().map(s => h('option', { value: s }))), delBtn);
+    delBtn);
+  const meta2 = h('div', { class: 'metarow' }, subjSel, teachSel, numIn, perSel);
   const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
   let content;
   if (tab === 'atelier') content = viewAtelier(c);
   else if (!c.analysis) content = h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Écoute le cours (ou colle une transcription) dans l’atelier, puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Aller à l’atelier'));
   else content = ({ resume: tabResume, fiches: tabFiches, mindmap: tabMindmap, quiz: tabQuiz })[tab](c);
-  return h('div', {}, head, statRow(c), bar, content);
+  return h('div', {}, head, meta2, statRow(c), bar, content);
+}
+
+/* ============================== matières, professeurs, élèves ============================== */
+const KIND_UI = {
+  subjects: ['Matières', 'Chaque matière a sa couleur, utilisée partout : liste, fiches, graphe.', 'Ajouter une matière…'],
+  teachers: ['Professeurs', 'Rattache chaque professeur à ses matières ; il sera proposé dans les cours de ces matières.', 'Ajouter un professeur…'],
+  students: ['Élèves', 'Toi et les camarades dont tu ajouteras les notes (PDF) pour enrichir les cours.', 'Ajouter un élève…']
+};
+function metaCard(kind) {
+  const [title, hint, ph] = KIND_UI[kind];
+  const input = h('input', { class: 'sub-in grow', dir: 'auto', placeholder: ph, 'aria-label': ph });
+  const add = async () => {
+    const name = input.value.trim(); if (!name) return;
+    try { const it = await api('/api/meta/' + kind, { method: 'POST', body: { name, me: kind === 'students' && !meta.students.length } }); meta[kind].push(it); renderMain(); renderSide(); }
+    catch (e) { flash(e.message); }
+  };
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  const rows = meta[kind].map(it => metaRow(kind, it));
+  return h('div', { class: 'card mcard' }, h('h2', {}, title), h('p', { class: 'mute small', style: 'margin:0 0 14px' }, hint),
+    h('div', { class: 'row', style: 'margin-bottom:14px' }, input, h('button', { class: 'btn pri sm', onclick: add }, icon('plus'), 'Ajouter')),
+    h('div', { class: 'mlist' }, rows.length ? rows : h('div', { class: 'mute small' }, 'Aucun pour l’instant.')));
+}
+function metaRow(kind, it) {
+  const used = [...courses.values()].filter(c => kind === 'subjects' ? c.subjectId === it.id : kind === 'teachers' ? c.teacherId === it.id : false).length;
+  const upd = async body => { try { Object.assign(it, await api('/api/meta/' + kind + '/' + it.id, { method: 'PATCH', body })); for (const c of courses.values()) if (kind === 'subjects' && c.subjectId === it.id) c.subject = it.name; renderSide(); } catch (e) { flash(e.message); name.value = it.name; } };
+  const name = h('input', { class: 'mname', dir: 'auto', value: it.name, 'aria-label': 'Nom', onchange: e => upd({ name: e.target.value }) });
+  const color = h('input', { class: 'swatch', type: 'color', value: it.color || '#3ee0b4', 'aria-label': 'Couleur', onchange: e => upd({ color: e.target.value }) });
+  let del = null;
+  const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
+    if (!del) { delBtn.textContent = 'Confirmer'; del = setTimeout(() => { del = null; delBtn.textContent = 'Retirer'; }, 3000); return; }
+    try { await api('/api/meta/' + kind + '/' + it.id, { method: 'DELETE' }); meta[kind] = meta[kind].filter(x => x !== it); for (const c of courses.values()) { if (kind === 'subjects' && c.subjectId === it.id) { c.subjectId = ''; c.subject = ''; } if (kind === 'teachers' && c.teacherId === it.id) c.teacherId = ''; } renderMain(); renderSide(); }
+    catch (e) { flash(e.message); } } }, 'Retirer');
+  const extra = [];
+  if (kind === 'teachers') extra.push(h('div', { class: 'chips', style: 'margin-top:8px' }, meta.subjects.length ? meta.subjects.map(s => { const on = (it.subjectIds || []).includes(s.id);
+    return h('button', { class: 'chipbtn' + (on ? ' on' : ''), style: '--sc:' + s.color, 'aria-pressed': String(on), onclick: () => upd({ subjectIds: on ? it.subjectIds.filter(x => x !== s.id) : [...(it.subjectIds || []), s.id] }).then(renderMain) }, s.name); }) : h('span', { class: 'mute small' }, 'Crée d’abord des matières.')));
+  if (kind === 'students') extra.push(h('label', { class: 'small mute row', style: 'margin-top:8px' }, h('input', { type: 'radio', name: 'me', checked: !!it.me, onchange: () => api('/api/meta/students/' + it.id, { method: 'PATCH', body: { me: true } }).then(() => { meta.students.forEach(s => { s.me = s === it; }); renderMain(); }).catch(e => flash(e.message)) }), 'C’est moi'));
+  return h('div', { class: 'mrow' }, h('div', { class: 'row' }, color, name, used ? h('span', { class: 'chip' }, used + (used > 1 ? ' cours' : ' cours')) : null, it.me ? h('span', { class: 'chip ok' }, 'moi') : null, delBtn), extra);
+}
+function viewManage() {
+  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Organisation'), h('h2', { style: 'margin:0;font-family:var(--serif);font-size:32px' }, 'Matières, professeurs, élèves'))),
+    h('div', { class: 'mgrid' }, metaCard('subjects'), metaCard('teachers'), metaCard('students')));
 }
 function statRow(c) {
   const a = c.analysis, t = (n, l) => h('div', { class: 'stat' }, h('b', {}, String(n)), h('span', {}, l));
@@ -510,7 +589,7 @@ addEventListener('drop', e => { if (route.name === 'course' && tab === 'atelier'
 const wl = s => str(s).replace(/[\[\]#^|\\/:]/g, ' ').replace(/\s+/g, ' ').trim();
 function mdOf(c) {
   const a = c.analysis, tree = (n, d) => '  '.repeat(d) + '- ' + n.t + '\n' + n.c.map(k => tree(k, d + 1)).join('');
-  return `# ${c.title}\n\n${c.subject ? 'Matière : ' + c.subject + '\n' : ''}Date : ${fmtDate(c.created)}\n\n## Résumé\n\n${a.summary}\n\n## Points clés\n\n${a.keyPoints.map(k => '- ' + k).join('\n')}\n\n## Notions\n\n${a.concepts.map(k => `- [[${wl(k.name)}]] : ${k.def}${k.links.length ? '\n' + k.links.map(l => `  - ${l.rel || 'lié à'} [[${wl(l.to)}]]`).join('') : ''}`).join('\n')}\n\n## Mindmap\n\n${tree(a.mindmap, 0)}\n## Fiches\n\n${arr(c.cards).map(f => f.q.replace(/\n/g, ' ') + ' :: ' + f.a.replace(/\n/g, ' ')).join('\n')}\n`;
+  return `# ${c.title}\n\n${c.subject ? "Matière : " + c.subject + "\n" : ""}${c.number ? "Cours n°" + c.number + "\n" : ""}${teacherOf(c) ? "Professeur : " + teacherOf(c).name + "\n" : ""}Date : ${fmtDate(c.created)}\n\n## Résumé\n\n${a.summary}\n\n## Points clés\n\n${a.keyPoints.map(k => '- ' + k).join('\n')}\n\n## Notions\n\n${a.concepts.map(k => `- [[${wl(k.name)}]] : ${k.def}${k.links.length ? '\n' + k.links.map(l => `  - ${l.rel || 'lié à'} [[${wl(l.to)}]]`).join('') : ''}`).join('\n')}\n\n## Mindmap\n\n${tree(a.mindmap, 0)}\n## Fiches\n\n${arr(c.cards).map(f => f.q.replace(/\n/g, ' ') + ' :: ' + f.a.replace(/\n/g, ' ')).join('\n')}\n`;
 }
 const ankiOf = c => arr(c.cards).map(f => f.q.replace(/[\t\n]+/g, ' ') + '\t' + f.a.replace(/[\t\n]+/g, ' ')).join('\n');
 function tabResume(c) {
@@ -715,11 +794,13 @@ function initGraph() {
 
 /* ============================== démarrage ============================== */
 async function init() {
-  try { await refreshList(); } catch { return; }
+  try { await Promise.all([refreshList(), loadMeta()]); } catch { return; }
   render(); await onRoute(); startPolling();
 }
 addEventListener('hashchange', onRoute);
 addEventListener('beforeunload', e => { if (rec.active) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && rec.active && !rec.wake) { try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
-(async () => { try { await api('/api/me'); await init(); } catch { /* showLogin() déjà appelé */ } })();
-detectGpu();
+// Sans carte graphique exploitable, Whisper « small » tourne à peu près en temps réel (1 h de cours = 1 h d'attente) :
+// on démarre alors sur « base », environ 3 à 4 fois plus rapide, tant que tu n'as pas choisi un autre modèle.
+const gpuReady = detectGpu().then(g => { if (!g.gpu && !localStorage.getItem('cs-model')) modelKey = 'base'; });
+(async () => { try { await gpuReady; await api('/api/me'); await init(); } catch { /* showLogin() déjà appelé */ } })();

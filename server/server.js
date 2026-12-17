@@ -28,6 +28,37 @@ function persist(c) {
   const file = path.join(COURSES_DIR, c.id + '.json'), tmp = file + '.tmp';
   fs.writeFileSync(tmp, JSON.stringify(c)); fs.renameSync(tmp, file);
 }
+/* ------------------------------ matières, professeurs, élèves ------------------------------ */
+const META_FILE = path.join(DATA, 'meta.json');
+const PALETTE = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564', '#ff9f6b', '#5fd0e8', '#e58bff', '#f2d15a'];
+let meta = { subjects: [], teachers: [], students: [] };
+try { const m = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); meta = { subjects: m.subjects || [], teachers: m.teachers || [], students: m.students || [] }; } catch {}
+const newId = () => crypto.randomBytes(5).toString('hex');
+const KINDS = { subjects: 'matière', teachers: 'professeur', students: 'élève' };
+const saveMeta = () => { const tmp = META_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(meta)); fs.renameSync(tmp, META_FILE); };
+const colorOk = s => typeof s === 'string' && /^#[0-9a-f]{6}$/i.test(s);
+const PERIODS = ['', 'quotidien', 'hebdo', 'bimensuel', 'mensuel', 'ponctuel'];
+function subjectByName(name) {
+  const n = name.trim().toLowerCase(); if (!n) return null;
+  let s = meta.subjects.find(x => x.name.toLowerCase() === n);
+  if (!s) { s = { id: newId(), name: name.trim().slice(0, 80), color: PALETTE[meta.subjects.length % PALETTE.length] }; meta.subjects.push(s); }
+  return s;
+}
+// Migration : les anciens cours n'avaient qu'un nom de matière libre.
+{ let changed = false;
+  for (const c of courses.values()) {
+    if (c.subject && !c.subjectId) { const s = subjectByName(c.subject); c.subjectId = s.id; changed = true; persistLater(c); }
+  }
+  if (changed) saveMeta();
+}
+function persistLater(c) { const file = path.join(COURSES_DIR, c.id + '.json'); fs.writeFileSync(file, JSON.stringify(c)); }
+function applyLinks(c, b) {
+  if ('subjectId' in b) { const s = meta.subjects.find(x => x.id === b.subjectId); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; }
+  else if (typeof b.subject === 'string') { const s = subjectByName(b.subject); c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; saveMeta(); }
+  if ('teacherId' in b) c.teacherId = meta.teachers.some(x => x.id === b.teacherId) ? b.teacherId : '';
+  if ('number' in b) { const n = parseInt(b.number, 10); c.number = Number.isFinite(n) && n > 0 && n < 10000 ? n : null; }
+  if ('period' in b) c.period = PERIODS.includes(b.period) ? b.period : '';
+}
 const words = t => (t || '').trim() ? t.trim().split(/\s+/).length : 0;
 const light = c => { const { transcript, ...rest } = c; return { ...rest, words: words(transcript) }; };
 
@@ -129,11 +160,48 @@ async function api(req, res, url) {
   if (!isAuthed(req)) return send(res, 401, { error: 'Connexion requise.' });
   if (p === '/api/me') return send(res, 200, { ok: true });
 
+  if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
+  const km = p.match(/^\/api\/meta\/(subjects|teachers|students)(?:\/([a-f0-9]{10}))?$/);
+  if (km) {
+    const kind = km[1], list = meta[kind], id = km[2];
+    if (!id && m === 'POST') {
+      const b = await readBody(req, 4096), name = String(b.name || '').trim().slice(0, 80);
+      if (!name) return send(res, 400, { error: 'Le nom est obligatoire.' });
+      if (list.some(x => x.name.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: 'Ce nom existe déjà.' });
+      const it = { id: newId(), name, color: colorOk(b.color) ? b.color : PALETTE[list.length % PALETTE.length] };
+      if (kind === 'teachers') it.subjectIds = (Array.isArray(b.subjectIds) ? b.subjectIds : []).filter(s => meta.subjects.some(x => x.id === s));
+      if (kind === 'students') it.me = !!b.me && !list.some(x => x.me);
+      list.push(it); saveMeta(); return send(res, 201, it);
+    }
+    const it = list.find(x => x.id === id); if (!it) return send(res, 404, { error: KINDS[kind][0].toUpperCase() + KINDS[kind].slice(1) + ' introuvable' });
+    if (m === 'PATCH') {
+      const b = await readBody(req, 4096);
+      if (typeof b.name === 'string' && b.name.trim()) {
+        const name = b.name.trim().slice(0, 80);
+        if (list.some(x => x !== it && x.name.toLowerCase() === name.toLowerCase())) return send(res, 409, { error: 'Ce nom existe déjà.' });
+        it.name = name;
+      }
+      if (colorOk(b.color)) it.color = b.color;
+      if (kind === 'teachers' && Array.isArray(b.subjectIds)) it.subjectIds = b.subjectIds.filter(s => meta.subjects.some(x => x.id === s));
+      if (kind === 'students' && typeof b.me === 'boolean') { if (b.me) list.forEach(x => { x.me = false; }); it.me = b.me; }
+      if (kind === 'subjects') for (const c of courses.values()) if (c.subjectId === it.id && c.subject !== it.name) { c.subject = it.name; persist(c); }
+      saveMeta(); return send(res, 200, it);
+    }
+    if (m === 'DELETE') {
+      meta[kind] = list.filter(x => x !== it);
+      if (kind === 'subjects') { meta.teachers.forEach(t => { t.subjectIds = (t.subjectIds || []).filter(s => s !== it.id); }); for (const c of courses.values()) if (c.subjectId === it.id) { c.subjectId = ''; c.subject = ''; persist(c); } }
+      if (kind === 'teachers') for (const c of courses.values()) if (c.teacherId === it.id) { c.teacherId = ''; persist(c); }
+      saveMeta(); return send(res, 200, { ok: true });
+    }
+    return send(res, 405, { error: 'Méthode non permise' });
+  }
+
   if (p === '/api/courses' && m === 'GET') return send(res, 200, [...courses.values()].map(light));
   if (p === '/api/courses' && m === 'POST') {
     const b = await readBody(req, 4096);
     const id = crypto.randomBytes(6).toString('hex');
-    const c = { id, title: String(b.title || '').slice(0, 120) || 'Cours du ' + new Date().toLocaleDateString('fr-FR'), autoTitle: !b.title, subject: String(b.subject || '').slice(0, 80), created: Date.now(), updated: Date.now(), transcript: '', analysis: null, cards: [], status: { stage: 'idle', msg: '' } };
+    const c = { id, title: String(b.title || '').slice(0, 120) || 'Cours du ' + new Date().toLocaleDateString('fr-FR'), autoTitle: !b.title, subject: '', subjectId: '', teacherId: '', number: null, period: '', created: Date.now(), updated: Date.now(), transcript: '', analysis: null, cards: [], status: { stage: 'idle', msg: '' } };
+    applyLinks(c, b);
     courses.set(id, c); persist(c); return send(res, 201, c);
   }
   const mm = p.match(/^\/api\/courses\/([a-f0-9]{12})(?:\/(analyze|cards\/(\d+)\/review))?$/);
@@ -146,7 +214,7 @@ async function api(req, res, url) {
     if (m === 'PATCH') {
       const b = await readBody(req);
       if (typeof b.title === 'string') { c.title = b.title.trim().slice(0, 120) || 'Sans titre'; c.autoTitle = false; }
-      if (typeof b.subject === 'string') c.subject = b.subject.trim().slice(0, 80);
+      applyLinks(c, b);
       if (typeof b.transcript === 'string') c.transcript = b.transcript;
       persist(c); return send(res, 200, { ok: true, updated: c.updated });
     }
