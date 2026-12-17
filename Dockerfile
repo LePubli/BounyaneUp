@@ -1,5 +1,8 @@
 FROM node:22-bookworm-slim
 
+# poppler : permet à Claude de lire les PDF page par page (notes scannées ou manuscrites)
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils && rm -rf /var/lib/apt/lists/*
+
 # Claude Code (CLI) : fait l'analyse avec ton abonnement Claude
 RUN npm install -g @anthropic-ai/claude-code && npm cache clean --force
 

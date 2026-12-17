@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, ClaudeError } = require('./pipeline');
+const { analyze, extractNote, ClaudeError } = require('./pipeline');
 
 const PORT = +process.env.PORT || 8000;
 const DATA = process.env.DATA_DIR || '/data';
@@ -22,6 +22,8 @@ for (const f of fs.readdirSync(COURSES_DIR)) {
   if (!f.endsWith('.json')) continue;
   try { const c = JSON.parse(fs.readFileSync(path.join(COURSES_DIR, f), 'utf8')); courses.set(c.id, c); } catch (e) { console.error('Fichier illisible', f); }
 }
+const NOTES_DIR = path.join(DATA, 'notes');
+fs.mkdirSync(NOTES_DIR, { recursive: true });
 const ID_RE = /^[a-f0-9]{12}$/;
 function persist(c) {
   c.updated = Date.now();
@@ -60,7 +62,18 @@ function applyLinks(c, b) {
   if ('period' in b) c.period = PERIODS.includes(b.period) ? b.period : '';
 }
 const words = t => (t || '').trim() ? t.trim().split(/\s+/).length : 0;
-const light = c => { const { transcript, ...rest } = c; return { ...rest, words: words(transcript) }; };
+const light = c => { const { transcript, notes, ...rest } = c; return { ...rest, words: words(transcript), notes: (notes || []).map(({ text, ...n }) => ({ ...n, chars: (text || '').length })) }; };
+const noteFile = (c, n) => path.join(NOTES_DIR, c.id, n.id + '.' + n.ext);
+const FILE_TYPES = { pdf: ['application/pdf', 'pdf'], jpg: ['image/jpeg', 'jpg'], png: ['image/png', 'png'], webp: ['image/webp', 'webp'] };
+function sniff(b) {
+  if (b.length < 12) return null;
+  if (b.slice(0, 4).toString('latin1') === '%PDF') return 'pdf';
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'jpg';
+  if (b.slice(1, 4).toString('latin1') === 'PNG') return 'png';
+  if (b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP') return 'webp';
+  return null;
+}
+const authorOf = n => (meta.students.find(x => x.id === n.studentId) || {}).name || 'un élève';
 
 /* ------------------------------ file d'analyse ------------------------------ */
 const queue = [];
@@ -80,7 +93,18 @@ async function pump() {
   try {
     set('analyzing', 'Préparation…');
     const names = []; courses.forEach(o => { if (o.id !== id && o.analysis) o.analysis.concepts.forEach(k => names.push(k.name)); });
-    const r = await analyze(c, [...new Set(names)], m => set('analyzing', m));
+    const notes = [];
+    for (const n of (c.notes || [])) {
+      if (!n.text) {
+        set('analyzing', 'Lecture des notes de ' + authorOf(n) + ' (' + n.name + ')…');
+        try { n.text = await extractNote(fs.readFileSync(noteFile(c, n)), n.ext, authorOf(n), c); n.error = ''; }
+        catch (e) { if (e instanceof ClaudeError && /connecté|Limite/.test(e.message)) throw e; n.error = (e.message || 'Lecture impossible').slice(0, 200); }
+        persist(c);
+      }
+      if (n.text) notes.push({ id: n.id, author: authorOf(n), name: n.name, text: n.text });
+    }
+    const r = await analyze(c, [...new Set(names)], m => set('analyzing', m), notes);
+    r.analysis.notesUsed = notes.map(n => n.id);
     c.analysis = r.analysis; c.cards = r.cards;
     if (c.autoTitle && r.title) c.title = r.title;
     set('done', 'Analyse terminée');
@@ -116,6 +140,14 @@ function readBody(req, limit = 12 * 1024 * 1024) {
     let size = 0; const chunks = [];
     req.on('data', d => { size += d.length; if (size > limit) { reject(new Error('Trop volumineux')); req.destroy(); } else chunks.push(d); });
     req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch { reject(new Error('JSON invalide')); } });
+    req.on('error', reject);
+  });
+}
+function readRaw(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', d => { size += d.length; if (size > limit) { reject(new Error('Trop volumineux')); req.destroy(); } else chunks.push(d); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
     req.on('error', reject);
   });
 }
@@ -204,13 +236,43 @@ async function api(req, res, url) {
     applyLinks(c, b);
     courses.set(id, c); persist(c); return send(res, 201, c);
   }
+  const nm = p.match(/^\/api\/courses\/([a-f0-9]{12})\/notes(?:\/([a-f0-9]{10})(?:\/(file))?)?$/);
+  if (nm) {
+    const c = courses.get(nm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
+    c.notes = c.notes || [];
+    if (!nm[2] && m === 'POST') {
+      if (c.notes.length >= 20) return send(res, 400, { error: 'Maximum 20 fichiers de notes par cours.' });
+      const buf = await readRaw(req, 40 * 1024 * 1024), kind = sniff(buf);
+      if (!kind) return send(res, 400, { error: 'Format non pris en charge : envoie un PDF ou une image (JPG, PNG, WEBP).' });
+      const q = url.searchParams, student = q.get('student') || '';
+      const n = { id: newId(), name: (q.get('name') || 'notes.' + kind).replace(/[\u0000-\u001f\\/]/g, ' ').trim().slice(0, 120) || 'notes.' + kind, ext: FILE_TYPES[kind][1], kind: kind === 'pdf' ? 'pdf' : 'image', studentId: meta.students.some(x => x.id === student) ? student : ((meta.students.find(x => x.me) || {}).id || ''), size: buf.length, added: Date.now(), text: '', error: '' };
+      fs.mkdirSync(path.join(NOTES_DIR, c.id), { recursive: true }); fs.writeFileSync(noteFile(c, n), buf);
+      c.notes.push(n); persist(c); const { text, ...out } = n; return send(res, 201, out);
+    }
+    const n = c.notes.find(x => x.id === nm[2]); if (!n) return send(res, 404, { error: 'Fichier introuvable' });
+    if (nm[3] && m === 'GET') {
+      let data; try { data = fs.readFileSync(noteFile(c, n)); } catch { return send(res, 404, { error: 'Fichier introuvable' }); }
+      res.writeHead(200, { 'Content-Type': (Object.values(FILE_TYPES).find(t => t[1] === n.ext) || ['application/octet-stream'])[0], 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600' }); return res.end(data);
+    }
+    if (m === 'PATCH') {
+      const b = await readBody(req, 4096);
+      if ('studentId' in b) n.studentId = meta.students.some(x => x.id === b.studentId) ? b.studentId : '';
+      if (typeof b.name === 'string' && b.name.trim()) n.name = b.name.trim().slice(0, 120);
+      persist(c); const { text, ...out } = n; return send(res, 200, out);
+    }
+    if (m === 'DELETE') {
+      c.notes = c.notes.filter(x => x !== n); try { fs.unlinkSync(noteFile(c, n)); } catch {}
+      persist(c); return send(res, 200, { ok: true });
+    }
+    return send(res, 405, { error: 'Méthode non permise' });
+  }
   const mm = p.match(/^\/api\/courses\/([a-f0-9]{12})(?:\/(analyze|cards\/(\d+)\/review))?$/);
   if (!mm) return send(res, 404, { error: 'Introuvable' });
   const c = courses.get(mm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
 
   if (!mm[2]) {
     if (m === 'GET') return send(res, 200, c);
-    if (m === 'DELETE') { courses.delete(c.id); try { fs.unlinkSync(path.join(COURSES_DIR, c.id + '.json')); } catch {} return send(res, 200, { ok: true }); }
+    if (m === 'DELETE') { courses.delete(c.id); fs.rmSync(path.join(NOTES_DIR, c.id), { recursive: true, force: true }); try { fs.unlinkSync(path.join(COURSES_DIR, c.id + '.json')); } catch {} return send(res, 200, { ok: true }); }
     if (m === 'PATCH') {
       const b = await readBody(req);
       if (typeof b.title === 'string') { c.title = b.title.trim().slice(0, 120) || 'Sans titre'; c.autoTitle = false; }
@@ -220,7 +282,7 @@ async function api(req, res, url) {
     }
   }
   if (mm[2] === 'analyze' && m === 'POST') {
-    if ((c.transcript || '').trim().length < 80) return send(res, 400, { error: 'La transcription est trop courte pour être analysée.' });
+    if ((c.transcript || '').trim().length < 80 && !(c.notes || []).length) return send(res, 400, { error: 'Ajoute une transcription (au moins quelques phrases) ou des notes (PDF, photos) pour lancer l’analyse.' });
     enqueue(c.id); return send(res, 202, { ok: true });
   }
   if (mm[3] !== undefined && m === 'POST') {

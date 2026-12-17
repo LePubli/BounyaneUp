@@ -28,13 +28,15 @@ function runOnce(args, prompt, cwd, timeoutMs) {
   });
 }
 
-async function runClaude(prompt, timeoutMs = 15 * 60 * 1000) {
+async function runClaude(prompt, timeoutMs = 15 * 60 * 1000, files = null) {
   const base = ['-p', '--output-format', 'text'];
   if (CLAUDE_MODEL) base.push('--model', CLAUDE_MODEL);
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-'));
+  if (files) for (const [name, buf] of Object.entries(files)) fs.writeFileSync(path.join(cwd, name), buf);
   try {
     let last = '';
-    for (const args of [[...base, '--tools', ''], base]) { // 2e essai si la version ne connaît pas --tools
+    const variants = files ? [[...base, '--allowedTools', 'Read'], [...base, '--allowed-tools', 'Read']] : [[...base, '--tools', ''], base];
+    for (const args of variants) { // 2e essai si la version ne connaît pas --tools
       const r = await runOnce(args, prompt, cwd, timeoutMs);
       if (r.code === 0 && r.out.trim()) return r.out;
       last = (r.err || r.out || '').trim();
@@ -59,7 +61,8 @@ function parseJSON(text) {
 /* ------------------------------ prompts ------------------------------ */
 const ctx = c => `Matière : ${c.subject || 'non précisée'}. Titre : ${c.title}.`;
 const pNotes = (txt, c) => `Voici un extrait de la transcription brute d'un cours (${ctx(c)}). Elle vient de la reconnaissance vocale : corrige mentalement les erreurs avec le contexte. Rédige des notes détaillées et fidèles sous forme de listes : définitions, noms propres, dates, références, exemples, arguments, avec leurs liens logiques. N'invente rien. Même langue que le cours (garde les termes arabes ou techniques d'origine).\n\nEXTRAIT :\n${txt}`;
-const pA = (src, c) => `Tu es un assistant pédagogique. Voici la transcription brute d'un cours (${ctx(c)}). Elle vient de la reconnaissance vocale et peut contenir des erreurs (surtout sur les mots arabes et les noms propres) : corrige-les avec le contexte, sans rien inventer. Écris en français et garde les termes arabes ou techniques d'origine.
+const FUSION = `\nLe contenu ci-dessous réunit la TRANSCRIPTION du cours et des NOTES d'élèves (les miennes et celles de camarades, nommées). Fusionne-les : la transcription reste la référence ; complète-la avec ce que les notes apportent (définitions, exemples, précisions, schémas décrits) ; corrige les erreurs de reconnaissance vocale grâce aux notes ; quand deux sources se contredisent sur un point important (date, chiffre, définition), signale-le entre parenthèses en nommant l'élève, par exemple (selon les notes de Sara : …) ; quand une information ne vient que des notes d'un élève, mentionne-le. N'invente rien.\n`;
+const pA = (src, c, fusion) => `Tu es un assistant pédagogique. Voici la transcription brute d'un cours (${ctx(c)}).${fusion ? FUSION : ''} Elle vient de la reconnaissance vocale et peut contenir des erreurs (surtout sur les mots arabes et les noms propres) : corrige-les avec le contexte, sans rien inventer. Écris en français et garde les termes arabes ou techniques d'origine.
 
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, de cette forme :
 {"title":"titre court du cours","summary":"résumé clair en 6 à 10 phrases","keyPoints":["6 à 12 points clés, une phrase chacun"],"flashcards":[{"q":"question précise","a":"réponse courte"}],"quiz":[{"q":"question","choices":["A","B","C","D"],"answer":0,"explain":"pourquoi, en une phrase"}]}
@@ -67,7 +70,7 @@ Contraintes : 12 à 25 flashcards qui couvrent tout le cours (définitions, dist
 
 COURS :
 ${src}`;
-const pB = (src, c, names) => `Tu es un assistant pédagogique. À partir de ce cours (${ctx(c)}), construis une carte mentale et un réseau de notions. Écris en français.
+const pB = (src, c, names, fusion) => `Tu es un assistant pédagogique. À partir de ce cours (${ctx(c)}), construis une carte mentale et un réseau de notions.${fusion ? FUSION : ''} Écris en français.
 
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
 {"mindmap":{"t":"sujet central","c":[{"t":"branche","c":[{"t":"sous-point","c":[]}]}]},"concepts":[{"name":"notion","def":"définition en une ou deux phrases","links":[{"to":"autre notion","rel":"relation en 1 à 3 mots (cause de, fait partie de, s'oppose à, exemple de...)"}]}]}
@@ -75,6 +78,18 @@ Contraintes : mindmap sur 3 niveaux au maximum, 4 à 7 branches, chaque texte de
 
 COURS :
 ${src}`;
+
+/* ------------------------------ lecture des notes (PDF / photos) ------------------------------ */
+async function extractNote(buf, ext, author, course) {
+  const file = 'note.' + ext;
+  const prompt = `Le fichier ${file} (dans le dossier courant) contient des notes de cours (${ctx(course)}), écrites par ${author}. Elles peuvent être manuscrites, scannées ou tapées, en français avec parfois de l'arabe.
+Lis-le en entier avec l'outil Read${ext === 'pdf' ? ' (si le PDF dépasse 15 pages, lis-le par tranches de 15 pages avec le paramètre pages)' : ''}.
+Retranscris tout le contenu utile en texte clair et structuré (titres, listes), fidèle à l'original : ne résume pas, n'invente rien, garde les termes arabes ou techniques d'origine, décris brièvement les schémas importants entre crochets, et écris [illisible] pour ce qui ne se lit pas.
+Réponds UNIQUEMENT par la transcription, sans commentaire.`;
+  const out = (await runClaude(prompt, 15 * 60 * 1000, { [file]: buf })).trim();
+  if (out.length < 20) throw new ClaudeError('Aucun texte lisible dans ce fichier.');
+  return out.slice(0, 90000);
+}
 
 /* ------------------------------ nettoyage ------------------------------ */
 const S = x => typeof x === 'string' ? x.trim() : (x == null ? '' : String(x).trim());
@@ -86,19 +101,25 @@ function tree(n, d = 0) {
 }
 function chunkWords(text, n) { const w = text.split(/\s+/), out = []; for (let i = 0; i < w.length; i += n) out.push(w.slice(i, i + n).join(' ')); return out; }
 
-async function analyze(course, knownNames, progress) {
-  const text = S(course.transcript);
-  if (text.length < 80) throw new ClaudeError('La transcription est trop courte pour être analysée.');
-  let src = text;
-  if (text.split(/\s+/).length > 6500) {
-    const parts = chunkWords(text, 5000), notes = [];
-    for (let i = 0; i < parts.length; i++) { progress(`Lecture du cours : partie ${i + 1} sur ${parts.length}…`); notes.push(await runClaude(pNotes(parts[i], course))); }
-    src = notes.join('\n\n');
-  }
+// Réduit un texte trop long en notes détaillées, par tranches (garde le sens, pas les mots exacts).
+async function reduceLong(text, course, label, progress) {
+  if (text.split(/\s+/).length <= 6500) return text;
+  const parts = chunkWords(text, 5000), out = [];
+  for (let i = 0; i < parts.length; i++) { progress(`Lecture ${label} : partie ${i + 1} sur ${parts.length}…`); out.push(await runClaude(pNotes(parts[i], course))); }
+  return out.join('\n\n');
+}
+async function analyze(course, knownNames, progress, notes = []) {
+  const text = S(course.transcript), hasT = text.length >= 80;
+  if (!hasT && !notes.length) throw new ClaudeError('Ajoute une transcription ou des notes lisibles pour lancer l’analyse.');
+  const blocks = [];
+  if (hasT) blocks.push('TRANSCRIPTION DU COURS (reconnaissance vocale) :\n' + await reduceLong(text, course, 'du cours', progress));
+  for (const n of notes) blocks.push(`NOTES DE ${n.author.toUpperCase()} (fichier « ${n.name} ») :\n` + await reduceLong(n.text, course, 'des notes de ' + n.author, progress));
+  const fusion = notes.length > 0;
+  const src = blocks.join('\n\n=====\n\n');
   progress('Résumé, points clés, fiches et quiz…');
-  const A = parseJSON(await runClaude(pA(src, course)));
+  const A = parseJSON(await runClaude(pA(src, course, fusion)));
   progress('Mindmap et liens entre les notions…');
-  const B = parseJSON(await runClaude(pB(src, course, knownNames.slice(0, 250))));
+  const B = parseJSON(await runClaude(pB(src, course, knownNames.slice(0, 250), fusion)));
   const quiz = L(A.quiz).map(q => {
     q = q || {}; const choices = L(q.choices).map(S).slice(0, 6);
     return { q: S(q.q), choices, answer: Math.min(Math.max(0, parseInt(q.answer, 10) || 0), Math.max(0, choices.length - 1)), explain: S(q.explain) };
@@ -113,4 +134,4 @@ async function analyze(course, knownNames, progress) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, ClaudeError };
+module.exports = { analyze, extractNote, ClaudeError };

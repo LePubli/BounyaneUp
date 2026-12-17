@@ -286,7 +286,7 @@ async function runAnalyze(id, auto) {
 }
 function updateCount() {
   const id = route.id; const w = countWords(tx.get(id)); const e = $('#count'); if (e) e.textContent = w + ' mots';
-  const b = $('#anabtn'); if (b) b.disabled = str(tx.get(id)).length < 80;
+  const b = $('#anabtn'); if (b) b.disabled = str(tx.get(id)).length < 80 && !arr(courses.get(id)?.notes).length;
 }
 // animation temps réel : minuteur, onde, niveau sonore
 function tickUI() {
@@ -392,7 +392,7 @@ function viewWelcome() {
 
 /* ============================== vue cours ============================== */
 function viewCourse(c) {
-  const tabs = [['atelier', 'Atelier'], ['resume', 'Résumé'], ['fiches', 'Fiches'], ['mindmap', 'Mindmap'], ['quiz', 'Quiz']];
+  const tabs = [['atelier', 'Atelier'], ['notes', 'Notes' + (arr(c.notes).length ? ' (' + c.notes.length + ')' : '')], ['resume', 'Résumé'], ['fiches', 'Fiches'], ['mindmap', 'Mindmap'], ['quiz', 'Quiz']];
   let del = null;
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!del) { delBtn.textContent = 'Confirmer la suppression'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3000); } else { await api('/api/courses/' + c.id, { method: 'DELETE' }).catch(e => flash(e.message)); courses.delete(c.id); tx.delete(c.id); go('#/'); } } }, 'Supprimer');
   const setLinks = async body => {
@@ -426,9 +426,75 @@ function viewCourse(c) {
   const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
   let content;
   if (tab === 'atelier') content = viewAtelier(c);
+  else if (tab === 'notes') content = viewNotes(c);
   else if (!c.analysis) content = h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Écoute le cours (ou colle une transcription) dans l’atelier, puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Aller à l’atelier'));
   else content = ({ resume: tabResume, fiches: tabFiches, mindmap: tabMindmap, quiz: tabQuiz })[tab](c);
   return h('div', {}, head, meta2, statRow(c), bar, content);
+}
+
+/* ============================== notes (PDF, photos) ============================== */
+const fmtSize = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' Mo' : Math.max(1, Math.round(n / 1e3)) + ' Ko';
+let noteAuthor = '', uploading = 0;
+function myId() { return (meta.students.find(s => s.me) || {}).id || ''; }
+async function uploadNotes(c, files) {
+  const okType = f => /pdf|image\/(jpeg|png|webp)/.test(f.type) || /\.(pdf|jpe?g|png|webp)$/i.test(f.name);
+  const list = [...files].filter(okType);
+  if (!list.length) { flash('Formats acceptés : PDF, JPG, PNG, WEBP.'); return; }
+  if (arr(c.notes).length + list.length > 20) { flash('Maximum 20 fichiers de notes par cours.'); return; }
+  const author = noteAuthor || myId();
+  for (const f of list) {
+    if (f.size > 40e6) { flash('« ' + f.name + ' » dépasse 40 Mo.'); continue; }
+    uploading++; if (route.name === 'course' && tab === 'notes') renderMain();
+    try {
+      const r = await fetch('/api/courses/' + c.id + '/notes?name=' + encodeURIComponent(f.name) + '&student=' + encodeURIComponent(author), { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f, credentials: 'same-origin' });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || 'Envoi impossible (' + r.status + ')');
+      c.notes = [...arr(c.notes), j];
+    } catch (e) { flash(e.message); }
+    uploading--;
+  }
+  render();
+  flash('Notes ajoutées. Clique sur « Mettre à jour avec les notes » pour que Claude les intègre.');
+}
+function notesPending(c) { const used = new Set(arr(c.analysis?.notesUsed)); return arr(c.notes).filter(n => !used.has(n.id)); }
+function viewNotes(c) {
+  const students = meta.students;
+  const authorSel = h('select', { class: 'sel pick', 'aria-label': 'Auteur des notes', onchange: async e => {
+    if (e.target.value === '__new') {
+      const name = (prompt('Nom de l’élève ?') || '').trim(); e.target.value = noteAuthor || myId(); if (!name) return;
+      try { const it = await api('/api/meta/students', { method: 'POST', body: { name, me: !students.length } }); meta.students.push(it); noteAuthor = it.id; renderMain(); } catch (er) { flash(er.message); }
+      return;
+    }
+    noteAuthor = e.target.value; } },
+    students.map(s => h('option', { value: s.id, selected: s.id === (noteAuthor || myId()) }, s.name + (s.me ? ' (moi)' : ''))), h('option', { value: '' , selected: !students.length }, students.length ? 'Auteur inconnu' : 'Auteur : moi'), h('option', { value: '__new' }, '+ Nouvel élève'));
+  const input = h('input', { type: 'file', accept: 'application/pdf,image/jpeg,image/png,image/webp,.pdf', multiple: true, hidden: true, onchange: e => { uploadNotes(c, e.target.files); e.target.value = ''; } });
+  const drop = h('div', { class: 'dropzone', tabindex: 0, role: 'button', 'aria-label': 'Ajouter des fichiers de notes',
+    onclick: () => input.click(), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
+    ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
+    ondrop: e => { e.preventDefault(); drop.classList.remove('over'); uploadNotes(c, e.dataTransfer.files); } },
+    h('div', { class: 'dzico' }, icon('upload', 26)), h('b', {}, uploading ? 'Envoi en cours…' : 'Dépose tes PDF ou photos de notes ici'), h('span', { class: 'mute small' }, 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par Claude'), input);
+  const pend = notesPending(c), busy = isBusy(c);
+  const rows = arr(c.notes).map(n => {
+    const st = students.find(s => s.id === n.studentId), used = !pend.includes(n);
+    const state = n.error ? h('span', { class: 'chip bad', title: n.error }, 'Lecture impossible') : used ? h('span', { class: 'chip ok' }, 'Intégrée') : n.chars ? h('span', { class: 'chip' }, 'Lue · à intégrer') : h('span', { class: 'chip' }, 'À lire');
+    let del = null;
+    const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
+      if (!del) { delBtn.textContent = 'Confirmer'; del = setTimeout(() => { del = null; delBtn.textContent = 'Retirer'; }, 3000); return; }
+      try { await api('/api/courses/' + c.id + '/notes/' + n.id, { method: 'DELETE' }); c.notes = c.notes.filter(x => x.id !== n.id); render(); } catch (e) { flash(e.message); } } }, 'Retirer');
+    const who = h('select', { class: 'sel mini', 'aria-label': 'Auteur', onchange: async e => { try { await api('/api/courses/' + c.id + '/notes/' + n.id, { method: 'PATCH', body: { studentId: e.target.value } }); n.studentId = e.target.value; n.chars = 0; n.error = ''; flash('Auteur modifié : les notes seront relues à la prochaine mise à jour.'); } catch (er) { flash(er.message); } } },
+      h('option', { value: '' }, 'Auteur inconnu'), students.map(s => h('option', { value: s.id, selected: s.id === n.studentId }, s.name + (s.me ? ' (moi)' : ''))));
+    return h('div', { class: 'note' }, h('div', { class: 'nico', style: '--sc:' + (st?.color || '#8fa39d') }, icon(n.kind === 'pdf' ? 'book' : 'upload', 20)),
+      h('div', { class: 'ninfo' }, h('a', { class: 'nname', href: '/api/courses/' + c.id + '/notes/' + n.id + '/file', target: '_blank', rel: 'noopener', dir: 'auto' }, n.name),
+        h('div', { class: 'row small mute', style: 'gap:8px;flex-wrap:wrap' }, who, fmtSize(n.size), state)), delBtn);
+  });
+  const go2 = h('button', { class: 'btn pri', disabled: busy || (!arr(c.notes).length), onclick: () => runAnalyze(c.id) }, icon('spark'),
+    busy ? 'Claude travaille…' : c.analysis ? 'Mettre à jour avec les notes' + (pend.length ? ' (' + pend.length + ' nouvelle' + (pend.length > 1 ? 's' : '') + ')' : '') : 'Analyser avec les notes');
+  return h('div', {}, statusBanner(c),
+    h('div', { class: 'card' }, h('h2', { style: 'margin:0 0 4px;font:600 22px var(--serif)' }, 'Notes complémentaires'),
+      h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Tes notes (même manuscrites) et celles de tes camarades. Claude les lit, les compare à la transcription, complète le cours, corrige les erreurs et signale les divergences en citant l’élève.'),
+      h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute small' }, 'Auteur des prochains fichiers :'), authorSel), drop),
+    arr(c.notes).length ? h('div', { class: 'card' }, h('div', { class: 'nlist' }, rows), h('div', { class: 'row', style: 'margin-top:16px' }, go2,
+      h('span', { class: 'mute small' }, !(str(tx.get(c.id)).length >= 80) ? 'Pas de transcription : l’analyse se fera uniquement à partir des notes.' : 'Le résumé, les fiches, la mindmap et le graphe sont recalculés.'))) : null);
 }
 
 /* ============================== matières, professeurs, élèves ============================== */
@@ -541,7 +607,7 @@ function viewAtelier(c) {
   return h('div', {}, hero, stepper(c), statusBanner(c),
     h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'), h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), ta,
       h('div', { class: 'row', style: 'margin-top:14px' },
-        h('button', { id: 'anabtn', class: 'btn pri', disabled: str(tx.get(c.id)).length < 80 || isBusy(c) || (rec.active && rec.courseId === c.id), onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
+        h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || (rec.active && rec.courseId === c.id), onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
         h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'))));
 }
 let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }

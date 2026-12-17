@@ -1,5 +1,8 @@
 # Utilisé quand le panneau construit avec Nixpacks (Git Deploy) : appli Node, pas un site statique.
 providers = ["node"]
 
+[phases.setup]
+nixPkgs = ["...", "poppler_utils"]
+
 [start]
 cmd = "node server/server.js"

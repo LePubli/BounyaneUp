@@ -2,7 +2,11 @@
 let p = '';
 process.stdin.on('data', d => p += d).on('end', () => {
   setTimeout(() => {
-    if (p.includes('"flashcards"')) {
+    if (process.env.FAKE_LOG) require('fs').appendFileSync(process.env.FAKE_LOG, '--- ' + process.argv.slice(2).join(' ') + '\n' + p.slice(0, 1500) + '\n');
+    if (p.includes('Retranscris tout le contenu')) {
+      const f = require('fs').readdirSync('.').find(x => x.startsWith('note.'));
+      console.log(f ? 'Notes retranscrites depuis ' + f + ' (' + require('fs').statSync(f).size + ' octets) : la membrane plasmique est une bicouche lipidique ; les protéines assurent le transport.' : 'FICHIER ABSENT');
+    } else if (p.includes('"flashcards"')) {
       console.log('```json\n' + JSON.stringify({
         title: 'La photosynthèse', summary: 'La photosynthèse est le processus par lequel les plantes convertissent la lumière en énergie chimique.\nElle se déroule dans les chloroplastes et comporte une phase claire et un cycle de Calvin.',
         keyPoints: ['La chlorophylle capte la lumière', 'La phase claire produit ATP et NADPH', 'Le cycle de Calvin fixe le CO2', 'Le dioxygène est un déchet de la réaction'],
