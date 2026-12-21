@@ -32,9 +32,12 @@ function persist(c) {
 }
 /* ------------------------------ matières, professeurs, élèves ------------------------------ */
 const META_FILE = path.join(DATA, 'meta.json');
-const PALETTE = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564', '#ff9f6b', '#5fd0e8', '#e58bff', '#f2d15a'];
-let meta = { subjects: [], teachers: [], students: [], modules: [] };
-try { const m = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); meta = { subjects: m.subjects || [], teachers: m.teachers || [], students: m.students || [], modules: m.modules || [] }; } catch {}
+const PALETTE = ['#7164ef', '#ff668c', '#22bfae', '#f4b740', '#36a6e8', '#ef7956', '#af67df', '#43a9ee', '#7fb83a', '#e0558f'];
+const OLD_PALETTE = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564', '#ff9f6b', '#5fd0e8', '#e58bff', '#f2d15a'];
+let meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };
+try { const m = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); meta = { subjects: m.subjects || [], teachers: m.teachers || [], students: m.students || [], modules: m.modules || [], activity: m.activity || {} }; } catch {}
+// anciennes couleurs néon -> palette claire (même rang)
+for (const sj of meta.subjects) { const i = OLD_PALETTE.indexOf((sj.color || '').toLowerCase()); if (i >= 0) sj.color = PALETTE[i]; }
 const newId = () => crypto.randomBytes(5).toString('hex');
 const KINDS = { subjects: 'matière', teachers: 'professeur', students: 'élève' };
 const saveMeta = () => { const tmp = META_FILE + '.tmp'; fs.writeFileSync(tmp, JSON.stringify(meta)); fs.renameSync(tmp, META_FILE); };
@@ -205,7 +208,7 @@ function readRaw(req, limit) {
     req.on('error', reject);
   });
 }
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.apk': 'application/vnd.android.package-archive' };
 function serveStatic(req, res, pathname) {
   let p = path.normalize(decodeURIComponent(pathname)).replace(/^([/\\])+/, '');
   if (!p || p.endsWith('/') || p.endsWith('\\')) p += 'index.html';
@@ -222,6 +225,53 @@ function serveStatic(req, res, pathname) {
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ...(file.endsWith('.apk') ? { 'Content-Disposition': 'attachment; filename="cours-studio.apk"' } : {}) });
     res.end(data);
   });
+}
+
+/* ------------------------------ recherche ------------------------------ */
+const fold = s => Array.from(String(s == null ? '' : s), ch => { const x = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return x.length === ch.length ? x : ch; }).join('');
+function snip(text, f, terms) {
+  let at = -1; for (const t of terms) { const i = f.indexOf(t); if (i >= 0 && (at < 0 || i < at)) at = i; }
+  if (at < 0) at = 0;
+  const a = Math.max(0, at - 70), b = Math.min(text.length, at + 150);
+  return (a > 0 ? '… ' : '') + text.slice(a, b).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim() + (b < text.length ? ' …' : '');
+}
+function search(q) {
+  const terms = fold(q).split(/\s+/).filter(Boolean).slice(0, 6);
+  if (!terms.length || fold(q).length < 2) return { q, terms, total: 0, counts: {}, results: [] };
+  const res = [];
+  const hit = (txt, w, base) => { if (!txt) return; const t = String(txt).replace(/\*\*/g, ''), f = fold(t); if (terms.every(x => f.includes(x))) res.push({ ...base, score: w + (f.startsWith(terms[0]) ? 2 : 0), text: base.show != null ? base.show : snip(t, f, terms) }); };
+  for (const c of courses.values()) {
+    const mo = c.moduleId && moduleOf(c.moduleId), tc = meta.teachers.find(t => t.id === c.teacherId);
+    const place = [c.subject || 'Sans matière', mo && mo.name].filter(Boolean).join(' › ');
+    const base = (kind, tab) => ({ kind, id: c.id, title: (c.number ? c.number + '. ' : '') + c.title, place, tab });
+    hit([c.title, c.subject, mo && mo.name, tc && tc.name, c.number ? 'cours ' + c.number : ''].filter(Boolean).join(' · '), 12, base('course', 'resume'));
+    const a = c.analysis;
+    if (a) {
+      hit(a.summary, 6, base('summary', 'resume'));
+      (a.keyPoints || []).forEach(k => hit(k, 6, base('keypoint', 'resume')));
+      (a.concepts || []).forEach(k => { hit(k.name, 9, { ...base('concept', 'resume'), concept: k.name, show: k.def || '' }); hit(k.def, 5, { ...base('concept', 'resume'), concept: k.name }); });
+    }
+    (c.cards || []).forEach(k => hit(k.q + ' — ' + k.a, 4, base('card', 'fiches')));
+    (c.notes || []).forEach(n => hit(n.text, 3, { ...base('note', 'notes'), note: n.name }));
+    hit(c.transcript, 2, base('transcript', 'atelier'));
+  }
+  for (const mo of meta.modules) {
+    const sy = mo.synth, sj = meta.subjects.find(x => x.id === mo.subjectId);
+    const base = { kind: 'module', id: mo.id, title: mo.name, place: sj ? sj.name : 'Sans matière' };
+    hit(mo.name, 12, base);
+    if (sy) [sy.overview, sy.conclusion, sy.next, ...(sy.keyPoints || []), ...(sy.retain || []), ...(sy.progression || []).map(p => p.gist), ...(sy.themes || []).map(t => t.name + ' : ' + t.text)].forEach(x => hit(x, 6, base));
+  }
+  // un seul résultat par cours/module et par type de contenu ; au plus 3 extraits par cours
+  const seen = new Map(), per = new Map(), out = [];
+  for (const r of res.sort((x, y) => y.score - x.score)) {
+    if (r.kind === 'concept') { const ck = 'concept:' + fold(r.concept); if (seen.has(ck)) { const f0 = seen.get(ck); if (f0.id !== r.id && !f0.ids.has(r.id)) { f0.ids.add(r.id); f0.res.more = (f0.res.more || 0) + 1; } continue; } seen.set(ck, { id: r.id, ids: new Set([r.id]), res: r }); out.push(r); continue; }
+    const key = r.kind + ':' + r.id + ':' + (r.note || '') + ':' + (r.kind === 'card' || r.kind === 'keypoint' ? r.text : '');
+    if (seen.has(key)) continue; seen.set(key, 1);
+    const n = per.get(r.id) || 0; if (r.kind !== 'course' && r.kind !== 'module' && n >= 4) continue; per.set(r.id, n + 1);
+    out.push(r);
+  }
+  const counts = {}; for (const r of out) counts[r.kind] = (counts[r.kind] || 0) + 1;
+  return { q, terms, total: out.length, counts, results: out.slice(0, 80) };
 }
 
 /* ------------------------------ API ------------------------------ */
@@ -246,6 +296,7 @@ async function api(req, res, url) {
   if (!isAuthed(req)) return send(res, 401, { error: 'Connexion requise.' });
   if (p === '/api/me') return send(res, 200, { ok: true });
 
+  if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || ''));
   if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
   const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen))?)?$/);
   if (mdm) {
@@ -397,6 +448,7 @@ async function api(req, res, url) {
   if (mm[3] !== undefined && m === 'POST') {
     const card = (c.cards || [])[+mm[3]]; if (!card) return send(res, 404, { error: 'Fiche introuvable' });
     const b = await readBody(req, 1024);
+    { const d = new Date(), k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); meta.activity[k] = (meta.activity[k] || 0) + 1; const keys = Object.keys(meta.activity).sort(); while (keys.length > 120) delete meta.activity[keys.shift()]; saveMeta(); }
     if (b.ok) { card.box = Math.min(5, (card.box || 0) + 1); card.due = Date.now() + STEP[card.box] * 864e5; }
     else { card.box = 0; card.due = Date.now() + 864e5; }
     persist(c); return send(res, 200, { ok: true, card });

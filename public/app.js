@@ -69,6 +69,71 @@ function download(name, text, mime = 'text/plain') {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
 
+/* ============================== texte riche : paragraphes, mots importants en gras surligné ============================== */
+const unmd = s => str(s).replace(/\*\*/g, '').replace(/\s+/g, ' ');
+const foldCh = ch => { const x = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return x.length === ch.length ? x : ch; };
+const foldS = s => Array.from(String(s), foldCh).join('');
+const HLN = 6;
+const hlOf = t => { let n = 7; for (const ch of foldS(t)) n = (n * 31 + ch.charCodeAt(0)) >>> 0; return 'hl hl' + (n % HLN); };
+const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/* découpe un texte en paragraphes : lignes vides d'abord, sinon retours à la ligne, sinon groupes de phrases */
+function paragraphs(text) {
+  const t = str(text).replace(/\r/g, '');
+  if (!t) return [];
+  let ps = t.split(/\n\s*\n+/).map(p => p.replace(/\s*\n\s*/g, ' ').trim()).filter(Boolean);
+  if (ps.length === 1 && /\n/.test(t)) ps = t.split(/\n+/).map(p => p.trim()).filter(Boolean);
+  if (ps.length > 1) return ps;
+  const one = ps[0] || '';
+  if (one.length < 330) return [one];
+  const sents = one.split(/(?<=[.!?…])\s+(?=[A-ZÀ-ÖØ-Ý«"“(\d*])/);
+  const out = []; let cur = '', n = 0;
+  for (const s of sents) { cur += (cur ? ' ' : '') + s; n++; if (cur.length >= 250 || n >= 3) { out.push(cur); cur = ''; n = 0; } }
+  if (cur) { if (out.length && cur.length < 90) out[out.length - 1] += ' ' + cur; else out.push(cur); }
+  return out;
+}
+
+/* un paragraphe -> noeuds : **gras** d'abord ; sans balises, les notions connues sont surlignées */
+function inline(text, names, cap) {
+  const src = str(text); if (!src) return [];
+  const segs = []; let last = 0, m, hasMarks = false; const re = /\*\*([^*]+?)\*\*/g;
+  while ((m = re.exec(src))) { hasMarks = true; if (m.index > last) segs.push({ t: src.slice(last, m.index) }); segs.push({ t: m[1], hl: true }); last = m.index + m[0].length; }
+  if (last < src.length) segs.push({ t: src.slice(last) });
+  const clean = segs.map(s => s.t.replace(/\*+/g, ''));
+  segs.forEach((s, i) => s.t = clean[i]);
+  const nodes = [];
+  const auto = !hasMarks && names && names.length;
+  if (!auto) { segs.forEach(s => nodes.push(s.hl ? h('mark', { class: hlOf(s.t) }, s.t) : s.t)); return nodes; }
+  const list = [...new Set(names.map(str).filter(n => n.length >= 3))].sort((a, b) => b.length - a.length).slice(0, 80);
+  if (!list.length) return [src.replace(/\*+/g, '')];
+  const rx = new RegExp('(?<![\\p{L}\\p{N}])(' + list.map(escRe).join('|') + ')(?![\\p{L}\\p{N}])', 'giu');
+  const txt = src.replace(/\*+/g, ''); let pos = 0, count = 0;
+  while ((m = rx.exec(txt))) {
+    if (cap && count >= cap) break;
+    if (m.index > pos) nodes.push(txt.slice(pos, m.index));
+    nodes.push(h('mark', { class: hlOf(m[1]) }, m[1])); pos = m.index + m[1].length; count++;
+  }
+  if (pos < txt.length) nodes.push(txt.slice(pos));
+  return nodes;
+}
+function richNames(a) { return a ? arr(a.concepts).map(k => k.name) : []; }
+function rich(text, names) {
+  const ps = paragraphs(text); if (!ps.length) return null;
+  const seen = new Map();
+  const use = names && names.length ? names : null;
+  return h('div', { class: 'rich', dir: 'auto' }, ps.map((p, i) => h('p', { class: i === 0 ? 'lead' : '' }, inline(p, use ? use.filter(n => (seen.get(foldS(n)) || 0) < 2) : null, 6).map(n => { if (n.nodeType && n.tagName === 'MARK') { const k = foldS(n.textContent); seen.set(k, (seen.get(k) || 0) + 1); } return n; }))));
+}
+
+/* surligne les termes cherchés dans un extrait (insensible aux accents et à la casse) */
+function markTerms(text, terms) {
+  const t = String(text || ''), f = foldS(t), ranges = [];
+  for (const q of terms || []) { if (!q) continue; let i = 0; while ((i = f.indexOf(q, i)) >= 0) { ranges.push([i, i + q.length]); i += q.length; } }
+  ranges.sort((a, b) => a[0] - b[0]);
+  const out = []; let pos = 0;
+  for (const [s, e] of ranges) { if (s < pos) continue; if (s > pos) out.push(t.slice(pos, s)); out.push(h('mark', { class: 'q' }, t.slice(s, e))); pos = e; }
+  if (pos < t.length) out.push(t.slice(pos));
+  return out;
+}
 /* ============================== API ============================== */
 async function api(path, opt = {}) {
   const r = await fetch(path, { method: opt.method || 'GET', headers: opt.body ? { 'Content-Type': 'application/json' } : {}, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
@@ -86,16 +151,16 @@ let route = { name: 'home' }, tab = 'atelier';
 let quiz = null, rv = null, gsel = null, showCourseNodes = true;
 const prevStage = new Map();
 
-const meta = { subjects: [], teachers: [], students: [], modules: [] };   // matières, modules, professeurs, élèves
+const meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };   // matières, modules, professeurs, élèves
 async function loadMeta() { try { Object.assign(meta, await api('/api/meta')); } catch (e) { if (e.message === 'auth') throw e; } }
 const subjects = () => meta.subjects.map(s => s.name);
-const GPAL = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564'];
-const subjColor = s => { if (!s) return '#8fa39d'; const m = meta.subjects.find(x => x.name === s); return m ? m.color : GPAL[Math.abs([...s].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7)) % GPAL.length]; };
+const GPAL = ['#7164ef', '#ff668c', '#22bfae', '#f4b740', '#36a6e8', '#ef7956'];
+const subjColor = s => { if (!s) return '#8990a4'; const m = meta.subjects.find(x => x.name === s); return m ? m.color : GPAL[Math.abs([...s].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7)) % GPAL.length]; };
 const teacherOf = c => meta.teachers.find(t => t.id === c.teacherId);
 const moduleOf = id => meta.modules.find(m => m.id === id);
 const subjectOf = id => meta.subjects.find(s => s.id === id);
 const modCourses = mo => [...courses.values()].filter(c => c.moduleId === mo.id).sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created);
-const modColor = mo => (subjectOf(mo.subjectId) || {}).color || '#8fa39d';
+const modColor = mo => (subjectOf(mo.subjectId) || {}).color || '#8990a4';
 const modWorking = mo => ['queued', 'analyzing'].includes(mo.status?.stage);
 const PERIODS = { '': 'Périodicité', quotidien: 'Quotidien', hebdo: 'Hebdomadaire', bimensuel: 'Toutes les 2 semaines', mensuel: 'Mensuel', ponctuel: 'Ponctuel' };
 const courseLabel = c => [c.subject || 'Cours', moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : '', teacherOf(c)?.name, PERIODS[c.period] && c.period ? PERIODS[c.period].toLowerCase() : '', fmtDate(c.created)].filter(Boolean).join(' · ');
@@ -110,6 +175,7 @@ function parseHash() {
   else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
   else if (p[0] === 'review') route = { name: 'review' };
   else if (p[0] === 'manage') route = { name: 'manage' };
+  else if (p[0] === 'search') route = { name: 'search', q: (() => { try { return decodeURIComponent(p.slice(1).join('/')); } catch { return p.slice(1).join('/'); } })() };
   else route = { name: 'home' };
 }
 function go(hash) { if (location.hash === hash) { onRoute(); } else location.hash = hash; }
@@ -121,6 +187,7 @@ async function onRoute() {
   }
   if (route.name === 'module' && !moduleOf(route.id)) return go('#/');
   if (route.name === 'review') startReview(null);
+  if (route.name === 'search') { sr.q = route.q || ''; sr.filter = ''; sr.data = null; sr.busy = sr.q.trim().length >= 2; render(); if (sr.busy) { const q = sr.q, d = await fetchSearch(q); if (route.name === 'search' && sr.q === q) { sr.data = d; sr.busy = false; } } }
   render();
 }
 
@@ -407,7 +474,7 @@ function renderBottom() {
 }
 
 /* ============================== rendu : coque ============================== */
-function render() { renderSide(); renderMain(); renderBottom(); }
+function render() { renderSide(); renderMain(); renderBottom(); paintTop(); }
 function dueList(scope) { const out = [], now = Date.now(); courses.forEach(c => { if (scope && c.id !== scope) return; arr(c.cards).forEach((card, i) => { if (!card.due || card.due <= now) out.push({ c, card, i }); }); }); return out; }
 const recents = n => [...courses.values()].sort((a, b) => (b.updated || b.created) - (a.updated || a.created)).slice(0, n);
 const placeLabel = c => [c.subject || 'Sans matière', moduleOf(c.moduleId)?.name].filter(Boolean).join(' › ');
@@ -421,7 +488,7 @@ function toggleFold(k) { if (fold.has(k)) fold.delete(k); else fold.add(k); try 
 function buildSide(side) {
   const q = h('input', { type: 'search', placeholder: 'Chercher un cours, un module…', 'aria-label': 'Chercher dans mes cours', autocomplete: 'off', oninput: e => { finderQ = e.target.value; paintLast(); paintList(); } });
   side.replaceChildren(
-    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'Cours Studio'), h('small', {}, 'Écoute · Comprends · Retiens'))),
+    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'cours', h('span', {}, 'studio')), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
     h('div', { id: 'recbox' }),
     h('div', { class: 'newrow' },
       h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Nouveau cours'),
@@ -498,11 +565,11 @@ function paintList() {
   put(box, items.length ? items : h('div', { class: 'mute small', style: 'padding:8px 12px' }, q ? 'Aucun résultat.' : 'Aucun cours pour l’instant.'));
 }
 function paintFoot() {
-  const box = $('#footbox'); if (!box) return;
+  const box = $('#footbox'); if (!box) return; const nm = meName();
   put(box,
-    hasApk ? h('a', { class: 'btn sm ghost', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk' }, icon('down', 16), 'Android') : null,
-    h('button', { class: 'btn sm ghost', onclick: () => { const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'; document.documentElement.dataset.theme = t; localStorage.setItem('cs-theme', t); } }, icon('sun', 16), 'Thème'),
-    h('button', { class: 'btn sm ghost', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 16), 'Quitter'));
+    h('button', { class: 'me', onclick: () => go('#/manage'), title: 'Organiser : matières, modules, professeurs, élèves' }, h('span', { class: 'avatar sm' }, initialOf(nm || 'M')), h('span', { class: 'mt' }, h('b', {}, nm || 'Mon espace'), h('small', {}, 'Espace personnel'))),
+    hasApk ? h('a', { class: 'ibtn', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk', title: 'Télécharger l’app Android', 'aria-label': 'Télécharger l’app Android' }, icon('down', 17)) : null,
+    h('button', { class: 'ibtn', title: 'Quitter', 'aria-label': 'Quitter', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17)));
 }
 function renderSide() {
   const side = $('#side'); if (!side) return;
@@ -518,6 +585,7 @@ function renderMain() {
   else if (route.name === 'review') body = viewReview();
   else if (route.name === 'manage') body = viewManage();
   else if (route.name === 'module') body = viewModule(moduleOf(route.id));
+  else if (route.name === 'search') body = viewSearch();
   else { const c = cur(); body = c ? viewCourse(c) : viewHome(); }
   m.append(h('div', { class: 'wrap' }, menu, body));
   if (route.name === 'graph') initGraph();
@@ -531,14 +599,61 @@ function viewWelcome() {
 }
 
 /* ============================== accueil : tableau de bord ============================== */
+const DAYS = ['Dim', 'Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam'];
+const DPAL = ['#7164ef', '#ff668c', '#22bfae', '#36a6e8', '#f4b740', '#af67df', '#ef7956'];
+const pad2 = n => String(n).padStart(2, '0');
+const ymd = d => d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+function ago(t) { const m = Math.round((Date.now() - t) / 60000); if (m < 2) return 'à l’instant'; if (m < 60) return 'il y a ' + m + ' min'; const hh = Math.round(m / 60); if (hh < 24) return 'il y a ' + hh + ' h'; const d = Math.round(hh / 24); return d < 30 ? 'il y a ' + d + ' j' : fmtDate(t); }
+const meName = () => (meta.students.find(s => s.me) || {}).name || '';
+const initialOf = s => (str(s)[0] || '·').toUpperCase();
+function weekStats() {
+  const act = meta.activity || {}, t0 = new Date(), days = [];
+  for (let i = 6; i >= 0; i--) { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() - i); days.push({ k: ymd(d), l: DAYS[d.getDay()], rev: act[ymd(d)] || 0, add: 0 }); }
+  const idx = new Map(days.map((d, i) => [d.k, i]));
+  courses.forEach(c => { const i = idx.get(ymd(new Date(c.created))); if (i != null) days[i].add++; });
+  let streak = 0;
+  for (let i = 0; i < 400; i++) { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() - i); if ((act[ymd(d)] || 0) > 0) streak++; else if (i > 0) break; }
+  return { days, streak, week: days.reduce((n, d) => n + d.rev, 0), added: days.reduce((n, d) => n + d.add, 0) };
+}
+const masteryOf = c => { const k = arr(c.cards); return k.length ? Math.round(k.filter(x => (x.box || 0) >= 3).length / k.length * 100) : 0; };
+
+function ringArt(col) {
+  return S('svg', { viewBox: '0 0 250 170', 'aria-hidden': 'true' },
+    S('circle', { cx: 125, cy: 84, r: 66, fill: col, 'fill-opacity': .13 }), S('circle', { cx: 125, cy: 84, r: 48, fill: 'none', stroke: col, 'stroke-opacity': .5, 'stroke-width': 2 }),
+    S('circle', { cx: 125, cy: 84, r: 29, fill: 'none', stroke: col, 'stroke-opacity': .35, 'stroke-width': 2 }),
+    S('path', { d: 'M89 86c17-24 35-33 53-27 12 4 21 15 25 27-16 24-34 34-52 29-13-4-22-15-26-29z', fill: 'none', stroke: col, 'stroke-width': 2.2 }),
+    S('circle', { cx: 125, cy: 84, r: 5, fill: col }));
+}
+
+function rhythmChart(days) {
+  const W = 540, H = 250, L = 38, R = 10, T = 12, B = 44, ph = H - T - B, max = Math.max(4, ...days.map(d => d.rev)), top = Math.ceil(max / 4) * 4;
+  const slot = (W - L - R) / days.length, bw = Math.min(34, slot * .52);
+  const svg = S('svg', { viewBox: '0 0 ' + W + ' ' + H, role: 'img', 'aria-label': 'Fiches revues ces sept derniers jours', class: 'rchart' });
+  for (let i = 0; i <= 4; i++) {
+    const y = T + ph - ph * i / 4;
+    svg.append(S('line', { x1: L, x2: W - R, y1: y, y2: y, class: 'gl' }), S('text', { x: L - 8, y: y + 4, 'text-anchor': 'end', class: 'gt' }, String(Math.round(top * i / 4))));
+  }
+  days.forEach((d, i) => {
+    const cx = L + slot * i + slot / 2, bh = d.rev ? Math.max(6, ph * d.rev / top) : 0, col = DPAL[i % DPAL.length];
+    if (bh) svg.append(S('rect', { x: cx - bw / 2, y: T + ph - bh, width: bw, height: bh, rx: 8, fill: col }), S('text', { x: cx, y: T + ph - bh - 6, 'text-anchor': 'middle', class: 'gv' }, String(d.rev)));
+    else svg.append(S('rect', { x: cx - bw / 2, y: T + ph - 4, width: bw, height: 4, rx: 2, class: 'gz' }));
+    svg.append(S('text', { x: cx, y: H - 24, 'text-anchor': 'middle', class: 'gt' }, d.l));
+    if (d.add) svg.append(S('text', { x: cx, y: H - 8, 'text-anchor': 'middle', class: 'ga' }, '+' + d.add + ' cours'));
+  });
+  return svg;
+}
+
 function viewHome() {
   if (!courses.size && !meta.modules.length) return viewWelcome();
-  const due = dueList().length, last = recents(1)[0], hr = new Date().getHours();
-  const hello = hr < 5 ? 'Bonne nuit' : hr < 12 ? 'Bonjour' : hr < 18 ? 'Bon après-midi' : 'Bonsoir';
+  const due = dueList(), last = recents(1)[0];
   const open = meta.modules.filter(m => !m.closed), shut = meta.modules.filter(m => m.closed);
+  const wk = weekStats();
+  const allCards = [...courses.values()].flatMap(c => arr(c.cards));
+  const mastered = allCards.filter(k => (k.box || 0) >= 3).length;
+  const mins = Math.round([...courses.values()].reduce((n, c) => n + (c.words || 0), 0) / 140), analysed = [...courses.values()].filter(c => c.analysis).length;
   const modCard = mo => {
     const sy = mo.synth, list = modCourses(mo), done = list.filter(c => c.analysis).length, work = modWorking(mo);
-    const text = sy ? clip(mo.closed && sy.conclusion ? sy.conclusion : sy.overview, 230) : done ? 'La synthèse arrive…' : 'Pas encore de synthèse : elle se crée dès qu’un cours du module est analysé.';
+    const text = sy ? clip(unmd(mo.closed && sy.conclusion ? sy.conclusion : sy.overview), 230) : done ? 'La synthèse arrive…' : 'Pas encore de synthèse : elle se crée dès qu’un cours du module est analysé.';
     return h('button', { class: 'mlive', style: '--sc:' + modColor(mo), onclick: () => go('#/m/' + mo.id) },
       h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (work ? ' busy' : '') }), subjectOf(mo.subjectId)?.name || 'Sans matière'),
         mo.closed ? h('span', { class: 'chip ok' }, 'Clôturé') : work ? h('span', { class: 'chip warn' }, 'Mise à jour…') : mo.stale && sy ? h('span', { class: 'chip warn' }, 'À actualiser') : null),
@@ -548,17 +663,128 @@ function viewHome() {
   };
   const courseRow = c => h('button', { class: 'drow', style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
     h('i'), h('span', { class: 'dt' }, h('b', { dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title), h('small', {}, placeLabel(c) + ' · ' + fmtDate(c.created))), h('span', { class: dotOf(c) }));
+
+  const hero = last ? (() => {
+    const col = subjColor(last.subject), pc = masteryOf(last), mo = moduleOf(last.moduleId), tc = teacherOf(last);
+    return h('section', { class: 'rhero', style: '--sc:' + col },
+      h('div', { class: 'rh-body' },
+        h('span', { class: 'pill' }, 'À reprendre'),
+        h('h2', { dir: 'auto' }, last.title),
+        h('p', { class: 'rh-meta' }, [last.subject || 'Sans matière', mo && mo.name, last.number ? 'Cours ' + last.number : '', tc && tc.name].filter(Boolean).join('  ·  ')),
+        h('div', { class: 'rh-act' }, h('button', { class: 'btn pri', onclick: () => go('#/c/' + last.id) }, 'Continuer', icon('chev', 16)), h('span', { class: 'mute small' }, 'Modifié ' + ago(last.updated || last.created)))),
+      h('div', { class: 'rh-art' }, ringArt(col), h('small', {}, (last.number ? 'Cours ' + last.number : 'Cours') + '  ·  ' + (last.analysis ? pc + ' % maîtrisé' : 'à analyser'))));
+  })() : null;
+
+  const metric = (cls, ic, val, lab, sub) => h('div', { class: 'metric ' + cls }, h('span', { class: 'mi' }, icon(ic, 18)), h('b', {}, val), h('small', {}, lab + (sub ? '  ·  ' + sub : '')));
+  const week = h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Votre semaine'), h('span', { class: 'mute small' }, wk.week + ' fiche' + (wk.week > 1 ? 's' : '') + ' revue' + (wk.week > 1 ? 's' : '') + ' en 7 jours')),
+    h('div', { class: 'metrics' },
+      metric('m1', 'mic', mins >= 60 ? Math.floor(mins / 60) + ' h ' + pad2(mins % 60) : mins + ' min', 'Cours transcrits', '≈ estimé'),
+      metric('m2', 'book', analysed + (analysed > 1 ? ' cours' : ' cours'), 'Analysés par Claude', wk.added ? '+' + wk.added + ' cette semaine' : ''),
+      metric('m3', 'spark', mastered + (mastered > 1 ? ' fiches' : ' fiche'), 'Solidement mémorisées', ''),
+      metric('m4', 'cards', wk.streak + (wk.streak > 1 ? ' jours' : ' jour'), 'Série de révision', '')));
+  const chart = h('section', { class: 'panel' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'Rythme d’étude'), h('small', {}, 'Fiches revues par jour, et cours ajoutés')), h('span', { class: 'chip' }, '7 derniers jours')), rhythmChart(wk.days));
+
+  const bySubj = new Map();
+  due.forEach(({ c }) => { const k = c.subject || 'Sans matière'; const g = bySubj.get(k) || { n: 0, c0: c }; g.n++; bySubj.set(k, g); });
+  const review = h('section', { class: 'panel rev' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'À réviser aujourd’hui'), h('small', {}, due.length ? due.length + ' carte' + (due.length > 1 ? 's' : '') + ' · environ ' + Math.max(1, Math.round(due.length * .4)) + ' min' : 'Tout est à jour'))),
+    due.length ? h('div', { class: 'rlist' }, [...bySubj.entries()].slice(0, 5).map(([k, g]) => h('button', { class: 'rrow', style: '--sc:' + subjColor(k === 'Sans matière' ? '' : k), onclick: () => go('#/review') },
+      h('span', { class: 'rn' }, g.n), h('span', { class: 'rt' }, h('b', { dir: 'auto' }, k), h('small', { dir: 'auto' }, clip(g.c0.title, 40))), icon('chev', 16))))
+      : h('p', { class: 'mute small', style: 'padding:6px 4px 14px' }, 'Rien à revoir pour l’instant. Les fiches reviennent selon tes réponses.'),
+    h('button', { class: 'btn pri wide', disabled: !due.length, onclick: () => go('#/review') }, 'Commencer la session', icon('chev', 16)));
+
   return h('div', { class: 'dash' },
-    h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Accueil'), h('h2', { class: 'dh' }, hello + '.'))),
-    h('div', { class: 'dtiles' },
-      last ? h('button', { class: 'dtile big', style: '--sc:' + subjColor(last.subject), onclick: () => go('#/c/' + last.id) },
-        h('span', { class: 'lk' }, 'Reprendre le dernier cours'), h('b', { dir: 'auto' }, (last.number ? last.number + '. ' : '') + last.title), h('small', {}, placeLabel(last)), h('span', { class: 'go' }, 'Continuer', icon('chev', 16))) : null,
-      h('button', { class: 'dtile', style: '--sc:var(--rose)', onclick: () => go('#/review') }, h('span', { class: 'lk' }, 'À réviser'), h('b', { class: 'num' }, String(due)), h('small', {}, due ? 'fiche' + (due > 1 ? 's' : '') + ' à revoir' : 'Rien à revoir pour l’instant')),
-      h('div', { class: 'dtile act', style: '--sc:var(--acc)' }, h('span', { class: 'lk' }, 'Ajouter'),
-        h('button', { class: 'btn pri sm', onclick: () => newCourse('audio') }, icon('mic', 16), 'Audio / vidéo'), h('button', { class: 'btn sm', onclick: () => newCourse('notes') }, icon('book', 16), 'Notes'))),
+    h('div', { class: 'homegrid' }, h('div', { class: 'hg-main' }, hero, week, chart), h('aside', { class: 'hg-side' }, review,
+      h('section', { class: 'panel addp' }, h('h3', {}, 'Ajouter un cours'),
+        h('button', { class: 'btn pri wide', onclick: () => newCourse('audio') }, icon('mic', 16), 'Avec audio ou vidéo'), h('button', { class: 'btn wide', onclick: () => newCourse('notes') }, icon('book', 16), 'À partir de notes')))),
     open.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Modules en cours'), h('span', { class: 'mute small' }, 'Chaque synthèse se met à jour toute seule à chaque nouveau cours analysé')), h('div', { class: 'mgrid2' }, open.map(modCard))) : null,
     shut.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Modules clôturés'), h('span', { class: 'mute small' }, 'Bilan final écrit')), h('div', { class: 'mgrid2' }, shut.map(modCard))) : null,
     courses.size ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Derniers cours')), h('div', { class: 'dlist' }, recents(6).map(courseRow))) : null);
+}
+
+/* ============================== barre du haut + moteur de recherche ============================== */
+const KIND = { course: ['Cours', 'Cours', '#7164ef'], module: ['Module', 'Modules', '#ff668c'], concept: ['Notion', 'Notions', '#22bfae'], summary: ['Résumé', 'Résumés', '#36a6e8'], keypoint: ['Point clé', 'Points clés', '#f4b740'], card: ['Fiche', 'Fiches', '#ef7956'], note: ['Notes', 'Notes importées', '#af67df'], transcript: ['Transcription', 'Transcriptions', '#8990a4'] };
+const sr = { q: '', data: null, filter: '', busy: false };
+let srSeq = 0, srTimer = 0, dropIdx = -1;
+const hitUrl = r => r.kind === 'module' ? '#/m/' + r.id : '#/c/' + r.id + '/' + (r.tab || 'resume');
+async function fetchSearch(q) {
+  const seq = ++srSeq;
+  try { const d = await api('/api/search?q=' + encodeURIComponent(q)); return seq === srSeq ? d : null; } catch (e) { if (e.message === 'auth') throw e; return null; }
+}
+function hitNode(r, terms) {
+  const k = KIND[r.kind] || ['', '', '#8990a4'];
+  const main = r.kind === 'concept' ? (r.concept || r.title) : r.title;
+  const sub = r.kind === 'concept' ? r.title + ' · ' + r.place + (r.more ? '  ·  +' + r.more + ' autre' + (r.more > 1 ? 's' : '') + ' cours' : '') : r.kind === 'note' ? r.place + ' · ' + (r.note || 'notes') : r.place;
+  const body = r.kind === 'course' || (r.text && foldS(r.text) === foldS(r.title)) ? '' : r.text;
+  return h('button', { class: 'hit', style: '--k:' + k[2], onclick: () => { closeDrop(); go(hitUrl(r)); } },
+    h('span', { class: 'hk' }, k[0]),
+    h('span', { class: 'hb' }, h('b', { dir: 'auto' }, markTerms(main, terms)), h('small', { dir: 'auto' }, sub), body ? h('em', { dir: 'auto' }, markTerms(clip(body, 190), terms)) : null));
+}
+function closeDrop() { const d = $('#sres'); if (d) { d.hidden = true; d.replaceChildren(); } dropIdx = -1; }
+async function dropSearch(v) {
+  const q = v.trim(); if (q.length < 2) return closeDrop();
+  const d = await fetchSearch(q), box = $('#sres'); if (!d || !box || $('#gq').value.trim() !== q) return;
+  dropIdx = -1; box.hidden = false;
+  box.replaceChildren(...(d.total ? [
+    h('div', { class: 'sr-list' }, d.results.slice(0, 7).map(r => hitNode(r, d.terms))),
+    h('button', { class: 'sr-all', onclick: () => { closeDrop(); go('#/search/' + encodeURIComponent(q)); } }, 'Voir les ' + d.total + ' résultat' + (d.total > 1 ? 's' : ''), icon('chev', 15))]
+    : [h('div', { class: 'sr-none' }, 'Aucun résultat pour « ' + q + ' »')]));
+}
+function dropKey(e) {
+  const items = [...document.querySelectorAll('#sres .hit')];
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (!items.length) return; e.preventDefault(); dropIdx = (dropIdx + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length; items.forEach((n, i) => n.classList.toggle('sel', i === dropIdx)); items[dropIdx].scrollIntoView({ block: 'nearest' }); }
+  else if (e.key === 'Enter') { e.preventDefault(); if (dropIdx >= 0 && items[dropIdx]) items[dropIdx].click(); else { const v = e.target.value.trim(); if (v) { closeDrop(); go('#/search/' + encodeURIComponent(v)); } } }
+  else if (e.key === 'Escape') { closeDrop(); e.target.blur(); }
+}
+function toggleTheme() {
+  const t = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = t; try { localStorage.setItem('cs-theme', t); } catch {}
+  const mt = document.querySelector('meta[name="theme-color"]'); if (mt) mt.content = t === 'dark' ? '#14151f' : '#7455f5';
+}
+function buildTop() {
+  const bar = $('#topbar'); if (!bar || bar.dataset.built) return; bar.dataset.built = '1';
+  const q = h('input', { id: 'gq', type: 'search', placeholder: matchMedia('(max-width: 900px)').matches ? 'Rechercher…' : 'Rechercher un cours, une notion, une phrase…', 'aria-label': 'Rechercher dans tout mon espace', autocomplete: 'off', spellcheck: 'false', enterkeyhint: 'search',
+    oninput: e => { clearTimeout(srTimer); const v = e.target.value; srTimer = setTimeout(() => dropSearch(v), 160); }, onkeydown: dropKey, onfocus: e => { if (e.target.value.trim().length >= 2) dropSearch(e.target.value); } });
+  bar.replaceChildren(h('div', { class: 'tb-title', id: 'tbtitle' }),
+    h('div', { class: 'gsearch' }, icon('search', 17), q, h('kbd', {}, 'Ctrl K'), h('div', { id: 'sres', hidden: true })),
+    h('button', { class: 'ibtn', 'aria-label': 'Changer de thème', title: 'Clair / sombre', onclick: toggleTheme }, icon('sun', 18)),
+    h('button', { class: 'avatar', id: 'tbav', 'aria-label': 'Organiser : matières, modules, professeurs, élèves', onclick: () => go('#/manage') }));
+  document.addEventListener('click', e => { if (!e.target.closest('.gsearch')) closeDrop(); });
+  addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); const i = $('#gq'); i.focus(); i.select(); }
+    else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) { e.preventDefault(); $('#gq').focus(); }
+  });
+}
+function paintTop() {
+  buildTop();
+  const t = $('#tbtitle'), av = $('#tbav'); if (!t || !av) return;
+  const nm = meName(); av.textContent = initialOf(nm || 'M'); av.title = (nm ? nm + ' · ' : '') + 'Organiser';
+  let a = '', b = '';
+  if (route.name === 'home') {
+    const hr = new Date().getHours(), ds = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+    a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1) + ' · votre espace d’apprentissage';
+  } else if (route.name === 'course') { const c = cur(); a = c ? (c.subject || 'Cours') : 'Cours'; b = (c && [moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : ''].filter(Boolean).join(' · ')) || 'Fiche du cours'; }
+  else if (route.name === 'module') { a = 'Module'; b = (moduleOf(route.id) || {}).name || ''; }
+  else { a = { review: 'Révision espacée', graph: 'Graphe de connaissances', manage: 'Organiser', search: 'Recherche' }[route.name] || ''; b = { review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
+  put(t, h('b', {}, a), h('small', {}, b));
+  const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
+}
+
+function viewSearch() {
+  const d = sr.data, q = sr.q.trim();
+  const form = h('form', { class: 'bigsearch', onsubmit: e => { e.preventDefault(); const v = e.target.q.value.trim(); if (v) go('#/search/' + encodeURIComponent(v)); } },
+    icon('search', 20), h('input', { name: 'q', value: q, placeholder: 'Rechercher…', autocomplete: 'off', 'aria-label': 'Rechercher' }), h('button', { class: 'btn pri', type: 'submit' }, 'Chercher'));
+  let body;
+  if (q.length < 2) body = h('div', { class: 'panel empty' }, h('h2', {}, 'Cherche dans tout ton espace'), h('p', {}, 'Cours, modules, notions, résumés, fiches, notes importées et transcriptions : tape au moins deux lettres.'));
+  else if (sr.busy || !d) body = h('div', { class: 'panel empty' }, h('span', { class: 'spin' }), h('p', {}, 'Recherche en cours…'));
+  else if (!d.total) body = h('div', { class: 'panel empty' }, h('h2', {}, 'Aucun résultat pour « ' + q + ' »'), h('p', {}, 'Essaie un mot plus court, sans accent, ou une seule notion à la fois.'));
+  else {
+    const order = Object.keys(KIND).filter(k => d.counts[k]);
+    const chips = h('div', { class: 'schips' }, h('button', { class: 'schip' + (!sr.filter ? ' on' : ''), onclick: () => { sr.filter = ''; renderMain(); } }, 'Tout', h('i', {}, d.total)),
+      order.map(k => h('button', { class: 'schip' + (sr.filter === k ? ' on' : ''), style: '--k:' + KIND[k][2], onclick: () => { sr.filter = k; renderMain(); } }, KIND[k][1], h('i', {}, d.counts[k]))));
+    const groups = order.filter(k => !sr.filter || sr.filter === k).map(k => h('section', { class: 'sgroup' }, h('div', { class: 'dsec' }, h('h3', {}, KIND[k][1])), h('div', { class: 'sr-page' }, d.results.filter(r => r.kind === k).map(r => hitNode(r, d.terms)))));
+    body = h('div', {}, chips, groups);
+  }
+  return h('div', { class: 'cv searchpg' }, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Recherche'), h('h1', { class: 'page' }, q.length >= 2 ? '« ' + q + ' »' : 'Rechercher'))), form, body);
 }
 
 /* ============================== classer un cours (matière, module) ============================== */
@@ -635,7 +861,7 @@ function moduleStrip(c) {
     h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (work ? ' busy' : '') }), mo.closed ? 'Bilan du module' : 'Synthèse vivante du module'),
       h('b', { class: 'lm', dir: 'auto' }, mo.name), h('span', { class: 'chip' + (state === 'À jour' ? ' ok' : state === 'À actualiser' || work ? ' warn' : '') }, state), h('span', { class: 'grow' }),
       h('button', { class: 'btn sm', onclick: () => go('#/m/' + mo.id) }, 'Ouvrir la synthèse', icon('chev', 14))),
-    sy ? h('p', { dir: 'auto' }, clip(mo.closed && sy.conclusion ? sy.conclusion : sy.overview, 380))
+    sy ? h('p', { dir: 'auto' }, clip(unmd(mo.closed && sy.conclusion ? sy.conclusion : sy.overview), 380))
       : h('p', { class: 'mute', dir: 'auto' }, c.analysis ? 'La synthèse du module est en préparation…' : 'Dès que ce cours est analysé, il rejoint la synthèse du module (' + n + ' cours déjà analysé' + (n > 1 ? 's' : '') + ').'));
 }
 
@@ -782,7 +1008,7 @@ function metaRow(kind, it) {
   const used = [...courses.values()].filter(c => kind === 'subjects' ? c.subjectId === it.id : kind === 'teachers' ? c.teacherId === it.id : false).length;
   const upd = async body => { try { Object.assign(it, await api('/api/meta/' + kind + '/' + it.id, { method: 'PATCH', body })); for (const c of courses.values()) if (kind === 'subjects' && c.subjectId === it.id) c.subject = it.name; renderSide(); } catch (e) { flash(e.message); name.value = it.name; } };
   const name = h('input', { class: 'mname', dir: 'auto', value: it.name, 'aria-label': 'Nom', onchange: e => upd({ name: e.target.value }) });
-  const color = h('input', { class: 'swatch', type: 'color', value: it.color || '#3ee0b4', 'aria-label': 'Couleur', onchange: e => upd({ color: e.target.value }) });
+  const color = h('input', { class: 'swatch', type: 'color', value: it.color || '#7164ef', 'aria-label': 'Couleur', onchange: e => upd({ color: e.target.value }) });
   let del = null;
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
     if (!del) { delBtn.textContent = 'Confirmer'; del = setTimeout(() => { del = null; delBtn.textContent = 'Retirer'; }, 3000); return; }
@@ -832,6 +1058,7 @@ function viewModule(mo) {
   const sj = subjectOf(mo.subjectId), list = modCourses(mo), done = list.filter(c => c.analysis), sy = mo.synth, working = modWorking(mo);
   const concepts = new Set(); done.forEach(c => c.analysis.concepts.forEach(k => concepts.add(norm(k.name))));
   const nCards = done.reduce((n, c) => n + arr(c.cards).length, 0);
+  const modNames = [...new Set(done.flatMap(c => richNames(c.analysis)))];
   const call = async act => {
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id + '/' + act, { method: 'POST' })); prevMod.set(mo.id, mo.status?.stage); renderSide(); renderMain(); } catch (e) { flash(e.message); }
   };
@@ -861,14 +1088,14 @@ function viewModule(mo) {
   const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
   const body = [];
   if (sy) {
-    if (closedFinal) body.push(h('div', { class: 'card' }, h('h2', {}, 'Vue d’ensemble'), h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(sy.at)), h('div', { class: 'summary', dir: 'auto' }, sy.overview)));
+    if (closedFinal) body.push(h('div', { class: 'card' }, h('h2', {}, 'Vue d’ensemble'), h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(sy.at)), h('div', { class: 'summary', dir: 'auto' }, rich(sy.overview, modNames))));
     if (sy.progression.length) body.push(h('div', { class: 'card', id: 'sec-prog' }, h('h2', {}, 'Cours après cours'), h('div', { class: 'prog' }, sy.progression.map((p, i) => {
-      const c = p.id && courses.get(p.id), inner = [h('span', { class: 'pn' }, (c && c.number) || i + 1), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c ? c.title : p.course), h('small', { dir: 'auto' }, p.gist))];
+      const c = p.id && courses.get(p.id), inner = [h('span', { class: 'pn' }, (c && c.number) || i + 1), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c ? c.title : p.course), h('small', { dir: 'auto' }, inline(p.gist, modNames, 2)))];
       return c ? h('button', { class: 'prow', onclick: () => go('#/c/' + c.id + '/resume') }, inner) : h('div', { class: 'prow' }, inner); }))));
-    if (sy.keyPoints.length) body.push(h('div', { class: 'card', id: 'sec-kp' }, h('h2', {}, 'Points essentiels'), h('ul', { class: 'kp', dir: 'auto' }, sy.keyPoints.map(k => h('li', {}, k)))));
-    if (sy.themes.length) body.push(h('div', { class: 'card', id: 'sec-themes' }, h('h2', {}, 'Fils rouges'), h('div', { class: 'themes' }, sy.themes.map(x => h('div', { class: 'theme', dir: 'auto' }, h('b', {}, x.name), h('p', {}, x.text))))));
-    if (sy.retain.length) body.push(h('div', { class: 'card', id: 'sec-retain' }, h('h2', {}, 'À retenir'), h('ul', { class: 'kp', dir: 'auto' }, sy.retain.map(k => h('li', {}, k)))));
-    if (!mo.closed && sy.next) body.push(h('div', { class: 'card', id: 'sec-next' }, h('h2', {}, 'Pour la suite'), h('div', { class: 'summary', dir: 'auto' }, sy.next)));
+    if (sy.keyPoints.length) body.push(h('div', { class: 'card', id: 'sec-kp' }, h('h2', {}, 'Points essentiels'), h('ul', { class: 'kp', dir: 'auto' }, sy.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, modNames, 2)))))));
+    if (sy.themes.length) body.push(h('div', { class: 'card', id: 'sec-themes' }, h('h2', {}, 'Fils rouges'), h('div', { class: 'themes' }, sy.themes.map(x => h('div', { class: 'theme', dir: 'auto' }, h('b', {}, x.name), h('p', {}, inline(x.text, modNames, 3)))))));
+    if (sy.retain.length) body.push(h('div', { class: 'card', id: 'sec-retain' }, h('h2', {}, 'À retenir'), h('ul', { class: 'kp', dir: 'auto' }, sy.retain.map(k => h('li', {}, h('span', {}, inline(k, modNames, 2)))))));
+    if (!mo.closed && sy.next) body.push(h('div', { class: 'card', id: 'sec-next' }, h('h2', {}, 'Pour la suite'), h('div', { class: 'summary', dir: 'auto' }, rich(sy.next, modNames))));
     body.push(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down'), 'Exporter la synthèse (.md)')));
   } else if (!working) {
     body.push(h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore de synthèse'), h('p', {}, list.length ? 'Dès qu’un cours du module est analysé, la synthèse se crée toute seule, puis se met à jour à chaque nouveau cours.' : 'Rattache des cours à ce module (menu « Module » en haut de chaque cours) ou crée-en un ici. La synthèse se créera et se mettra à jour toute seule à chaque cours analysé.')));
@@ -880,7 +1107,7 @@ function viewModule(mo) {
   const hero = h('div', { class: 'card livehero' + (closedFinal ? ' finalcard' : '') },
     h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (working ? ' busy' : '') }), closedFinal ? 'Point final · bilan du module' : mo.closed ? 'Module clôturé' : 'Synthèse vivante'),
       sy ? h('span', { class: 'mute small' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(closedFinal ? mo.closedAt : sy.at)) : null),
-    banner, sy ? h('div', { class: 'summary', dir: 'auto' }, closedFinal ? sy.conclusion : sy.overview) : null, acts);
+    banner, sy ? h('div', { class: 'summary', dir: 'auto' }, rich(closedFinal ? sy.conclusion : sy.overview, modNames)) : null, acts);
   return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, h('div', { class: 'metarow' }, subjSel, mo.closed ? h('span', { class: 'chip ok' }, 'Module clôturé') : null),
     hero, h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
     secnav, h('div', { style: 'height:8px' }), body);
@@ -1028,8 +1255,8 @@ const ankiOf = c => arr(c.cards).map(f => f.q.replace(/[\t\n]+/g, ' ') + '\t' + 
 function tabResume(c) {
   const a = c.analysis;
   return h('div', {}, isBusy(c) ? statusBanner(c) : null,
-    h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, a.summary)),
-    h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, k)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, rich(a.summary, richNames(a)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(a), 2)))))),
     h('div', { class: 'card ccard' }, h('h2', {}, 'Notions du cours'), a.concepts.length ? a.concepts.map(k => h('div', { class: 'concept', dir: 'auto' }, h('b', {}, k.name), k.def ? ' — ' + k.def : '', k.links.length ? h('div', {}, k.links.map(l => h('span', { class: 'tag' }, (l.rel ? l.rel + ' → ' : '→ ') + l.to))) : null)) : h('span', { class: 'mute' }, 'Aucune notion extraite.')),
     h('div', { class: 'row' },
       h('button', { class: 'btn', onclick: () => download(c.title + '.md', mdOf(c), 'text/markdown') }, icon('down'), 'Notes Obsidian (.md)'),
@@ -1074,9 +1301,9 @@ function tabMindmap(c) {
     const root0 = n.d === 0;
     nodes.append(S('g', {}, S('title', {}, n.t),
       S('rect', { x: nx, y: n.y + 2, width: w, height: 28, rx: 14, fill: root0 ? 'url(#g0)' : color, 'fill-opacity': root0 ? 1 : .16, stroke: root0 ? 'none' : color, 'stroke-width': 1.3 }),
-      S('text', { x: nx + 15, y: n.y + 21, style: root0 ? 'fill:#04201a;font-weight:700' : '' }, clip(n.t, 46))));
-  })(root, '#3ee0b4');
-  svg.prepend(S('defs', {}, S('linearGradient', { id: 'g0', x1: 0, x2: 1 }, S('stop', { offset: 0, 'stop-color': '#3ee0b4' }), S('stop', { offset: 1, 'stop-color': '#56b6ff' }))));
+      S('text', { x: nx + 15, y: n.y + 21, style: root0 ? 'fill:#fff;font-weight:700' : '' }, clip(n.t, 46))));
+  })(root, '#7164ef');
+  svg.prepend(S('defs', {}, S('linearGradient', { id: 'g0', x1: 0, x2: 1 }, S('stop', { offset: 0, 'stop-color': '#8064f8' }), S('stop', { offset: 1, 'stop-color': '#b15de2' }))));
   const setZ = z => { zoom = Math.min(2.2, Math.max(.4, z)); svg.setAttribute('width', W * zoom); svg.setAttribute('height', H * zoom); };
   setZ(Math.min(1.6, Math.max(1, 980 / W))); // la carte remplit la largeur disponible
   return h('div', {}, h('div', { class: 'row', style: 'margin-bottom:12px' }, h('button', { class: 'btn sm', onclick: () => setZ(zoom * 1.2) }, 'Zoom +'), h('button', { class: 'btn sm', onclick: () => setZ(zoom / 1.2) }, 'Zoom −'), h('button', { class: 'btn sm', onclick: () => setZ(1) }, 'Taille réelle'), h('span', { class: 'mute small' }, 'Survole un nœud pour lire son texte complet.')), h('div', { class: 'mapbox' }, svg));

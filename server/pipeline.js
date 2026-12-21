@@ -65,7 +65,8 @@ const FUSION = `\nLe contenu ci-dessous réunit la TRANSCRIPTION du cours et des
 const pA = (src, c, fusion) => `Tu es un assistant pédagogique. Voici la transcription brute d'un cours (${ctx(c)}).${fusion ? FUSION : ''} Elle vient de la reconnaissance vocale et peut contenir des erreurs (surtout sur les mots arabes et les noms propres) : corrige-les avec le contexte, sans rien inventer. Écris en français et garde les termes arabes ou techniques d'origine.
 
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, de cette forme :
-{"title":"titre court du cours","summary":"résumé clair en 6 à 10 phrases","keyPoints":["6 à 12 points clés, une phrase chacun"],"flashcards":[{"q":"question précise","a":"réponse courte"}],"quiz":[{"q":"question","choices":["A","B","C","D"],"answer":0,"explain":"pourquoi, en une phrase"}]}
+{"title":"titre court du cours","summary":"résumé en 4 à 6 paragraphes","keyPoints":["6 à 12 points clés, une phrase chacun"],"flashcards":[{"q":"question précise","a":"réponse courte"}],"quiz":[{"q":"question","choices":["A","B","C","D"],"answer":0,"explain":"pourquoi, en une phrase"}]}
+Mise en forme du résumé : 4 à 6 paragraphes de 2 à 4 phrases, séparés par une ligne vide (écris \\n\\n dans la chaîne JSON) ; chaque paragraphe traite une idée et commence par une phrase qui la pose ; mets entre doubles astérisques (**comme ceci**) les mots, notions, noms propres et dates vraiment importants, 3 à 6 par paragraphe, jamais plus. Fais pareil dans les points clés : un ou deux termes essentiels en **gras** par point.
 Contraintes : 12 à 25 flashcards qui couvrent tout le cours (définitions, distinctions, dates, causes, exemples) ; 5 à 8 questions de quiz avec 4 choix, "answer" = index (0 à 3) de la bonne réponse.
 
 COURS :
@@ -96,7 +97,8 @@ const pM = (mo, subjectName, blocks, final) => 'Tu es un assistant pédagogique.
   (final ? 'Le module est CLÔTURÉ : tous les cours ont eu lieu. Rédige un bilan final dans "conclusion" et laisse "next" vide.' : 'Le module est EN COURS : d\'autres cours peuvent encore s\'ajouter. Dis dans "next" ce qui reste à approfondir ou à relier, et laisse "conclusion" vide.') + `
 
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
-{"overview":"synthèse du module en 8 à 14 phrases : fil conducteur, grandes idées, ce qui est acquis","progression":[{"course":"Cours n°1 — titre","gist":"ce que ce cours apporte, en 2 à 3 phrases, et son lien avec le précédent"}],"keyPoints":["10 à 20 points essentiels, cumulés sur tout le module"],"themes":[{"name":"fil rouge","text":"2 à 3 phrases : comment ce thème traverse plusieurs cours"}],"retain":["5 à 8 choses à absolument retenir"],"conclusion":"` + (final ? 'bilan final en 8 à 12 phrases : ce que le module a permis de comprendre, comment les cours s\'enchaînent, l\'essentiel à retenir' : '') + '","next":"' + (final ? '' : '2 à 4 phrases') + `"}
+{"overview":"synthèse du module en 3 à 5 paragraphes séparés par une ligne vide (\\n\\n) : fil conducteur, grandes idées, ce qui est acquis","progression":[{"course":"Cours n°1 — titre","gist":"ce que ce cours apporte, en 2 à 3 phrases, et son lien avec le précédent"}],"keyPoints":["10 à 20 points essentiels, cumulés sur tout le module"],"themes":[{"name":"fil rouge","text":"2 à 3 phrases : comment ce thème traverse plusieurs cours"}],"retain":["5 à 8 choses à absolument retenir"],"conclusion":"` + (final ? 'bilan final en 3 à 4 paragraphes : ce que le module a permis de comprendre, comment les cours s\'enchaînent, l\'essentiel à retenir' : '') + '","next":"' + (final ? '' : '2 à 3 paragraphes courts') + `"}
+Mets entre doubles astérisques (**comme ceci**) les mots et notions essentiels (3 à 6 par paragraphe, 1 à 2 par point ou par phrase courte). Dans "conclusion" et "next", écris aussi en paragraphes séparés par une ligne vide.
 Contraintes : "progression" contient exactement une entrée par cours, dans le même ordre ; 3 à 6 "themes".
 
 COURS DU MODULE :
