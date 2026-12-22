@@ -20,11 +20,27 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 
 ## Utilisation
 
-Nouveau cours → « Onglet ou ordinateur » → choisis l'onglet Zoom/replay et coche **Partager l'audio de l'onglet** (appli Zoom : « Écran entier » + audio du système). À l'arrêt, tout est généré automatiquement.
+Le menu a trois groupes : **Apprendre** (Mes modules, Réviser, Graphe), **Créer** (Enregistrer un cours, Mes enregistrements) et **Gérer** (Organiser, Mon compte).
 
-**Importer un cours déjà enregistré** : dans l'atelier, « Importer un fichier » (ou glisse-le sur la page) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Une version compressée du son est gardée sur ton serveur ; la vidéo et le fichier d'origine restent sur ton PC.
+**Enregistrer un cours** suit quatre étapes :
+
+1. **Préparation** : choisis un module existant ou crées-en un. Le numéro suivant et le professeur habituel sont déjà remplis. Choisis ensuite la source : Zoom, micro, fichier ou notes.
+2. **Écoute** : pour Zoom ou un replay dans un onglet, coche **Partager l'audio de l'onglet** ; pour l'appli Zoom, choisis « Écran entier » et l'audio du système.
+3. **Transcription** : le texte apparaît au fil du cours.
+4. **Analyse** : à l'arrêt, le résumé, les fiches, la mindmap et le quiz sont générés automatiquement.
+
+**Importer un cours déjà enregistré** : « Enregistrer un cours », puis « Fichier audio ou vidéo » (ou glisse-le dans l'atelier d'un cours) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Une version compressée du son est gardée sur ton serveur ; la vidéo et le fichier d'origine restent sur ton PC.
 
 **Régler l'affichage** : le contenu occupe toute la largeur de la fenêtre. Glisse la barre entre le cours et le panneau du module, ou le bord droit du menu, pour changer leur largeur ; un double-clic rétablit la taille d'origine. Le réglage est gardé dans ton navigateur.
+
+## Mon compte
+
+- **Créer le compte** : entre avec `APP_PASSWORD`, ouvre « Mon compte », puis choisis ton nom, ton e-mail et un mot de passe. Ensuite, `APP_PASSWORD` ne permet plus d'entrer.
+- **Changer le mot de passe** déconnecte tes autres appareils.
+- **Mot de passe oublié** : change `APP_PASSWORD`, redéploie, puis entre avec sa nouvelle valeur. Le compte attend alors un nouveau mot de passe ; tes cours ne bougent pas.
+- **Connexion à Claude** : « Tester la connexion » vérifie que Claude répond. Le jeton reste dans la variable `CLAUDE_CODE_OAUTH_TOKEN` du serveur : pour le changer, lance `claude setup-token` sur ton PC, remplace la variable et redéploie.
+
+**Choix technique** : un seul compte (`server/account.js`, fichier `/data/account.json`, mot de passe haché avec scrypt), sans invitations, car l'appli n'a qu'un utilisateur. Le jeton Claude n'est jamais saisi dans l'appli : Anthropic interdit de collecter les jetons d'abonnement d'autres personnes.
 
 ## Enregistrements audio
 
