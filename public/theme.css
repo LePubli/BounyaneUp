@@ -387,3 +387,15 @@ aside#side .grow { flex: 1; min-height: 8px; }
   .cv .title-in { font-size: 26px; line-height: 1.2; }
   .cv .head .row { width: 100%; justify-content: flex-start; }
 }
+
+/* enregistrements : réécoute par passage et page « Mes enregistrements » */
+.listen audio, .reccard audio { width: 100%; display: block; }
+.passages { max-height: 460px; overflow: auto; margin-top: 12px; }
+.passage { display: grid; grid-template-columns: 96px 1fr; gap: 12px; align-items: start; padding: 8px 6px; border-radius: 12px; }
+.passage p { margin: 4px 0; }
+.passage.on { background: color-mix(in srgb, var(--acc) 9%, var(--panel)); }
+.reccard { display: grid; gap: 10px; }
+.reccard p { margin: 0; }
+.rectitle { flex: 1; min-width: 0; font-weight: 700; color: var(--ink); text-decoration: none; }
+.rectitle:hover { color: var(--acc); }
+.reccard a.btn { text-decoration: none; }

@@ -4,7 +4,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, extractNote, summarizeModule, ClaudeError } = require('./pipeline');
+const { analyze, extractNote, summarizeModule, plain, ClaudeError } = require('./pipeline');
+const createAudio = require('./audio');
 
 const PORT = +process.env.PORT || 8000;
 const DATA = process.env.DATA_DIR || '/data';
@@ -85,7 +86,7 @@ function applyLinks(c, b) {
   if ((c.moduleId || '') !== prevMod && c.analysis) { touchModule(prevMod); touchModule(c.moduleId); }
 }
 const words = t => (t || '').trim() ? t.trim().split(/\s+/).length : 0;
-const light = c => { const { transcript, notes, ...rest } = c; return { ...rest, words: words(transcript), notes: (notes || []).map(({ text, ...n }) => ({ ...n, chars: (text || '').length })) }; };
+const light = c => { const { transcript, notes, ...rest } = c; return { ...rest, words: words(plain(transcript)), notes: (notes || []).map(({ text, ...n }) => ({ ...n, chars: (text || '').length })) }; };
 const noteFile = (c, n) => path.join(NOTES_DIR, c.id, n.id + '.' + n.ext);
 const FILE_TYPES = { pdf: ['application/pdf', 'pdf'], jpg: ['image/jpeg', 'jpg'], png: ['image/png', 'png'], webp: ['image/webp', 'webp'] };
 function sniff(b) {
@@ -227,6 +228,8 @@ function serveStatic(req, res, pathname) {
   });
 }
 
+const audio = createAudio({ dataDir: DATA, courses, persist, send, readBody, readRaw });
+
 /* ------------------------------ recherche ------------------------------ */
 const fold = s => Array.from(String(s == null ? '' : s), ch => { const x = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(); return x.length === ch.length ? x : ch; }).join('');
 function snip(text, f, terms) {
@@ -253,7 +256,7 @@ function search(q) {
     }
     (c.cards || []).forEach(k => hit(k.q + ' — ' + k.a, 4, base('card', 'fiches')));
     (c.notes || []).forEach(n => hit(n.text, 3, { ...base('note', 'notes'), note: n.name }));
-    hit(c.transcript, 2, base('transcript', 'atelier'));
+    hit(plain(c.transcript), 2, base('transcript', 'atelier'));
   }
   for (const mo of meta.modules) {
     const sy = mo.synth, sj = meta.subjects.find(x => x.id === mo.subjectId);
@@ -426,23 +429,24 @@ async function api(req, res, url) {
     }
     return send(res, 405, { error: 'Méthode non permise' });
   }
+  if (await audio.handle(req, res, url, p)) return;
   const mm = p.match(/^\/api\/courses\/([a-f0-9]{12})(?:\/(analyze|cards\/(\d+)\/review))?$/);
   if (!mm) return send(res, 404, { error: 'Introuvable' });
   const c = courses.get(mm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
 
   if (!mm[2]) {
     if (m === 'GET') return send(res, 200, c);
-    if (m === 'DELETE') { courses.delete(c.id); fs.rmSync(path.join(NOTES_DIR, c.id), { recursive: true, force: true }); try { fs.unlinkSync(path.join(COURSES_DIR, c.id + '.json')); } catch {} if (c.moduleId && c.analysis) touchModule(c.moduleId); return send(res, 200, { ok: true }); }
+    if (m === 'DELETE') { courses.delete(c.id); audio.removeAll(c); fs.rmSync(path.join(NOTES_DIR, c.id), { recursive: true, force: true }); try { fs.unlinkSync(path.join(COURSES_DIR, c.id + '.json')); } catch {} if (c.moduleId && c.analysis) touchModule(c.moduleId); return send(res, 200, { ok: true }); }
     if (m === 'PATCH') {
       const b = await readBody(req);
       if (typeof b.title === 'string') { c.title = b.title.trim().slice(0, 120) || 'Sans titre'; c.autoTitle = false; }
       applyLinks(c, b);
-      if (typeof b.transcript === 'string') c.transcript = b.transcript;
+      if (typeof b.transcript === 'string') { c.transcript = b.transcript; audio.setProgress(c, b.progress); }
       persist(c); return send(res, 200, { ok: true, updated: c.updated });
     }
   }
   if (mm[2] === 'analyze' && m === 'POST') {
-    if ((c.transcript || '').trim().length < 80 && !(c.notes || []).length) return send(res, 400, { error: 'Ajoute une transcription (au moins quelques phrases) ou des notes (PDF, photos) pour lancer l’analyse.' });
+    if (plain(c.transcript).trim().length < 80 && !(c.notes || []).length) return send(res, 400, { error: 'Ajoute une transcription (au moins quelques phrases) ou des notes (PDF, photos) pour lancer l’analyse.' });
     enqueue(c.id); return send(res, 202, { ok: true });
   }
   if (mm[3] !== undefined && m === 'POST') {

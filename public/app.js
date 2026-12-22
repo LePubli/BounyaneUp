@@ -1,4 +1,6 @@
 /* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
+import { AudioSaver, readSlice } from './recorder.js';
+import { stamp, parsePassages, addPassage, plain } from './passages.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
@@ -43,6 +45,7 @@ const ICONS = {
   chev: '<path d="M9 6l6 6-6 6"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   logo: '<path d="M4 14c2.5-7 5-7 6 0s3.5 7 6-1.5c.8-2.5 2-3.5 4-3.5" />'
 };
@@ -60,8 +63,7 @@ const norm = s => str(s).toLowerCase().normalize('NFD').replace(/[̀-ًͯ-ٰٟ]/
 const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
 const fmtDate = t => new Date(t).toLocaleDateString('fr-FR');
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const mmss = s => { s = Math.max(0, Math.floor(s)); const hh = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), ss = s % 60; return (hh ? hh + ':' + String(m).padStart(2, '0') : m) + ':' + String(ss).padStart(2, '0'); };
-const countWords = t => str(t) ? t.trim().split(/\s+/).length : 0;
+const countWords = t => { const p = plain(t).trim(); return p ? p.split(/\s+/).length : 0; };
 let toastT;
 function flash(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 5200); }
 function download(name, text, mime = 'text/plain') {
@@ -147,6 +149,7 @@ async function api(path, opt = {}) {
 const courses = new Map();      // id -> cours (sans transcription)
 const tx = new Map();           // id -> transcription complète
 const dirty = new Set();
+const progress = new Map();     // id du cours -> { enregistrement: secondes transcrites }, envoyé avec le texte
 let route = { name: 'home' }, tab = 'atelier';
 let quiz = null, rv = null, gsel = null, showCourseNodes = true;
 const prevStage = new Map();
@@ -175,6 +178,7 @@ function parseHash() {
   else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
   else if (p[0] === 'review') route = { name: 'review' };
   else if (p[0] === 'manage') route = { name: 'manage' };
+  else if (p[0] === 'recordings') route = { name: 'recordings' };
   else if (p[0] === 'courses') route = { name: 'courses' };
   else if (p[0] === 'search') route = { name: 'search', q: (() => { try { return decodeURIComponent(p.slice(1).join('/')); } catch { return p.slice(1).join('/'); } })() };
   else route = { name: 'home' };
@@ -188,6 +192,7 @@ async function onRoute() {
   }
   if (route.name === 'module' && !moduleOf(route.id)) return go('#/');
   if (route.name === 'review') startReview(null);
+  if (route.name === 'recordings') await refreshList().catch(() => {});
   if (route.name === 'search') { sr.q = route.q || ''; sr.filter = ''; sr.data = null; sr.busy = sr.q.trim().length >= 2; render(); if (sr.busy) { const q = sr.q, d = await fetchSearch(q); if (route.name === 'search' && sr.q === q) { sr.data = d; sr.busy = false; } } }
   render();
 }
@@ -271,7 +276,7 @@ function updateModelUI() {
 }
 
 /* ============================== capture audio ============================== */
-const rec = { active: false, stopping: false, courseId: null, kind: null, t0: 0, stream: null, ctx: null, node: null, analyser: null, chunks: [], len: 0, queue: [], busy: false, pendingSec: 0, level: 0, wake: null, unlock: null, saver: null, failed: 0 };
+const rec = { active: false, stopping: false, courseId: null, kind: null, t0: 0, stream: null, ctx: null, node: null, analyser: null, chunks: [], len: 0, queue: [], busy: false, pendingSec: 0, level: 0, wake: null, unlock: null, saver: null, audio: null, audioErr: '', pos: 0, gap: false };
 const HALLU = /^(sous[- ]?titr\w*.*|merci d'avoir (regard|écout)\w*.*|abonnez[- ]vous.*|amara\.org.*|(sous[- ]titres?|subtitles?) (par|by).*|à bientôt.*|\*[^*]*\*|\[[^\]]*\]|\([^)]*\)|♪.*|\.+|…+)$/i;
 function cleanText(t) {
   t = str(t).replace(/\s+/g, ' ');
@@ -289,13 +294,16 @@ async function startListening(kind) {
   const at = stream.getAudioTracks()[0];
   if (!at) { stream.getTracks().forEach(t => t.stop()); flash('Aucun son partagé. Recommence en cochant « Partager l’audio de l’onglet » (ou du système).'); return; }
   try {
+    // la capture démarre même si le son ne peut pas être sauvegardé : l'interface le signale
+    let audio = null, audioErr = '';
+    try { audio = await AudioSaver.open(c.id, kind); } catch (e) { audioErr = e.message; flash('Audio non sauvegardé : ' + e.message + '. La transcription continue.'); }
     const ctx = new AudioContext({ sampleRate: SR }); await ctx.resume();
     await ctx.audioWorklet.addModule('/pcm-worklet.js');
     const src = ctx.createMediaStreamSource(new MediaStream([at]));
     const node = new AudioWorkletNode(ctx, 'pcm'), analyser = ctx.createAnalyser(); analyser.fftSize = 256; analyser.smoothingTimeConstant = .75;
     src.connect(analyser); src.connect(node);
-    node.port.onmessage = e => { rec.chunks.push(e.data); rec.len += e.data.length; drain(false); };
-    Object.assign(rec, { active: true, stopping: false, courseId: c.id, kind, t0: Date.now(), stream, ctx, node, analyser, chunks: [], len: 0, queue: [], pendingSec: 0, failed: 0 });
+    node.port.onmessage = e => { rec.audio?.push(e.data); rec.chunks.push(e.data); rec.len += e.data.length; drain(false); };
+    Object.assign(rec, { active: true, stopping: false, courseId: c.id, kind, t0: Date.now(), stream, ctx, node, analyser, chunks: [], len: 0, queue: [], pendingSec: 0, audio, audioErr, pos: 0, gap: false });
   } catch (e) { stream.getTracks().forEach(t => t.stop()); flash('Audio impossible à initialiser : ' + e.message); return; }
   stream.getTracks().forEach(t => t.addEventListener('ended', () => stopListening()));
   if (!tx.has(c.id)) tx.set(c.id, '');
@@ -306,48 +314,70 @@ async function startListening(kind) {
   render(); tickUI();
 }
 function flatten() { const out = new Float32Array(rec.len); let o = 0; for (const c of rec.chunks) { out.set(c, o); o += c.length; } return out; }
+// Où couper : au moment le plus silencieux entre 16 s et 28 s, pour ne pas trancher un mot.
+function quietCut(pcm) {
+  const hi = Math.min(pcm.length, 28 * SR), fr = 1600; let best = hi, bestE = Infinity;
+  for (let s = 16 * SR; s + fr <= hi; s += fr) { let e = 0; for (let k = s; k < s + fr; k++) e += pcm[k] * pcm[k]; if (e < bestE) { bestE = e; best = s + fr; } }
+  return best;
+}
+function isSilent(pcm) { let e = 0; for (let i = 0; i < pcm.length; i += 8) e += pcm[i] * pcm[i]; return Math.sqrt(e / (pcm.length / 8)) < 0.003; }
 function drain(force) {
   for (;;) {
     if (rec.len < SR * .8) { if (force) { rec.chunks = []; rec.len = 0; } return; }
     if (!force && rec.len < 22 * SR) return;
-    const flat = flatten(); let cut = flat.length;
-    if (flat.length >= 22 * SR) { // coupe au moment le plus silencieux entre 16 s et 28 s
-      const lo = 16 * SR, hi = Math.min(flat.length, 28 * SR), fr = 1600; let best = hi, bestE = Infinity;
-      for (let s = lo; s + fr <= hi; s += fr) { let e = 0; for (let k = s; k < s + fr; k++) e += flat[k] * flat[k]; if (e < bestE) { bestE = e; best = s + fr; } }
-      cut = best;
-    }
+    const flat = flatten(), cut = flat.length >= 22 * SR ? quietCut(flat) : flat.length;
     submit(flat.slice(0, cut));
     const rest = flat.slice(cut); rec.chunks = rest.length ? [rest] : []; rec.len = rest.length;
   }
 }
 function submit(pcm) {
-  let e = 0; for (let i = 0; i < pcm.length; i += 8) e += pcm[i] * pcm[i]; const rms = Math.sqrt(e / (pcm.length / 8));
-  if (rms < 0.003) return; // silence : rien à transcrire
-  rec.queue.push({ pcm, dur: pcm.length / SR }); rec.pendingSec += pcm.length / SR; pumpAsr();
+  const from = rec.pos / SR; rec.pos += pcm.length;
+  if (rec.gap) return; // Whisper est tombé : le son est sauvegardé, la suite se fera avec « Reprendre »
+  const dur = pcm.length / SR;
+  rec.queue.push({ pcm: isSilent(pcm) ? null : pcm, from, dur }); rec.pendingSec += dur; pumpAsr();
 }
 async function pumpAsr() {
   if (rec.busy) return; rec.busy = true;
   try {
     while (rec.queue.length) {
-      try { await ensureModel(); } catch (e) { rec.queue = []; rec.pendingSec = 0; flash('Whisper ne démarre pas : ' + e.message); break; }
+      try { await ensureModel(); } catch (e) { rec.queue = []; rec.pendingSec = 0; rec.gap = !!rec.audio; flash('Whisper ne démarre pas : ' + e.message); break; }
       const j = rec.queue.shift();
-      try { addText(await runAsr(j.pcm)); } catch (e) { rec.failed++; console.error(e); }
+      await transcribePiece(rec.courseId, rec.audio, j.from, j.dur, j.pcm);
       rec.pendingSec = Math.max(0, rec.pendingSec - j.dur);
     }
   } finally { rec.busy = false; }
 }
-function addText(raw) { addTextFor(rec.courseId, raw); }
-function addTextFor(id, raw) {
-  const t = cleanText(raw); if (!t || !id) return;
-  const old = tx.get(id) || '';
-  if (old.trim().endsWith(t)) return;
-  tx.set(id, old ? old.replace(/\s+$/, '') + '\n\n' + t : t); dirty.add(id);
+// Transcrit un morceau et note l'avancement. « audio » (id, base) est absent si le son n'est pas sauvegardé : pas de repère de temps.
+async function transcribePiece(id, audio, from, dur, pcm) {
+  if (pcm) {
+    let text;
+    for (let i = 0; i < 2 && text === undefined; i++) try { text = cleanText(await runAsr(pcm.slice())); } catch (e) { console.error(e); }
+    if (text === undefined) text = '(passage non transcrit' + (audio ? ' : réécoute-le' : '') + ')';
+    if (text) addText(id, audio ? audio.base + from : null, text);
+  }
+  if (audio) { progress.set(id, { ...progress.get(id), [audio.id]: from + dur }); dirty.add(id); }
+}
+function addText(id, t, text) {
+  tx.set(id, addPassage(tx.get(id), t, text)); dirty.add(id);
   const c = courses.get(id); if (c) c.words = countWords(tx.get(id));
-  const ta = $('#tr'); if (ta && route.id === id && document.activeElement !== ta) { ta.value = tx.get(id); ta.scrollTop = ta.scrollHeight; }
+  const ta = $('#tr');
+  if (ta && route.id === id) {
+    const focus = document.activeElement === ta, a = ta.selectionStart, b = ta.selectionEnd, y = ta.scrollTop;
+    ta.value = tx.get(id); if (focus) { ta.setSelectionRange(a, b); ta.scrollTop = y; } else ta.scrollTop = ta.scrollHeight;
+  }
   updateCount();
 }
-async function saveAll() {
-  for (const id of [...dirty]) { dirty.delete(id); try { await api('/api/courses/' + id, { method: 'PATCH', body: { transcript: tx.get(id) } }); } catch { dirty.add(id); } }
+// Un seul envoi à la fois : le texte et l'avancement arrivent toujours dans l'ordre.
+let saving = Promise.resolve();
+function saveAll() {
+  saving = saving.then(async () => {
+    for (const id of [...dirty]) {
+      if (!tx.has(id)) { dirty.delete(id); continue; }
+      dirty.delete(id);
+      try { await api('/api/courses/' + id, { method: 'PATCH', body: { transcript: tx.get(id), progress: progress.get(id) } }); } catch (e) { if (e.status !== 404) dirty.add(id); }
+    }
+  });
+  return saving;
 }
 async function stopListening() {
   if (!rec.active || rec.stopping) return;
@@ -355,13 +385,17 @@ async function stopListening() {
   rec.stream.getTracks().forEach(t => t.stop());
   await sleep(250);
   try { rec.node.disconnect(); } catch {}
+  const saved = rec.audio ? rec.audio.finish() : null;
   drain(true);
   while (rec.queue.length || rec.busy) { await sleep(300); if (!rec.busy && rec.queue.length) pumpAsr(); }
+  const audioOk = await saved, gap = rec.gap;
+  if (rec.audio && !audioOk) flash('Audio incomplet : ' + rec.audio.error);
   clearInterval(rec.saver); try { rec.unlock?.(); } catch {} try { rec.wake?.release(); } catch {}
   try { await rec.ctx.close(); } catch {}
-  rec.active = false; rec.stopping = false; rec.stream = null; dirty.add(id);
-  await saveAll(); render();
-  if (countWords(tx.get(id)) >= 15) await runAnalyze(id, true);
+  rec.active = false; rec.stopping = false; rec.stream = null; rec.audio = null; dirty.add(id);
+  await saveAll(); await refreshList().catch(() => {}); render();
+  if (gap) flash('Le son est sauvegardé, mais la transcription est incomplète : clique sur « Reprendre ».');
+  else if (countWords(tx.get(id)) >= 15) await runAnalyze(id, true);
   else flash('Pas assez de texte capté pour lancer l’analyse.');
 }
 async function runAnalyze(id, auto) {
@@ -375,8 +409,14 @@ function updateCount() {
 // animation temps réel : minuteur, onde, niveau sonore
 function tickUI() {
   if (!rec.active) return;
-  const tm = $('#timer'); if (tm) tm.textContent = mmss((Date.now() - rec.t0) / 1000);
+  const tm = $('#timer'); if (tm) tm.textContent = stamp((Date.now() - rec.t0) / 1000);
   const lag = $('#lagchip'); if (lag) { lag.textContent = rec.pendingSec > 3 ? 'Retard de transcription : ' + Math.round(rec.pendingSec) + ' s' : 'Transcription à jour'; lag.className = 'chip' + (rec.pendingSec > 40 ? ' warn' : ' ok'); }
+  const ac = $('#audchip');
+  if (ac) {
+    const a = rec.audio, bad = !a || a.error;
+    ac.textContent = bad ? 'Audio non sauvegardé' : a.stalled ? clip(a.stalled, 90) + ' · ' + Math.round(a.waiting) + ' s d’audio en attente' : 'Audio sauvegardé';
+    ac.title = bad ? (a ? a.error : rec.audioErr) : ''; ac.className = 'chip' + (bad || a.stalled ? ' warn' : ' ok');
+  }
   const cv = $('#wave');
   if (cv && rec.analyser) {
     const a = rec.analyser, f = new Uint8Array(a.frequencyBinCount); a.getByteFrequencyData(f);
@@ -467,6 +507,7 @@ function openMore() {
   const opt = (ic, title, sub, fn) => h('button', { class: 'sheetopt', onclick: () => { closeSheet(); fn(); } }, h('span', { class: 'ic' }, icon(ic, 24)), h('span', {}, h('b', {}, title), sub ? h('small', {}, sub) : null));
   sh.replaceChildren(h('div', { class: 'sheetbg', onclick: closeSheet }), h('div', { class: 'sheetbox' }, h('div', { class: 'grab' }), h('h3', {}, 'Plus'),
     opt('graph', 'Graphe de connaissances', 'Les notions reliées entre tes cours', () => go('#/graph')),
+    opt('mic', 'Mes enregistrements', 'Réécouter, télécharger ou supprimer le son', () => go('#/recordings')),
     opt('folder', 'Organiser', 'Matières, modules, professeurs, élèves', () => go('#/manage')),
     hasApk ? opt('down', 'App Android', 'Télécharger l’application', () => { location.href = '/downloads/cours-studio.apk'; }) : null,
     opt('logout', 'Quitter', 'Se déconnecter de cet appareil', async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); }),
@@ -481,7 +522,7 @@ function renderBottom() {
     b('Cours', 'list', ['courses', 'course', 'module'].includes(route.name), () => go('#/courses')),
     h('button', { class: 'bn plus', 'aria-label': 'Nouveau cours', onclick: openSheet }, icon('plus', 26)),
     b('Réviser', 'cards', route.name === 'review', () => go('#/review'), due || null),
-    b('Plus', 'dots', ['graph', 'manage', 'search'].includes(route.name), openMore));
+    b('Plus', 'dots', ['graph', 'recordings', 'manage', 'search'].includes(route.name), openMore));
 }
 
 /* ============================== rendu : coque ============================== */
@@ -515,7 +556,7 @@ function paintNav() {
   const box = $('#navbox'); if (!box) return; const due = dueList().length;
   const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
   put(box, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/courses', 'list', 'Cours', ['courses', 'course', 'module'].includes(route.name)), nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null),
-    nb('#/graph', 'graph', 'Graphe', route.name === 'graph'), nb('#/manage', 'folder', 'Organiser', route.name === 'manage'));
+    nb('#/graph', 'graph', 'Graphe', route.name === 'graph'), nb('#/recordings', 'mic', 'Mes enregistrements', route.name === 'recordings'), nb('#/manage', 'folder', 'Organiser', route.name === 'manage'));
 }
 function paintFoot() {
   const box = $('#footbox'); if (!box) return; const nm = meName();
@@ -535,6 +576,7 @@ function renderMain() {
   let body;
   if (route.name === 'graph') body = viewGraph();
   else if (route.name === 'review') body = viewReview();
+  else if (route.name === 'recordings') body = viewRecordings();
   else if (route.name === 'manage') body = viewManage();
   else if (route.name === 'module') body = viewModule(moduleOf(route.id));
   else if (route.name === 'search') body = viewSearch();
@@ -717,7 +759,7 @@ function paintTop() {
     a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1) + ' · votre espace d’apprentissage';
   } else if (route.name === 'course') { const c = cur(); a = c ? (c.subject || 'Cours') : 'Cours'; b = (c && [moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : ''].filter(Boolean).join(' · ')) || 'Fiche du cours'; }
   else if (route.name === 'module') { a = 'Module'; b = (moduleOf(route.id) || {}).name || ''; }
-  else { a = { courses: 'Cours', review: 'Révision espacée', graph: 'Graphe de connaissances', manage: 'Organiser', search: 'Recherche' }[route.name] || ''; b = { courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
+  else { a = { courses: 'Cours', review: 'Révision espacée', graph: 'Graphe de connaissances', recordings: 'Mes enregistrements', manage: 'Organiser', search: 'Recherche' }[route.name] || ''; b = { courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', recordings: 'Le son de tes cours, en privé sur ton serveur', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
   put(t, h('b', {}, a), h('small', {}, b));
   const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
 }
@@ -1185,20 +1227,20 @@ function viewAtelier(c) {
   const mine = rec.active && rec.courseId === c.id, other = rec.active && !mine;
   let hero;
   if (imp && imp.id === c.id) {
-    hero = h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Import en cours'), h('h2', { dir: 'auto' }, imp.name),
+    hero = h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, imp.title || 'Import en cours'), h('h2', { dir: 'auto' }, imp.name),
       h('div', { class: 'impnum' }, h('b', { id: 'imppct' }, Math.round(imp.pct * 100) + ' %'), h('span', { id: 'impeta', class: 'mute' }, imp.phase)),
       h('div', { class: 'bar big' }, h('i', { id: 'impbar', style: 'width:' + Math.round(imp.pct * 100) + '%' })),
-      h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: () => { imp.cancel = true; } }, 'Annuler'), h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'mute small' }, 'Tu peux changer de page, l’import continue tant que cet onglet reste ouvert.')),
+      h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: () => { imp.cancel = true; } }, imp.title ? 'Mettre en pause' : 'Annuler'), h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'mute small' }, 'Tu peux changer de page, la transcription continue tant que cet onglet reste ouvert.')),
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })));
   } else if (mine) {
     hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'live' },
       h('button', { class: 'orb', 'aria-label': 'Terminer', onclick: stopListening, disabled: rec.stopping }, icon('stop')),
-      h('div', {}, h('div', { class: 'eyebrow' }, rec.stopping ? 'Finalisation…' : 'Écoute en cours · ' + (rec.kind === 'tab' ? 'son partagé' : 'micro')), h('div', { class: 'timer', id: 'timer' }, mmss((Date.now() - rec.t0) / 1000)),
+      h('div', {}, h('div', { class: 'eyebrow' }, rec.stopping ? 'Finalisation…' : 'Écoute en cours · ' + (rec.kind === 'tab' ? 'son partagé' : 'micro')), h('div', { class: 'timer', id: 'timer' }, stamp((Date.now() - rec.t0) / 1000)),
         h('canvas', { class: 'wave', id: 'wave' }),
-        h('div', { class: 'chips' }, h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'chip ok', id: 'lagchip' }, 'Transcription à jour'))),
+        h('div', { class: 'chips' }, h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'chip ok', id: 'lagchip' }, 'Transcription à jour'), h('span', { class: 'chip', id: 'audchip' }))),
       h('button', { class: 'btn pri', onclick: stopListening, disabled: rec.stopping }, icon('spark'), 'Terminer et analyser')),
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })),
-      h('p', { class: 'mute small', style: 'margin:14px 0 0' }, 'Profite du cours : tu peux changer d’onglet, mais garde cette page ouverte. Le texte apparaît ci-dessous et se sauvegarde tout seul.'));
+      h('p', { class: 'mute small', style: 'margin:14px 0 0' }, rec.stopping ? 'Je termine la transcription. Si c’est long, tu peux fermer la page dès que « Audio sauvegardé » s’affiche et cliquer sur « Reprendre » plus tard.' : 'Profite du cours : tu peux changer d’onglet, mais garde cette page ouverte. Le son part sur ton serveur toutes les 5 secondes. Le texte apparaît ci-dessous et se sauvegarde tout seul.'));
   } else {
     const g = asr.gpu;
     const sel = h('select', { class: 'sel', 'aria-label': 'Modèle de transcription', onchange: e => { modelKey = e.target.value; localStorage.setItem('cs-model', modelKey); asr.state = asr.model === modelKey ? asr.state : 'idle'; updateModelUI(); } },
@@ -1221,13 +1263,62 @@ function viewAtelier(c) {
   }
   const ta = h('textarea', { id: 'tr', class: 'transcript', dir: 'auto', placeholder: 'La transcription apparaît ici en direct. Tu peux aussi coller un texte, ou corriger à la main.', oninput: e => { tx.set(c.id, e.target.value); c.words = countWords(e.target.value); dirty.add(c.id); patchTranscriptSoon(c.id); updateCount(); } });
   ta.value = tx.get(c.id) || '';
-  return h('div', {}, hero, stepper(c), statusBanner(c),
-    h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'), h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), ta,
+  const busy = mine || (imp && imp.id === c.id), canListen = !busy && savedRecs(c).length && parsePassages(tx.get(c.id)).some(p => p.t != null);
+  const reading = canListen && listenFor === c.id;
+  return h('div', {}, hero, stepper(c), statusBanner(c), busy ? null : savedRecs(c).filter(isPartial).map(r => resumeBanner(c, r)),
+    h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'),
+        canListen ? h('button', { class: 'btn sm', onclick: () => { listenFor = reading ? '' : c.id; renderMain(); } }, icon(reading ? 'book' : 'play', 15), reading ? 'Modifier le texte' : 'Réécouter') : null,
+        h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), reading ? listenView(c) : ta,
       h('div', { class: 'row', style: 'margin-top:14px' },
-        h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || (rec.active && rec.courseId === c.id), onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
+        h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || busy, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
         h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'))));
 }
 let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }
+
+/* ---------- enregistrements sauvegardés ---------- */
+let listenFor = '';                        // cours affiché en mode « Réécouter »
+const REC_KIND = { tab: 'Son partagé', mic: 'Micro', import: 'Fichier importé' };
+const savedRecs = c => arr(c.recordings).filter(r => !r.deleted && r.dur > 0);
+const isLive = r => !r.done && Date.now() - r.last < 45000;   // en cours d'enregistrement, ici ou sur un autre appareil
+const isPartial = r => r.dur - r.tr > 2;
+const recUrl = (c, r) => '/api/courses/' + c.id + '/audio/' + r.id;
+function resumeBanner(c, r) {
+  if (isLive(r)) return h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Un enregistrement de ce cours est en cours dans un autre onglet ou sur un autre appareil, ou vient d’être coupé. Tu pourras reprendre dans une minute.'), h('button', { class: 'btn sm', onclick: () => refreshList().then(render).catch(e => flash(e.message)) }, 'Actualiser'));
+  return h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Transcription incomplète : ' + stamp(r.tr) + ' sur ' + stamp(r.dur) + '. Le son est sauvegardé.'), h('button', { class: 'btn sm pri', disabled: rec.active || !!imp, onclick: () => resumeRec(c, r) }, 'Reprendre'));
+}
+function listenView(c) {
+  const player = h('audio', { controls: true, preload: 'none' }), recs = savedRecs(c);
+  const rows = parsePassages(tx.get(c.id)).map(p => {
+    const r = p.t != null && recs.find(x => p.t >= x.base && p.t < x.base + x.dur);
+    const btn = r ? h('button', { class: 'btn sm', 'aria-label': 'Réécouter à ' + stamp(p.t), onclick: () => {
+      const at = p.t - r.base, seek = () => { player.currentTime = at; };
+      if (player.dataset.rec !== r.id) { player.dataset.rec = r.id; player.src = recUrl(c, r); player.addEventListener('loadedmetadata', seek, { once: true }); player.load(); } else seek();
+      player.play().catch(e => { if (e.name !== 'AbortError') flash('Lecture impossible : ' + e.message); });
+      rows.forEach(x => x.classList.toggle('on', x === row));
+    } }, icon('play', 13), stamp(p.t)) : h('span', { class: 'mute small' }, p.t != null ? stamp(p.t) : '');
+    const row = h('div', { class: 'passage' }, btn, h('p', { dir: 'auto' }, p.text));
+    return row;
+  });
+  return h('div', { class: 'listen' }, player, h('div', { class: 'passages' }, rows));
+}
+function viewRecordings() {
+  const all = sorted().flatMap(c => savedRecs(c).map(r => ({ c, r }))).sort((a, b) => b.r.created - a.r.created);
+  if (!all.length) return h('div', { class: 'card empty' }, h('h2', {}, 'Aucun enregistrement'), h('p', {}, 'Le son de tes prochains cours sera gardé ici, en privé sur ton serveur.'), h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Nouveau cours'));
+  return h('div', {}, h('p', { class: 'mute' }, all.length + (all.length > 1 ? ' enregistrements · ' : ' enregistrement · ') + fmtSize(all.reduce((n, x) => n + x.r.size, 0)) + ' sur ton serveur'), all.map(({ c, r }) => {
+    const live = isLive(r); let armed = null;
+    const del = h('button', { class: 'btn sm ghost danger', disabled: live, onclick: async () => {
+      if (!armed) { del.textContent = 'Confirmer la suppression'; armed = setTimeout(() => { armed = null; del.textContent = 'Supprimer le son'; }, 3000); return; }
+      clearTimeout(armed);
+      try { await api(recUrl(c, r), { method: 'DELETE' }); await refreshList(); renderMain(); flash('Son supprimé. Le texte du cours est conservé.'); } catch (e) { flash(e.message); }
+    } }, 'Supprimer le son');
+    return h('div', { class: 'card reccard' },
+      h('div', { class: 'row' }, h('a', { class: 'rectitle', href: '#/c/' + c.id + '/atelier', dir: 'auto' }, c.title), h('span', { class: 'chip' + (live || isPartial(r) ? ' warn' : ' ok') }, live ? 'En cours' : isPartial(r) ? 'Transcrit jusqu’à ' + stamp(r.tr) : 'Transcrit')),
+      h('p', { class: 'mute small', dir: 'auto' }, [placeLabel(c), REC_KIND[r.kind], r.name, new Date(r.created).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }), stamp(r.dur), fmtSize(r.size)].filter(Boolean).join(' · ')),
+      h('audio', { controls: true, preload: 'none', src: recUrl(c, r) }),
+      h('div', { class: 'row' }, !live && isPartial(r) ? h('button', { class: 'btn sm pri', disabled: rec.active || !!imp, onclick: () => resumeRec(c, r) }, 'Reprendre la transcription') : null,
+        h('a', { class: 'btn sm', href: recUrl(c, r) + '?dl=1' }, icon('down', 15), 'Télécharger'), del));
+  }));
+}
 
 /* ---------- import de fichiers audio / vidéo ---------- */
 let imp = null;
@@ -1248,23 +1339,47 @@ async function importAudio(file) {
     const ab = await ctx.decodeAudioData(await file.arrayBuffer()); ctx.close();
     pcm = toMono(ab);
   } catch (e) { imp = null; render(); flash('Impossible de lire ce fichier : ' + (e.message || 'format non pris en charge') + '. Essaie mp3, m4a, wav ou mp4.'); return; }
-  const total = pcm.length; imp.phase = 'Chargement du modèle Whisper…'; impUI(); updateModelUI();
-  try { await ensureModel(); } catch (e) { imp = null; render(); flash('Whisper ne démarre pas : ' + e.message); return; }
-  let pos = 0, n = 0; const t0 = Date.now();
-  while (pos < total && !imp.cancel) {
-    let cut = Math.min(total, pos + 28 * SR);
-    if (total - pos > 28 * SR) { let best = cut, bestE = Infinity; for (let s = pos + 16 * SR; s + 1600 <= pos + 28 * SR; s += 1600) { let e = 0; for (let k = s; k < s + 1600; k++) e += pcm[k] * pcm[k]; if (e < bestE) { bestE = e; best = s + 1600; } } cut = best; }
-    const piece = pcm.slice(pos, cut); pos = cut;
-    let e = 0; for (let i = 0; i < piece.length; i += 8) e += piece[i] * piece[i];
-    if (Math.sqrt(e / (piece.length / 8)) >= 0.003) { try { addTextFor(id, await runAsr(piece)); } catch (err) { console.error(err); } }
-    imp.pct = pos / total; const el = (Date.now() - t0) / 1000, rest = el / imp.pct - el;
-    imp.phase = 'Transcription · ' + mmss(pos / SR) + ' sur ' + mmss(total / SR) + (el > 8 ? ' · reste environ ' + mmss(rest) : ''); impUI();
-    if (++n % 8 === 0) { dirty.add(id); saveAll(); }
-  }
-  const cancelled = imp.cancel; imp = null; dirty.add(id); await saveAll(); render();
-  if (cancelled) flash('Import annulé : le texte déjà transcrit est conservé.');
+  imp.phase = 'Sauvegarde du son…'; impUI();
+  let audio = null;
+  try {
+    const a = await AudioSaver.open(id, 'import', file.name);
+    await a.pushAll(pcm, () => imp.cancel);
+    if (!await a.finish()) throw new Error(a.error);
+    if (imp.cancel) await api(a.url, { method: 'DELETE' }); // import annulé avant la fin : pas de son tronqué
+    audio = { id: a.id, base: a.base };
+  } catch (e) { flash('Audio non sauvegardé : ' + e.message + '. La transcription continue.'); }
+  await transcribeAll({ audio, from: 0, total: pcm.length / SR, read: (a, b) => pcm.slice(Math.round(a * SR), Math.round(b * SR)) });
+}
+// Reprend une transcription interrompue à partir du son gardé sur le serveur.
+async function resumeRec(c, r) {
+  if (rec.active || imp) { flash('Termine d’abord l’écoute ou l’import en cours.'); return; }
+  imp = { id: c.id, name: r.name || c.title, title: 'Reprise de la transcription', pct: r.tr / r.dur, phase: 'Lecture du son…', cancel: false };
+  if (route.name === 'course' && route.id === c.id && tab === 'atelier') render(); else go('#/c/' + c.id + '/atelier');
+  try { if (!tx.has(c.id)) tx.set(c.id, (await api('/api/courses/' + c.id)).transcript || ''); } catch (e) { imp = null; render(); flash(e.message); return; }
+  await transcribeAll({ audio: r, from: r.tr, total: r.dur, read: (a, b) => readSlice(c.id, r.id, a, b) });
+}
+// Boucle commune à l'import et à la reprise. read(a, b) rend le son entre deux instants (secondes).
+async function transcribeAll({ audio, from, total, read }) {
+  const id = imp.id, t0 = Date.now(); let pos = from, n = 0, failure = '';
+  imp.phase = 'Chargement du modèle Whisper…'; impUI(); updateModelUI();
+  try {
+    if (!imp.cancel) await ensureModel();
+    while (total - pos > .05 && !imp.cancel) {
+      const win = await read(pos, Math.min(total, pos + 28));
+      if (!win.length) break;
+      const piece = total - pos > 28 ? win.slice(0, quietCut(win)) : win, dur = total - pos > 28 ? piece.length / SR : total - pos;
+      await transcribePiece(id, audio, pos, dur, isSilent(piece) ? null : piece);
+      pos += dur; imp.pct = pos / total;
+      const el = (Date.now() - t0) / 1000;
+      imp.phase = 'Transcription · ' + stamp(pos) + ' sur ' + stamp(total) + (el > 8 ? ' · reste environ ' + stamp(el / (pos - from) * (total - pos)) : ''); impUI();
+      if (++n % 4 === 0) saveAll();
+    }
+  } catch (e) { failure = e.message || 'erreur inconnue'; }
+  const cancelled = imp.cancel; imp = null; dirty.add(id); await saveAll(); await refreshList().catch(() => {}); render();
+  if (failure) flash('Transcription arrêtée : ' + failure + (audio ? '. Le son est gardé, tu peux reprendre.' : ''));
+  else if (cancelled) flash('Transcription mise en pause : le texte déjà transcrit est conservé.');
   else if (countWords(tx.get(id)) >= 15) await runAnalyze(id, true);
-  else flash('Aucune parole détectée dans ce fichier.');
+  else flash('Aucune parole détectée.');
 }
 addEventListener('dragover', e => { if (route.name === 'course' && tab === 'atelier' && e.dataTransfer?.types?.includes('Files')) e.preventDefault(); });
 addEventListener('drop', e => { if (route.name === 'course' && tab === 'atelier' && e.dataTransfer?.files?.length) { e.preventDefault(); importAudio(e.dataTransfer.files[0]); } });
@@ -1529,7 +1644,7 @@ async function init() {
 }
 addEventListener('hashchange', onRoute);
 $('#scrim')?.addEventListener('click', () => toggleDrawer(false));
-addEventListener('beforeunload', e => { if (rec.active) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => { if (rec.active || imp) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && rec.active && !rec.wake) { try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
 // Sans carte graphique exploitable, Whisper « small » tourne à peu près en temps réel (1 h de cours = 1 h d'attente) :
 // on démarre alors sur « base », environ 3 à 4 fois plus rapide, tant que tu n'as pas choisi un autre modèle.

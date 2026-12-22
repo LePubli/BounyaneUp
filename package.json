@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Écoute un cours, transcris-le, laisse Claude préparer résumé, fiches, mindmap et graphe.",
-  "scripts": { "start": "node server/server.js" },
+  "scripts": { "start": "node server/server.js", "test": "node --test test/*.test.mjs" },
   "engines": { "node": ">=22" },
   "dependencies": { "@anthropic-ai/claude-code": "latest" }
 }

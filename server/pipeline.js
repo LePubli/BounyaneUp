@@ -127,6 +127,8 @@ async function summarizeModule(mo, subjectName, list, final) {
 
 /* ------------------------------ nettoyage ------------------------------ */
 const S = x => typeof x === 'string' ? x.trim() : (x == null ? '' : String(x).trim());
+// Transcription sans ses repères de temps « [12:34] » (posés par public/passages.js).
+const plain = t => String(t || '').replace(/^\[(?:\d+:)?\d{1,2}:\d{2}\][ \t]*/gm, '');
 const L = x => Array.isArray(x) ? x : [];
 const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
 function tree(n, d = 0) {
@@ -143,7 +145,7 @@ async function reduceLong(text, course, label, progress) {
   return out.join('\n\n');
 }
 async function analyze(course, knownNames, progress, notes = []) {
-  const text = S(course.transcript), hasT = text.length >= 80;
+  const text = S(plain(course.transcript)), hasT = text.length >= 80;
   if (!hasT && !notes.length) throw new ClaudeError('Ajoute une transcription ou des notes lisibles pour lancer l’analyse.');
   const blocks = [];
   if (hasT) blocks.push('TRANSCRIPTION DU COURS (reconnaissance vocale) :\n' + await reduceLong(text, course, 'du cours', progress));
@@ -168,4 +170,4 @@ async function analyze(course, knownNames, progress, notes = []) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, extractNote, summarizeModule, ClaudeError };
+module.exports = { analyze, extractNote, summarizeModule, plain, ClaudeError };
