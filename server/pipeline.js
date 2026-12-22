@@ -49,6 +49,9 @@ async function runClaude(prompt, timeoutMs = 15 * 60 * 1000, files = null) {
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
 }
 
+// Vérifie que Claude répond (page « Mon compte »).
+const testClaude = () => runClaude('Réponds uniquement par le mot OK.', 90 * 1000);
+
 function parseJSON(text) {
   let s = String(text).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
   const a = s.indexOf('{'), b = s.lastIndexOf('}');
@@ -170,4 +173,4 @@ async function analyze(course, knownNames, progress, notes = []) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, extractNote, summarizeModule, plain, ClaudeError };
+module.exports = { analyze, extractNote, summarizeModule, plain, testClaude, ClaudeError };

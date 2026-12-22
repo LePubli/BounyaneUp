@@ -4,6 +4,7 @@ import { stamp, parsePassages, addPassage, plain } from './passages.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
+const MEDIA = 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.mp4,.mkv,.aac,.flac';
 const canTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
 /* ============================== helpers ============================== */
@@ -39,6 +40,7 @@ const ICONS = {
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.6-4 3.400-6 7-6s6.400 2 7 6"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
   dots: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
@@ -155,6 +157,7 @@ let quiz = null, rv = null, gsel = null, showCourseNodes = true;
 const prevStage = new Map();
 
 const meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };   // matières, modules, professeurs, élèves
+const account = { name: '', email: '', account: false };
 async function loadMeta() { try { Object.assign(meta, await api('/api/meta')); } catch (e) { if (e.message === 'auth') throw e; } }
 const subjects = () => meta.subjects.map(s => s.name);
 const GPAL = ['#7164ef', '#ff668c', '#22bfae', '#f4b740', '#36a6e8', '#ef7956'];
@@ -178,6 +181,7 @@ function parseHash() {
   else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
   else if (p[0] === 'review') route = { name: 'review' };
   else if (p[0] === 'manage') route = { name: 'manage' };
+  else if (p[0] === 'account') route = { name: 'account' };
   else if (p[0] === 'recordings') route = { name: 'recordings' };
   else if (p[0] === 'courses') route = { name: 'courses' };
   else if (p[0] === 'search') route = { name: 'search', q: (() => { try { return decodeURIComponent(p.slice(1).join('/')); } catch { return p.slice(1).join('/'); } })() };
@@ -198,17 +202,19 @@ async function onRoute() {
 }
 
 /* ============================== connexion ============================== */
-function showLogin() {
-  const box = $('#login'); box.hidden = false;
+async function showLogin() {
+  const box = $('#login'); if (!box.hidden && box.firstChild) return; box.hidden = false;
+  const withEmail = await fetch('/api/login').then(r => r.json()).then(j => j.account).catch(() => false);
+  const mail = withEmail ? h('input', { type: 'email', placeholder: 'E-mail', autocomplete: 'username', 'aria-label': 'E-mail' }) : null;
   const inp = h('input', { type: 'password', placeholder: 'Mot de passe', autocomplete: 'current-password', 'aria-label': 'Mot de passe' });
-  const err = h('div', { class: 'small', style: 'color:var(--bad);min-height:20px' });
-  const submit = async () => {
-    try { await api('/api/login', { method: 'POST', body: { password: inp.value } }); box.hidden = true; init(); }
-    catch (e) { err.textContent = e.message; inp.select(); }
-  };
-  inp.addEventListener('keydown', e => { if (e.key === 'Enter') submit(); });
-  box.replaceChildren(h('div', { class: 'loginbox' }, h('div', { class: 'logo' }, icon('logo', 30)), h('h1', {}, 'Cours Studio'), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), inp, err, h('button', { class: 'btn pri', style: 'width:100%', onclick: submit }, 'Entrer')));
-  setTimeout(() => inp.focus(), 50);
+  const err = h('div', { class: 'small', role: 'alert', style: 'color:var(--bad);min-height:20px' });
+  const form = h('form', { class: 'loginbox', onsubmit: async e => {
+    e.preventDefault();
+    try { await api('/api/login', { method: 'POST', body: { email: mail?.value, password: inp.value } }); box.hidden = true; box.replaceChildren(); init(); }
+    catch (er) { err.textContent = er.message; inp.select(); }
+  } }, h('div', { class: 'logo' }, icon('logo', 30)), h('h1', {}, 'Cours Studio'), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), mail, inp, err, h('button', { class: 'btn pri', style: 'width:100%' }, 'Entrer'));
+  box.replaceChildren(form);
+  setTimeout(() => (mail || inp).focus(), 50);
 }
 
 /* ============================== Whisper (dans le navigateur) ============================== */
@@ -479,10 +485,76 @@ function updateModuleUI() {
   if (route.name !== 'module') return; const mo = moduleOf(route.id), b = $('#modstat'); if (!mo || !b) return;
   const t = b.querySelector('.msg'); if (t && modWorking(mo)) t.textContent = (mo.status.msg || 'Synthèse en cours…') + ' — tu peux quitter la page, ça continue sur le serveur.';
 }
-async function newCourse(source, extra) {
-  source = source === 'notes' ? 'notes' : 'audio';
-  try { const c = await api('/api/courses', { method: 'POST', body: { source, ...(extra || {}) } }); courses.set(c.id, { ...c, words: 0, notes: [] }); tx.set(c.id, ''); go('#/c/' + c.id + '/' + (source === 'notes' ? 'notes' : 'atelier')); }
-  catch (e) { flash(e.message); }
+async function createCourse(source, extra) {
+  const c = await api('/api/courses', { method: 'POST', body: { source: source === 'notes' ? 'notes' : 'audio', ...extra } });
+  courses.set(c.id, { ...c, words: 0, notes: [] }); tx.set(c.id, '');
+  go('#/c/' + c.id + '/' + (source === 'notes' ? 'notes' : 'atelier'));
+  for (let i = 0; i < 100 && route.id !== c.id; i++) await sleep(10); // la page du cours doit être ouverte avant de lancer l'écoute
+  return c;
+}
+/* Parcours guidé : 1. où ranger le cours, 2. d'où vient le son. La suite se passe dans l'atelier. */
+function newCourse(source, moduleId) {
+  if (rec.active || imp) { flash('Termine d’abord l’écoute ou l’import en cours.'); return; }
+  const open = meta.modules.filter(m => !m.closed), recent = sorted().find(c => open.some(m => m.id === c.moduleId));
+  const field = (label, el) => h('label', { class: 'field' }, h('span', {}, label), el);
+  const modSel = h('select', { class: 'sel' },
+    [...meta.subjects, { id: '', name: 'Sans matière' }].map(sj => { const l = open.filter(m => (m.subjectId || '') === sj.id); return l.length ? h('optgroup', { label: sj.name }, l.map(m => h('option', { value: m.id }, m.name))) : null; }),
+    h('option', { value: '' }, 'Sans module'), h('option', { value: '__new' }, '+ Nouveau module'));
+  modSel.value = moduleId || recent?.moduleId || (open.length ? '' : '__new');
+  const newName = h('input', { class: 'sub-in', dir: 'auto', placeholder: 'ex. Qana’a' });
+  const subSel = h('select', { class: 'sel' }, meta.subjects.map(x => h('option', { value: x.id }, x.name)), h('option', { value: '__new' }, '+ Nouvelle matière'));
+  const newSubj = h('input', { class: 'sub-in', dir: 'auto', placeholder: 'ex. Spiritualité' });
+  const teachSel = h('select', { class: 'sel' }, h('option', { value: '' }, 'Non précisé'), meta.teachers.map(t => h('option', { value: t.id }, t.name)), h('option', { value: '__new' }, '+ Nouveau professeur'));
+  const newTeach = h('input', { class: 'sub-in', dir: 'auto', placeholder: 'Nom du professeur' });
+  const num = h('input', { class: 'sub-in', type: 'number', min: 1, max: 9999, inputmode: 'numeric' }), date = h('input', { class: 'sub-in', type: 'date', value: ymd(new Date()) });
+  const fNew = field('Nom du module', newName), fSub = field('Matière', subSel), fNewSub = field('Nom de la matière', newSubj), fNewTeach = field('Nom du professeur', newTeach);
+  const newBox = h('div', { class: 'grow2' }, fNew, fSub, fNewSub);
+  let last = null; // dernier cours du module : sert à préremplir
+  const sync = () => { const nm = modSel.value === '__new'; newBox.hidden = !nm; fNewSub.hidden = subSel.value !== '__new'; fNewTeach.hidden = teachSel.value !== '__new'; };
+  const prefill = () => {
+    const mo = moduleOf(modSel.value), list = mo ? modCourses(mo) : []; last = list[list.length - 1] || null;
+    num.value = mo || modSel.value === '__new' ? Math.max(0, ...list.map(c => c.number || 0)) + 1 : '';
+    if (last?.teacherId) teachSel.value = last.teacherId;
+    sync();
+  };
+  modSel.addEventListener('change', prefill); subSel.addEventListener('change', sync); teachSel.addEventListener('change', sync); prefill();
+  const add = async (kind, name, extra) => {
+    const same = meta[kind].find(x => norm(x.name) === norm(name) && (!extra || (x.subjectId === extra.subjectId && !x.closed))); if (same) return same;
+    const it = await api('/api/meta/' + kind, { method: 'POST', body: { name, ...extra } }); meta[kind].push(it); return it;
+  };
+  let busy = false;
+  const start = async (src, then) => {
+    if (busy) return; busy = true;
+    try {
+      const body = { moduleId: modSel.value, number: num.value, period: last?.period || '' };
+      if (modSel.value === '__new') {
+        const sid = subSel.value === '__new' ? (await add('subjects', newSubj.value.trim())).id : subSel.value;
+        body.moduleId = (await add('modules', newName.value.trim(), { subjectId: sid })).id;
+      }
+      const mo = moduleOf(body.moduleId); if (mo?.subjectId) body.subjectId = mo.subjectId;
+      body.teacherId = teachSel.value === '__new' ? (await add('teachers', newTeach.value.trim(), null)).id : teachSel.value;
+      if (date.value && date.value !== ymd(new Date())) body.date = date.value;
+      await createCourse(src, body); renderSide(); if (then) await then();
+    } catch (e) { flash(e.message); }
+    busy = false;
+  };
+  const step1 = h('form', { class: 'guide', onsubmit: e => {
+    e.preventDefault();
+    const miss = [[fNew, newName, 'Donne un nom au module.'], [fNewSub, newSubj, 'Donne un nom à la matière.'], [fNewTeach, newTeach, 'Donne le nom du professeur.']].find(([f, i]) => !f.closest('[hidden]') && !i.value.trim());
+    if (miss) { flash(miss[2]); miss[1].focus(); return; }
+    if (source === 'notes') start('notes'); else show(2);
+  } }, field('Module', modSel), newBox, h('div', { class: 'grow2' }, field('Professeur', teachSel), fNewTeach, field('Date du cours', date), field('Numéro du cours', num)),
+    h('button', { class: 'btn pri wide' }, 'Continuer', icon('chev', 16)));
+  const file = h('input', { type: 'file', accept: MEDIA, hidden: true, onchange: e => { const f = e.target.files[0]; if (f) start('audio', () => importAudio(f)); } });
+  const src = (ic, title, sub, fn) => h('button', { class: 'mvopt', style: '--sc:var(--acc)', onclick: fn }, icon(ic, 20), h('span', { class: 'mvt' }, h('b', {}, title), h('small', {}, sub)), icon('chev', 16));
+  const step2 = h('div', { class: 'guide' }, file,
+    canTab ? src('monitor', 'Zoom, onglet ou ordinateur', 'Capte le son que tu entends', () => start('audio', () => startListening('tab'))) : null,
+    src('mic', 'Micro', 'Cours en salle ou dictée', () => start('audio', () => startListening('mic'))),
+    src('upload', 'Fichier audio ou vidéo', 'Un cours déjà enregistré', () => file.click()),
+    src('book', 'Notes seulement', 'PDF, photos ou texte collé', () => start('notes')),
+    h('button', { class: 'btn ghost', onclick: () => show(1) }, 'Retour'));
+  const show = n => showModal(n === 1 ? 'Où ranger ce cours ?' : 'D’où vient le cours ?', source === 'notes' ? 'Cours à partir de notes' : 'Étape ' + n + ' sur 4 · ensuite : écoute, puis analyse', n === 1 ? step1 : step2);
+  show(1);
 }
 let saveTimers = {};
 function patchSoon(id, body) { clearTimeout(saveTimers[id + Object.keys(body)[0]]); saveTimers[id + Object.keys(body)[0]] = setTimeout(() => api('/api/courses/' + id, { method: 'PATCH', body }).catch(e => flash(e.message)), 600); }
@@ -521,14 +593,6 @@ function toggleDrawer(force) {
   renderBottom();
 }
 function closeSheet() { const sh = $('#sheet'); if (sh) { sh.hidden = true; sh.replaceChildren(); } }
-function openSheet() {
-  const sh = $('#sheet'); if (!sh) return; sh.hidden = false; toggleDrawer(false);
-  const opt = (ic, title, sub, fn, main) => h('button', { class: 'sheetopt' + (main ? ' main' : ''), onclick: () => { closeSheet(); fn(); } }, h('span', { class: 'ic' }, icon(ic, 24)), h('span', {}, h('b', {}, title), h('small', {}, sub)));
-  sh.replaceChildren(h('div', { class: 'sheetbg', onclick: closeSheet }), h('div', { class: 'sheetbox' }, h('div', { class: 'grab' }), h('h3', {}, 'Nouveau cours'),
-    opt('mic', 'Avec audio ou vidéo', 'Micro, import d’un enregistrement, ou son d’un onglet', () => newCourse('audio'), true),
-    opt('book', 'À partir de notes', 'PDF, photos (même manuscrites) ou texte collé', () => newCourse('notes')),
-    h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px', onclick: closeSheet }, 'Annuler')));
-}
 function openMore() {
   const sh = $('#sheet'); if (!sh) return; sh.hidden = false;
   const opt = (ic, title, sub, fn) => h('button', { class: 'sheetopt', onclick: () => { closeSheet(); fn(); } }, h('span', { class: 'ic' }, icon(ic, 24)), h('span', {}, h('b', {}, title), sub ? h('small', {}, sub) : null));
@@ -536,8 +600,7 @@ function openMore() {
     opt('graph', 'Graphe de connaissances', 'Les notions reliées entre tes cours', () => go('#/graph')),
     opt('mic', 'Mes enregistrements', 'Réécouter, télécharger ou supprimer le son', () => go('#/recordings')),
     opt('folder', 'Organiser', 'Matières, modules, professeurs, élèves', () => go('#/manage')),
-    hasApk ? opt('down', 'App Android', 'Télécharger l’application', () => { location.href = '/downloads/cours-studio.apk'; }) : null,
-    opt('logout', 'Quitter', 'Se déconnecter de cet appareil', async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); }),
+    opt('user', 'Mon compte', 'Nom, mot de passe, connexion Claude, thème', () => go('#/account')),
     h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px', onclick: closeSheet }, 'Fermer')));
 }
 function renderBottom() {
@@ -546,10 +609,10 @@ function renderBottom() {
   const b = (label, ic, on, fn, badge) => h('button', { class: 'bn' + (on ? ' on' : ''), 'aria-label': label, onclick: fn }, icon(ic, 22), h('span', {}, label), badge ? h('i', { class: 'bnb' }, badge) : null);
   nav.replaceChildren(
     b('Accueil', 'home', route.name === 'home', () => go('#/')),
-    b('Cours', 'list', ['courses', 'course', 'module'].includes(route.name), () => go('#/courses')),
-    h('button', { class: 'bn plus', 'aria-label': 'Nouveau cours', onclick: openSheet }, icon('plus', 26)),
+    b('Modules', 'list', ['courses', 'course', 'module'].includes(route.name), () => go('#/courses')),
+    h('button', { class: 'bn plus', 'aria-label': 'Nouveau cours', onclick: () => newCourse('audio') }, icon('plus', 26)),
     b('Réviser', 'cards', route.name === 'review', () => go('#/review'), due || null),
-    b('Plus', 'dots', ['graph', 'recordings', 'manage', 'search'].includes(route.name), openMore));
+    b('Plus', 'dots', ['graph', 'recordings', 'manage', 'account', 'search'].includes(route.name), openMore));
 }
 
 /* ============================== rendu : coque ============================== */
@@ -568,9 +631,6 @@ function buildSide(side) {
   side.replaceChildren(
     h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'cours', h('span', {}, 'studio')), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
     h('div', { id: 'recbox' }),
-    h('div', { class: 'newrow' },
-      h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Nouveau cours'),
-      h('button', { class: 'btn', title: 'Cours à partir de notes : PDF, photos, texte collé', onclick: () => newCourse('notes') }, icon('book', 17), 'Notes')),
     h('div', { class: 'nav', id: 'navbox' }),
     h('div', { class: 'grow' }),
     h('div', { class: 'sidefoot', id: 'footbox' }));
@@ -582,13 +642,16 @@ function paintRec() {
 function paintNav() {
   const box = $('#navbox'); if (!box) return; const due = dueList().length;
   const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
-  put(box, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/courses', 'list', 'Cours', ['courses', 'course', 'module'].includes(route.name)), nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null),
-    nb('#/graph', 'graph', 'Graphe', route.name === 'graph'), nb('#/recordings', 'mic', 'Mes enregistrements', route.name === 'recordings'), nb('#/manage', 'folder', 'Organiser', route.name === 'manage'));
+  const grp = label => h('div', { class: 'navgrp' }, label);
+  put(box, nb('#/', 'home', 'Accueil', route.name === 'home'),
+    grp('Apprendre'), nb('#/courses', 'list', 'Mes modules', ['courses', 'course', 'module'].includes(route.name)), nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), nb('#/graph', 'graph', 'Graphe', route.name === 'graph'),
+    grp('Créer'), h('button', { class: 'navbtn new', onclick: () => newCourse('audio') }, icon('plus'), 'Enregistrer un cours'), nb('#/recordings', 'mic', 'Mes enregistrements', route.name === 'recordings'),
+    grp('Gérer'), nb('#/manage', 'folder', 'Organiser', route.name === 'manage'), nb('#/account', 'user', 'Mon compte', route.name === 'account'));
 }
 function paintFoot() {
   const box = $('#footbox'); if (!box) return; const nm = meName();
   put(box,
-    h('button', { class: 'me', onclick: () => go('#/manage'), title: 'Organiser : matières, modules, professeurs, élèves' }, h('span', { class: 'avatar sm' }, initialOf(nm || 'M')), h('span', { class: 'mt' }, h('b', {}, nm || 'Mon espace'), h('small', {}, 'Espace personnel'))),
+    h('button', { class: 'me', onclick: () => go('#/account'), title: 'Mon compte' }, h('span', { class: 'avatar sm' }, initialOf(nm || 'M')), h('span', { class: 'mt' }, h('b', {}, nm || 'Mon espace'), h('small', {}, 'Espace personnel'))),
     hasApk ? h('a', { class: 'ibtn', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk', title: 'Télécharger l’app Android', 'aria-label': 'Télécharger l’app Android' }, icon('down', 17)) : null,
     h('button', { class: 'ibtn', title: 'Quitter', 'aria-label': 'Quitter', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17)));
 }
@@ -605,6 +668,7 @@ function renderMain() {
   else if (route.name === 'review') body = viewReview();
   else if (route.name === 'recordings') body = viewRecordings();
   else if (route.name === 'manage') body = viewManage();
+  else if (route.name === 'account') body = viewAccount();
   else if (route.name === 'module') body = viewModule(moduleOf(route.id));
   else if (route.name === 'search') body = viewSearch();
   else if (route.name === 'courses') body = viewCourses();
@@ -769,7 +833,7 @@ function buildTop() {
   bar.replaceChildren(h('div', { class: 'tb-title', id: 'tbtitle' }),
     h('div', { class: 'gsearch' }, icon('search', 17), q, h('kbd', {}, 'Ctrl K'), h('div', { id: 'sres', hidden: true })),
     h('button', { class: 'ibtn', 'aria-label': 'Changer de thème', title: 'Clair / sombre', onclick: toggleTheme }, icon('sun', 18)),
-    h('button', { class: 'avatar', id: 'tbav', 'aria-label': 'Organiser : matières, modules, professeurs, élèves', onclick: () => go('#/manage') }));
+    h('button', { class: 'avatar', id: 'tbav', 'aria-label': 'Mon compte', onclick: () => go('#/account') }));
   document.addEventListener('click', e => { if (!e.target.closest('.gsearch')) closeDrop(); });
   addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); const i = $('#gq'); i.focus(); i.select(); }
@@ -779,14 +843,14 @@ function buildTop() {
 function paintTop() {
   buildTop();
   const t = $('#tbtitle'), av = $('#tbav'); if (!t || !av) return;
-  const nm = meName(); av.textContent = initialOf(nm || 'M'); av.title = (nm ? nm + ' · ' : '') + 'Organiser';
+  const nm = meName(); av.textContent = initialOf(nm || 'M'); av.title = (nm ? nm + ' · ' : '') + 'Mon compte';
   let a = '', b = '';
   if (route.name === 'home') {
     const hr = new Date().getHours(), ds = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1) + ' · votre espace d’apprentissage';
   } else if (route.name === 'course') { const c = cur(); a = c ? (c.subject || 'Cours') : 'Cours'; b = (c && [moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : ''].filter(Boolean).join(' · ')) || 'Fiche du cours'; }
   else if (route.name === 'module') { a = 'Module'; b = (moduleOf(route.id) || {}).name || ''; }
-  else { a = { courses: 'Cours', review: 'Révision espacée', graph: 'Graphe de connaissances', recordings: 'Mes enregistrements', manage: 'Organiser', search: 'Recherche' }[route.name] || ''; b = { courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', recordings: 'Le son de tes cours, en privé sur ton serveur', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
+  else { a = { account: 'Mon compte', courses: 'Mes modules', review: 'Révision espacée', graph: 'Graphe de connaissances', recordings: 'Mes enregistrements', manage: 'Organiser', search: 'Recherche' }[route.name] || ''; b = { account: 'Ton identité, la connexion à Claude et tes réglages', courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', recordings: 'Le son de tes cours, en privé sur ton serveur', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
   put(t, h('b', {}, a), h('small', {}, b));
   const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
 }
@@ -1140,6 +1204,37 @@ function viewManage() {
     h('div', { class: 'mgrid' }, metaCard('subjects'), moduleCard(), metaCard('teachers'), metaCard('students')));
 }
 
+/* ============================== mon compte ============================== */
+function viewAccount() {
+  const field = (label, props, hint) => { const i = h('input', { class: 'sub-in', ...props }); return [i, h('label', { class: 'field' }, h('span', {}, label), i, hint ? h('small', { class: 'mute' }, hint) : null)]; };
+  const has = account.account;
+  const [name, fName] = field('Nom', { value: account.name || meName(), autocomplete: 'name', required: true, dir: 'auto' });
+  const [mail, fMail] = field('E-mail', { type: 'email', value: account.email, autocomplete: 'username', required: true }, 'Il sert seulement à te connecter.');
+  const [next, fNext] = field(has ? 'Nouveau mot de passe (facultatif)' : 'Choisis un mot de passe', { type: 'password', autocomplete: 'new-password', minlength: 8, required: !has }, '8 caractères au minimum.');
+  const [now, fNow] = field(has ? 'Mot de passe actuel' : 'Mot de passe utilisé aujourd’hui', { type: 'password', autocomplete: 'current-password', required: true }, has ? 'Pour confirmer que c’est bien toi.' : 'Celui de la variable APP_PASSWORD.');
+  const form = h('form', { class: 'guide', onsubmit: async e => {
+    e.preventDefault(); const pw = !!next.value;
+    try { Object.assign(account, await api('/api/account', { method: 'POST', body: { name: name.value, email: mail.value, password: next.value, current: now.value } })); await loadMeta(); render(); flash(!has ? 'Compte créé. Connecte-toi désormais avec ton e-mail et ton nouveau mot de passe.' : pw ? 'Mot de passe changé : tes autres appareils sont déconnectés.' : 'Compte enregistré.'); }
+    catch (er) { flash(er.message); }
+  } }, h('div', { class: 'grow2' }, fName, fMail, fNext, fNow), h('div', {}, h('button', { class: 'btn pri' }, has ? 'Enregistrer' : 'Créer mon compte')));
+  const state = h('span', { class: 'chip' }, 'Pas encore testée');
+  const test = h('button', { class: 'btn', onclick: async () => {
+    test.disabled = true; state.className = 'chip'; state.textContent = 'Test en cours…';
+    try { const r = await api('/api/claude/test', { method: 'POST' }); state.className = 'chip ' + (r.ok ? 'ok' : 'warn'); state.textContent = r.ok ? 'Claude répond' : r.error; } catch (e) { state.className = 'chip warn'; state.textContent = e.message; }
+    test.disabled = false;
+  } }, icon('spark', 17), 'Tester la connexion');
+  const mods = meta.modules.filter(m => !m.closed);
+  return h('div', { class: 'mgrid' },
+    h('div', { class: 'card' }, h('h2', {}, has ? 'Mon compte' : 'Créer mon compte'), form),
+    h('div', { class: 'card' }, h('h2', {}, 'Connexion à Claude'), h('p', { class: 'mute' }, 'Les analyses utilisent ton abonnement Claude, grâce au jeton enregistré sur ton serveur.'), h('div', { class: 'row' }, test, state),
+      h('details', { class: 'how2' }, h('summary', {}, 'Ajouter ou changer le jeton'), h('ol', {}, h('li', {}, 'Sur ton PC, lance ', h('code', {}, 'claude setup-token'), ' et connecte-toi à Claude.'), h('li', {}, 'Dans DockPanel, colle le jeton dans la variable ', h('code', {}, 'CLAUDE_CODE_OAUTH_TOKEN'), '.'), h('li', {}, 'Redéploie, puis reviens tester ici.')), h('p', { class: 'mute small' }, 'Le jeton reste sur ton serveur : il ne passe jamais par cette page.'))),
+    h('div', { class: 'card' }, h('h2', {}, 'Mes modules en cours'), mods.length ? h('div', { class: 'row' }, mods.map(m => h('button', { class: 'chipbtn', style: '--sc:' + modColor(m), onclick: () => go('#/m/' + m.id) }, m.name + ' · ' + modCourses(m).length + ' cours'))) : h('p', { class: 'mute' }, 'Aucun module en cours. Tu peux en créer un en enregistrant un cours.')),
+    h('div', { class: 'card' }, h('h2', {}, 'Réglages de cet appareil'), h('label', { class: 'field' }, h('span', {}, 'Modèle de transcription'), modelSelect()),
+      h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: toggleTheme }, icon('sun', 17), 'Thème clair ou sombre'),
+        hasApk ? h('a', { class: 'btn', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk' }, icon('down', 17), 'Application Android') : null,
+        h('button', { class: 'btn ghost danger', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17), 'Se déconnecter'))));
+}
+
 /* ============================== vue module ============================== */
 function mdOfModule(mo) {
   const sy = mo.synth, sj = subjectOf(mo.subjectId);
@@ -1166,14 +1261,13 @@ function viewModule(mo) {
   const subjSel = h('select', { class: 'sel pick', 'aria-label': 'Matière du module', onchange: async e => {
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { subjectId: e.target.value } })); const s2 = subjectOf(mo.subjectId); for (const c of list) { c.subjectId = s2 ? s2.id : ''; c.subject = s2 ? s2.name : ''; } renderSide(); renderMain(); } catch (er) { flash(er.message); e.target.value = mo.subjectId || ''; } } },
     h('option', { value: '' }, 'Sans matière'), meta.subjects.map(x => h('option', { value: x.id, selected: x.id === mo.subjectId }, x.name)));
-  const nextNum = Math.max(0, ...list.map(c => c.number || 0)) + 1;
   const t = (n, l, col) => h('div', { class: 'stat', style: '--tc:' + col }, h('b', {}, String(n)), h('span', {}, l));
   const banner = working ? h('div', { class: 'status', id: 'modstat' }, h('span', { class: 'spin' }), h('span', { class: 'msg' }, (mo.status.msg || 'Synthèse en cours…') + ' — tu peux quitter la page, ça continue sur le serveur.'))
     : mo.status?.stage === 'error' ? h('div', { class: 'status err', id: 'modstat' }, h('span', { style: 'flex:1' }, mo.status.msg), h('button', { class: 'btn sm', onclick: () => call('synthesize') }, 'Réessayer'))
     : (mo.stale && sy && done.length) ? h('div', { class: 'status', id: 'modstat' }, h('span', { style: 'flex:1' }, mo.closed ? 'Un cours a changé depuis la clôture : le bilan n’est plus à jour.' : 'Un cours a changé depuis la dernière synthèse.'), h('button', { class: 'btn sm', onclick: () => call('synthesize') }, mo.closed ? 'Régénérer le bilan' : 'Mettre à jour'))
     : null;
   const acts = h('div', { class: 'row modacts' },
-    mo.closed ? null : h('button', { class: 'btn pri', onclick: () => newCourse('audio', { moduleId: mo.id, number: nextNum }) }, icon('plus'), 'Nouveau cours dans ce module'),
+    mo.closed ? null : h('button', { class: 'btn pri', onclick: () => newCourse('audio', mo.id) }, icon('plus'), 'Nouveau cours dans ce module'),
     h('button', { class: 'btn', disabled: working || !done.length, onclick: () => call('synthesize') }, icon('spark', 18), sy ? 'Mettre à jour la synthèse' : 'Générer la synthèse'),
     mo.closed ? h('button', { class: 'btn', onclick: () => call('reopen') }, icon('folder', 18), 'Rouvrir le module') : h('button', { class: 'btn closebtn', disabled: working || !done.length, onclick: closeIt }, icon('lock', 18), 'Clôturer le module'),
     h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 18), 'Graphe du module'));
@@ -1230,10 +1324,10 @@ function statRow(c) {
 function stepper(c) {
   const mine = rec.active && rec.courseId === c.id, w = c.words || 0, st = c.status?.stage;
   const s = [
+    ['Préparation', 'done'],
     ['Écoute', mine ? 'now' : (w > 0 ? 'done' : '')],
     ['Transcription', mine && (rec.pendingSec > 0 || asr.state === 'loading') ? 'now' : (w > 0 && !mine ? 'done' : '')],
-    ['Analyse Claude', isBusy(c) ? 'now' : st === 'error' ? 'fail' : (c.analysis ? 'done' : '')],
-    ['Prêt', c.analysis && !isBusy(c) ? 'done' : '']];
+    ['Analyse Claude', isBusy(c) ? 'now' : st === 'error' ? 'fail' : (c.analysis ? 'done' : '')]];
   const out = [];
   s.forEach(([label, state], i) => { if (i) out.push(h('div', { class: 'stepline' })); out.push(h('div', { class: 'step ' + state }, h('span', { class: 'n' }, state === 'done' ? '✓' : i + 1), label)); });
   return h('div', { class: 'steps', id: 'steps' }, out);
@@ -1249,6 +1343,11 @@ function updateAnalysisUI() {
   const b = $('#banner'); if (b) b.replaceWith(statusBanner(c));
   const s = $('#steps'); if (s) s.replaceWith(stepper(c));
   if (c.analysis && tab === 'atelier' && !isBusy(c) && !rec.active) {/* la bascule vers « Résumé » est gérée dans refreshList */}
+}
+function modelSelect() {
+  const g = asr.gpu;
+  return h('select', { class: 'sel', 'aria-label': 'Modèle de transcription', onchange: e => { modelKey = e.target.value; localStorage.setItem('cs-model', modelKey); asr.state = asr.model === modelKey ? asr.state : 'idle'; updateModelUI(); } },
+    Object.entries(MODELS).filter(([, m]) => !m.gpuOnly || (g && g.gpu && g.f16)).map(([k, m]) => h('option', { value: k, selected: k === modelKey }, m.label)));
 }
 function viewAtelier(c) {
   const mine = rec.active && rec.courseId === c.id, other = rec.active && !mine;
@@ -1269,9 +1368,6 @@ function viewAtelier(c) {
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })),
       h('p', { class: 'mute small', style: 'margin:14px 0 0' }, rec.stopping ? 'Je termine la transcription. Si c’est long, tu peux fermer la page dès que « Audio sauvegardé » s’affiche et cliquer sur « Reprendre » plus tard.' : 'Profite du cours : tu peux changer d’onglet, mais garde cette page ouverte. Le son part sur ton serveur toutes les 5 secondes. Le texte apparaît ci-dessous et se sauvegarde tout seul.'));
   } else {
-    const g = asr.gpu;
-    const sel = h('select', { class: 'sel', 'aria-label': 'Modèle de transcription', onchange: e => { modelKey = e.target.value; localStorage.setItem('cs-model', modelKey); asr.state = asr.model === modelKey ? asr.state : 'idle'; updateModelUI(); } },
-      Object.entries(MODELS).filter(([, m]) => !m.gpuOnly || (g && g.gpu && g.f16)).map(([k, m]) => h('option', { value: k, selected: k === modelKey }, m.label)));
     hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'eyebrow' }, 'Atelier'), h('h2', {}, 'Profite du cours, je m’occupe du reste.'),
       h('div', { class: 'mute' }, 'Écoute en direct (Zoom) ou en replay : transcription automatique, puis résumé, fiches, mindmap et graphe.'),
       other ? h('div', { class: 'status', style: 'margin-top:16px' }, 'Une écoute est déjà en cours dans un autre cours.') : h('div', { class: 'sources' },
@@ -1283,7 +1379,7 @@ function viewAtelier(c) {
         h('li', {}, 'Clique sur « Onglet ou ordinateur », choisis l’onglet du cours et coche « Partager l’audio de l’onglet ».'),
         h('li', {}, 'Avec l’appli Zoom installée : choisis « Écran entier » et coche « Partager l’audio du système ».'),
         h('li', {}, 'À la fin du cours (ou quand tu arrêtes le partage), tout est généré automatiquement.')),
-      h('div', { class: 'row', style: 'margin-top:16px' }, sel, h('span', { class: 'chip', id: 'modelchip' }), h('button', { class: 'btn sm ghost', onclick: () => ensureModel().catch(e => flash(e.message)) }, 'Précharger'),
+      h('div', { class: 'row', style: 'margin-top:16px' }, modelSelect(), h('span', { class: 'chip', id: 'modelchip' }), h('button', { class: 'btn sm ghost', onclick: () => ensureModel().catch(e => flash(e.message)) }, 'Précharger'),
         h('span', { class: 'mute small' }, 'Chrome ou Edge sur ordinateur.')),
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })));
     detectGpu().then(() => { if (!$('select.sel option[value="turbo"]') && asr.gpu.gpu && asr.gpu.f16 && route.name === 'course' && tab === 'atelier' && !rec.active) renderMain(); });
@@ -1351,7 +1447,7 @@ function viewRecordings() {
 let imp = null;
 function notesTile(c) { return h('button', { class: 'source', onclick: () => { location.hash = '#/c/' + c.id + '/notes'; } }, h('span', { class: 'ic' }, icon('book', 24)), h('b', {}, 'Mes notes'), h('span', {}, 'Pas d’audio ? Pars de notes : PDF, photos (même manuscrites) ou texte collé.')); }
 function importTile() {
-  const inp = h('input', { type: 'file', accept: 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.mp4,.mkv,.aac,.flac', hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); } });
+  const inp = h('input', { type: 'file', accept: MEDIA, hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); } });
   return h('button', { class: 'source drop', onclick: () => inp.click() }, inp, h('span', { class: 'ic' }, icon('upload', 24)), h('b', {}, 'Importer un fichier'), h('span', {}, 'Audio ou vidéo du cours (mp3, m4a, wav, mp4…). Tu peux aussi le glisser ici.'));
 }
 function toMono(ab) { const n = ab.length, out = new Float32Array(n), ch = ab.numberOfChannels; for (let c = 0; c < ch; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) out[i] += d[i] / ch; } return out; }
@@ -1367,15 +1463,17 @@ async function importAudio(file) {
     pcm = toMono(ab);
   } catch (e) { imp = null; render(); flash('Impossible de lire ce fichier : ' + (e.message || 'format non pris en charge') + '. Essaie mp3, m4a, wav ou mp4.'); return; }
   imp.phase = 'Sauvegarde du son…'; impUI();
-  let audio = null;
+  let saver = null;
   try {
-    const a = await AudioSaver.open(id, 'import', file.name);
-    await a.pushAll(pcm, () => imp.cancel);
-    if (!await a.finish()) throw new Error(a.error);
-    if (imp.cancel) await api(a.url, { method: 'DELETE' }); // import annulé avant la fin : pas de son tronqué
-    audio = { id: a.id, base: a.base };
-  } catch (e) { flash('Audio non sauvegardé : ' + e.message + '. La transcription continue.'); }
-  await transcribeAll({ audio, from: 0, total: pcm.length / SR, read: (a, b) => pcm.slice(Math.round(a * SR), Math.round(b * SR)) });
+    saver = await AudioSaver.open(id, 'import', file.name);
+    await saver.pushAll(pcm, () => imp.cancel);
+  } catch (e) { flash('Audio non sauvegardé : ' + e.message + '. La transcription continue.'); saver = null; }
+  if (imp.cancel) { // import annulé avant la fin : pas de son tronqué
+    imp = null; if (saver) { saver.fail('Import annulé'); await api(saver.url, { method: 'DELETE' }).catch(() => {}); }
+    await refreshList().catch(() => {}); render(); return;
+  }
+  // l'envoi se termine pendant la transcription : une coupure du réseau ne la bloque pas
+  await transcribeAll({ audio: saver && { id: saver.id, base: saver.base }, saver, from: 0, total: pcm.length / SR, read: (a, b) => pcm.slice(Math.round(a * SR), Math.round(b * SR)) });
 }
 // Reprend une transcription interrompue à partir du son gardé sur le serveur.
 async function resumeRec(c, r) {
@@ -1386,8 +1484,9 @@ async function resumeRec(c, r) {
   await transcribeAll({ audio: r, from: r.tr, total: r.dur, read: (a, b) => readSlice(c.id, r.id, a, b) });
 }
 // Boucle commune à l'import et à la reprise. read(a, b) rend le son entre deux instants (secondes).
-async function transcribeAll({ audio, from, total, read }) {
-  const id = imp.id, t0 = Date.now(); let pos = from, n = 0, failure = '';
+async function transcribeAll({ audio, saver, from, total, read }) {
+  const id = imp.id, t0 = Date.now(); let saved = !saver; if (saver) saver.finish().then(ok => { saved = true; if (!ok) flash('Audio incomplet : ' + saver.error); });
+  let pos = from, n = 0, failure = '';
   imp.phase = 'Chargement du modèle Whisper…'; impUI(); updateModelUI();
   try {
     if (!imp.cancel) await ensureModel();
@@ -1402,6 +1501,7 @@ async function transcribeAll({ audio, from, total, read }) {
       if (++n % 4 === 0) saveAll();
     }
   } catch (e) { failure = e.message || 'erreur inconnue'; }
+  while (!saved && !(imp.cancel && saver.stalled)) { imp.phase = 'Fin de la sauvegarde du son…' + (saver.stalled ? ' ' + saver.stalled : ''); impUI(); await sleep(300); }
   const cancelled = imp.cancel; imp = null; dirty.add(id); await saveAll(); await refreshList().catch(() => {}); render();
   if (failure) flash('Transcription arrêtée : ' + failure + (audio ? '. Le son est gardé, tu peux reprendre.' : ''));
   else if (cancelled) flash('Transcription mise en pause : le texte déjà transcrit est conservé.');
@@ -1665,7 +1765,7 @@ function initGraph() {
 
 /* ============================== démarrage ============================== */
 async function init() {
-  try { await Promise.all([refreshList(), loadMeta()]); } catch { return; }
+  try { const [, , me] = await Promise.all([refreshList(), loadMeta(), api('/api/me')]); Object.assign(account, me); } catch { return; }
   render(); await onRoute(); startPolling();
   fetch('/downloads/cours-studio.apk', { method: 'HEAD' }).then(r => { if (r.ok) { hasApk = true; renderSide(); } }).catch(() => {});
 }

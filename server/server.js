@@ -4,7 +4,8 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, extractNote, summarizeModule, plain, ClaudeError } = require('./pipeline');
+const { analyze, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
+const createAccount = require('./account');
 const createAudio = require('./audio');
 
 const PORT = +process.env.PORT || 8000;
@@ -12,9 +13,9 @@ const DATA = process.env.DATA_DIR || '/data';
 const PUB = path.join(__dirname, '..', 'public');
 const PASSWORD = process.env.APP_PASSWORD || '';
 if (!PASSWORD) { console.error('APP_PASSWORD manquant : définis-le dans le fichier .env'); process.exit(1); }
-const SECRET = process.env.SESSION_SECRET || crypto.createHash('sha256').update('cours-studio:' + PASSWORD).digest('hex');
 const COURSES_DIR = path.join(DATA, 'courses');
 fs.mkdirSync(COURSES_DIR, { recursive: true });
+const account = createAccount({ dataDir: DATA, password: PASSWORD, sessionSecret: process.env.SESSION_SECRET });
 if (process.env.HOME) fs.mkdirSync(process.env.HOME, { recursive: true });
 
 /* ------------------------------ stockage ------------------------------ */
@@ -175,8 +176,7 @@ for (const c of courses.values()) if (c.status && ['queued', 'analyzing'].includ
 for (const mo of meta.modules) if (mo.status && ['queued', 'analyzing'].includes(mo.status.stage)) enqueueModule(mo.id);
 
 /* ------------------------------ authentification ------------------------------ */
-const sign = v => crypto.createHmac('sha256', SECRET).update(v).digest('hex');
-const sha = s => crypto.createHash('sha256').update(String(s)).digest();
+const sign = v => crypto.createHmac('sha256', account.secret()).update(v).digest('hex');
 function newToken() { const exp = String(Date.now() + 30 * 864e5); return exp + '.' + sign(exp); }
 function validToken(t) {
   if (!t) return false; const [exp, sig] = t.split('.'); if (!exp || !sig || +exp < Date.now()) return false;
@@ -283,21 +283,43 @@ async function api(req, res, url) {
   const m = req.method, p = url.pathname.replace(/\/+$/, '');
   const secure = (req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https';
 
-  if (p === '/api/login' && m === 'POST') {
+  const sessionCookie = () => ({ 'Set-Cookie': `cs=${newToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${secure ? '; Secure' : ''}` });
+  // Vérifie un mot de passe en limitant les essais par adresse ; répond elle-même en cas d'échec.
+  const checkPassword = async (verify, failure, code) => {
     const ip = ipOf(req), a = attempts.get(ip) || { n: 0, t: Date.now() };
     if (Date.now() - a.t > 10 * 60e3) { a.n = 0; a.t = Date.now(); }
-    if (a.n >= 8) return send(res, 429, { error: 'Trop d\'essais, réessaie dans quelques minutes.' });
+    if (a.n >= 8) { send(res, 429, { error: 'Trop d\'essais, réessaie dans quelques minutes.' }); return false; }
+    a.n++; attempts.set(ip, a); // compté avant la vérification, qui est asynchrone
+    if (await verify()) { attempts.delete(ip); return true; }
+    send(res, code, { error: failure }); return false;
+  };
+
+  if (p === '/api/login' && m === 'GET') return send(res, 200, { account: account.exists });
+  if (p === '/api/login' && m === 'POST') {
     const body = await readBody(req, 4096);
-    if (crypto.timingSafeEqual(sha(body.password || ''), sha(PASSWORD))) {
-      attempts.delete(ip);
-      return send(res, 200, { ok: true }, { 'Set-Cookie': `cs=${newToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${secure ? '; Secure' : ''}` });
-    }
-    a.n++; attempts.set(ip, a);
-    return send(res, 401, { error: 'Mot de passe incorrect.' });
+    if (await checkPassword(() => account.login(body), account.exists ? 'E-mail ou mot de passe incorrect.' : 'Mot de passe incorrect.', 401)) send(res, 200, { ok: true }, sessionCookie());
+    return;
   }
   if (p === '/api/logout' && m === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': 'cs=; HttpOnly; Path=/; Max-Age=0' });
   if (!isAuthed(req)) return send(res, 401, { error: 'Connexion requise.' });
-  if (p === '/api/me') return send(res, 200, { ok: true });
+  if (p === '/api/me') return send(res, 200, { ok: true, ...account.info() });
+  if (p === '/api/account' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    if (!await checkPassword(() => account.check(b.current), 'Le mot de passe actuel est incorrect.', 403)) return;
+    const error = await account.update(b);
+    if (error) return send(res, 400, { error });
+    // le nom du compte est aussi celui de « moi » parmi les élèves
+    const { name } = account.info(), self = meta.students.find(x => x.me), other = meta.students.find(x => x !== self && x.name.toLowerCase() === name.toLowerCase());
+    if (other) { if (self) self.me = false; other.me = true; }
+    else if (self) self.name = name;
+    else meta.students.push({ id: newId(), name, color: PALETTE[meta.students.length % PALETTE.length], me: true });
+    saveMeta();
+    return send(res, 200, account.info(), sessionCookie());
+  }
+  if (p === '/api/claude/test' && m === 'POST') {
+    try { await testClaude(); return send(res, 200, { ok: true }); }
+    catch (e) { if (!(e instanceof ClaudeError)) throw e; return send(res, 200, { ok: false, error: e.message }); }
+  }
 
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || ''));
   if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);

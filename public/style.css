@@ -437,8 +437,6 @@ button.prow:hover { border-color: var(--sc, var(--acc)); transform: translateY(-
 /* ================= v4 : menu cohérent, classement en un geste, synthèse vivante ================= */
 aside#side { padding: 16px 12px 10px; }
 .brand { padding: 2px 8px 12px; }
-.newrow { display: grid; grid-template-columns: 1fr auto; gap: 6px; margin-bottom: 8px; }
-.newrow .btn { padding: 10px 14px; }
 .nav { gap: 2px; margin-bottom: 6px; }
 .navbtn { padding: 9px 12px; font-size: 14.5px; }
 .navbtn .ico { width: 18px; height: 18px; }
@@ -590,7 +588,6 @@ button.dtile:hover { transform: translateY(-2px); border-color: var(--sc); }
   .modalbox .grab { display: block; width: 40px; height: 4px; border-radius: 4px; background: var(--line2); margin: 10px auto 0; }
   .mbody { padding-bottom: calc(22px + env(safe-area-inset-bottom)); }
   .nav { grid-template-columns: 1fr 1fr; }
-  .newrow .btn { min-height: 46px; }
   .itemrow .item { padding-top: 13px; padding-bottom: 13px; }
   .mh { padding: 11px 12px; }
   .modrow .fold { height: 48px; width: 32px; }
