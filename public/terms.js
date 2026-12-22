@@ -3,6 +3,12 @@ const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+'
 const flat = s => s.toLowerCase().replace(/\s+/g, ' ');
 const matcher = forms => new RegExp('(?<![\\p{L}\\p{N}])(?:' + forms.sort((a, b) => b.length - a.length).map(esc).join('|') + ')(?![\\p{L}\\p{N}])', 'giu');
 
+/** Sens de lecture : « rtl » seulement si le texte est surtout en arabe. Une phrase française qui commence par un mot arabe reste de gauche à droite. */
+export function dirOf(text) {
+  const ar = (String(text).match(/\p{Script=Arabic}/gu) || []).length, all = (String(text).match(/\p{L}/gu) || []).length;
+  return ar > all / 2 ? 'rtl' : 'ltr';
+}
+
 /** Corrections possibles : [{ from, to, count }]. Seuls les termes validés comptent. */
 export function findFixes(text, terms) {
   const to = new Map();
