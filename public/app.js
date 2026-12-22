@@ -7,6 +7,7 @@ import { conceptState, weekOf } from './progress.js';
 import { families } from './graph.js';
 import { printDoc } from './print.js';
 import { pickCards, nextClass, inDays } from './review.js';
+import { todayActions } from './today.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
@@ -46,7 +47,6 @@ const ICONS = {
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
-  user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20c.6-4 3.400-6 7-6s6.400 2 7 6"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
   home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
   dots: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
@@ -158,7 +158,7 @@ const courses = new Map();      // id -> cours (sans transcription)
 const tx = new Map();           // id -> transcription complète
 const dirty = new Set();
 const progress = new Map();     // id du cours -> { enregistrement: secondes transcrites }, envoyé avec le texte
-let route = { name: 'home' }, tab = 'atelier';
+let route = { name: 'home' }, tab = 'atelier', focusOn = '';   // tab : 'resume' (Comprendre), 'fiches' (Réviser) ou 'atelier' (Source) ; focusOn : partie de la page à montrer
 let quiz = null, rv = null, gsel = null, showCourseNodes = true, gmode = (() => { try { return localStorage.getItem('cs-graph') === 'progress' ? 'progress' : 'family'; } catch { return 'family'; } })();
 const prevStage = new Map();
 
@@ -188,34 +188,39 @@ const sorted = () => [...courses.values()].sort((a, b) => b.created - a.created)
 const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 
 /* ============================== routage ============================== */
+const COURSE_TABS = [['resume', 'Comprendre'], ['fiches', 'Réviser'], ['atelier', 'Source']];
+const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
+const MODULE_TABS = [['cours', 'Cours'], ['prochain', 'Prochain cours'], ['synthese', 'Synthèse'], ['examen', 'Examen et glossaire']];
 function parseHash() {
-  const p = location.hash.replace(/^#\/?/, '').split('/');
-  if (p[0] === 'c' && p[1]) { route = { name: 'course', id: p[1] }; const cc = courses.get(p[1]); tab = p[2] || (cc?.analysis ? 'resume' : cc?.source === 'notes' ? 'notes' : 'atelier'); }
-  else if (p[0] === 'm' && p[1]) route = { name: 'module', id: p[1] };
+  const p = location.hash.replace(/^#\/?/, '').split('/'); focusOn = '';
+  if (p[0] === 'c' && p[1]) {
+    route = { name: 'course', id: p[1] }; focusOn = TAB_PART[p[2]] ? p[2] : ''; tab = TAB_PART[p[2]] || p[2];
+    if (!COURSE_TABS.some(([k]) => k === tab)) tab = courses.get(p[1])?.analysis ? 'resume' : 'atelier';
+  }
+  else if (p[0] === 's' && p[1]) route = { name: 'subject', id: p[1] === 'none' ? '' : p[1] };
+  else if (p[0] === 'm' && p[1]) route = { name: 'module', id: p[1], tab: MODULE_TABS.some(([k]) => k === p[2]) ? p[2] : 'cours' };
   else if (p[0] === 'exam' && p[1]) route = { name: 'exam', id: p[1] };
   else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
-  else if (p[0] === 'review') route = { name: 'review' };
-  else if (p[0] === 'ask') route = { name: 'ask' };
-  else if (p[0] === 'manage') route = { name: 'manage' };
-  else if (p[0] === 'account') route = { name: 'account' };
-  else if (p[0] === 'recordings') route = { name: 'recordings' };
-  else if (p[0] === 'courses') route = { name: 'courses' };
+  else if (['review', 'ask', 'manage', 'account', 'recordings', 'courses'].includes(p[0])) route = { name: p[0] };
   else if (p[0] === 'search') route = { name: 'search', q: (() => { try { return decodeURIComponent(p.slice(1).join('/')); } catch { return p.slice(1).join('/'); } })() };
   else route = { name: 'home' };
 }
 function go(hash) { if (location.hash === hash) { onRoute(); } else location.hash = hash; }
 async function onRoute() {
-  parseHash(); quiz = null; toggleDrawer(false); closeModal();
+  parseHash(); quiz = null; closeModal();
+  if ($('#main').dataset.at !== location.hash) $('#main').scrollTo({ top: 0, behavior: 'instant' });
   if (route.name === 'course') {
     if (!courses.has(route.id)) return go('#/');
     if (!tx.has(route.id)) { render(); try { const f = await api('/api/courses/' + route.id); tx.set(route.id, f.transcript || ''); } catch {} }
   }
-  if (['module', 'exam'].includes(route.name) && !moduleOf(route.id)) return go('#/');
+  if (['module', 'exam'].includes(route.name) && !moduleOf(route.id)) return go('#/courses');
+  if (route.name === 'subject' && route.id && !subjectOf(route.id)) return go('#/courses');
   if (route.name === 'review') startReview(null);
   if (route.name === 'recordings') await refreshList().catch(() => {});
   if (route.name === 'ask' && !asks) loadAsks().catch(e => flash(e.message));
   if (route.name === 'search') { sr.q = route.q || ''; sr.filter = ''; sr.data = null; sr.busy = sr.q.trim().length >= 2; render(); if (sr.busy) { const q = sr.q, d = await fetchSearch(q); if (route.name === 'search' && sr.q === q) { sr.data = d; sr.busy = false; } } }
   render();
+  if (focusOn) $('#sec-' + focusOn)?.scrollIntoView({ block: 'start' });
 }
 
 /* ============================== connexion ============================== */
@@ -514,8 +519,9 @@ function startPolling() {
     const busy = [...courses.values()].some(isBusy), mw = meta.modules.some(mo => modWorking(mo) || jobBusy(mo.examStatus) || jobBusy(mo.prepStatus));
     if (!busy && !mw) return;
     try {
+      const stages = () => JSON.stringify([[...courses.values()].map(c => c.status?.stage), meta.modules.map(m => m.status?.stage)]), before = stages();
       await refreshList(); await loadMeta();
-      let redraw = false;
+      let redraw = ['courses', 'subject', 'module'].includes(route.name) && stages() !== before;
       for (const mo of meta.modules) {
         const ps = prevMod.get(mo.id), st = mo.status?.stage; prevMod.set(mo.id, st);
         if (ps && ['queued', 'analyzing'].includes(ps) && !['queued', 'analyzing'].includes(st)) {
@@ -530,7 +536,7 @@ function startPolling() {
         if (jobBusy(prevPrep.get(mo.id)) && !jobBusy(mo.prepStatus) && route.name === 'module' && route.id === mo.id) redraw = true;
         prevPrep.set(mo.id, mo.prepStatus);
       }
-      renderSide(); updateAnalysisUI(); updateModuleUI(); if (paintLib) paintLib();
+      renderSide(); updateAnalysisUI(); updateModuleUI();
       if (redraw) renderMain();
     } catch {}
   }, 2500);
@@ -542,11 +548,11 @@ function updateModuleUI() {
 async function createCourse(source, extra) {
   const c = await api('/api/courses', { method: 'POST', body: { source: source === 'notes' ? 'notes' : 'audio', ...extra } });
   courses.set(c.id, { ...c, words: 0, notes: [] }); tx.set(c.id, '');
-  go('#/c/' + c.id + '/' + (source === 'notes' ? 'notes' : 'atelier'));
+  go('#/c/' + c.id + '/atelier');
   for (let i = 0; i < 100 && route.id !== c.id; i++) await sleep(10); // la page du cours doit être ouverte avant de lancer l'écoute
   return c;
 }
-/* Parcours guidé : 1. où ranger le cours, 2. d'où vient le son. La suite se passe dans l'atelier. */
+/* Parcours guidé : 1. où ranger le cours, 2. d'où vient le son. La suite se passe dans l'onglet Source. */
 function newCourse(source, moduleId) {
   if (rec.active || imp) { flash('Termine d’abord l’écoute ou l’import en cours.'); return; }
   const open = meta.modules.filter(m => !m.closed), recent = sorted().find(c => open.some(m => m.id === c.moduleId));
@@ -644,37 +650,20 @@ for (const key of Object.keys(PANELS)) setPanel(key, panelWidth(key));
 $('#app').append(resizer('side-w', () => $('#side'), { id: 'sidegrip' }));
 
 /* ============================== navigation mobile ============================== */
-function toggleDrawer(force) {
-  const side = $('#side'), open = typeof force === 'boolean' ? force : !side.classList.contains('open');
-  side.classList.toggle('open', open); const sc = $('#scrim'); if (sc) sc.classList.toggle('on', open);
-  renderBottom();
-}
-function closeSheet() { const sh = $('#sheet'); if (sh) { sh.hidden = true; sh.replaceChildren(); } }
-function openMore() {
-  const sh = $('#sheet'); if (!sh) return; sh.hidden = false;
-  const opt = (ic, title, sub, fn) => h('button', { class: 'sheetopt', onclick: () => { closeSheet(); fn(); } }, h('span', { class: 'ic' }, icon(ic, 24)), h('span', {}, h('b', {}, title), sub ? h('small', {}, sub) : null));
-  sh.replaceChildren(h('div', { class: 'sheetbg', onclick: closeSheet }), h('div', { class: 'sheetbox' }, h('div', { class: 'grab' }), h('h3', {}, 'Plus'),
-    opt('graph', 'Graphe de connaissances', 'Les notions reliées entre tes cours', () => go('#/graph')),
-    opt('spark', 'Demander à mes cours', 'Une réponse tirée de tes cours et de tes notes', () => go('#/ask')),
-    opt('mic', 'Mes enregistrements', 'Réécouter, télécharger ou supprimer le son', () => go('#/recordings')),
-    opt('folder', 'Organiser', 'Matières, modules, professeurs, élèves', () => go('#/manage')),
-    opt('user', 'Mon compte', 'Nom, mot de passe, connexion Claude, thème', () => go('#/account')),
-    h('button', { class: 'btn ghost', style: 'width:100%;margin-top:6px', onclick: closeSheet }, 'Fermer')));
-}
+const IN_SUBJECTS = ['courses', 'subject', 'module', 'exam', 'course', 'recordings', 'manage'];
 function renderBottom() {
-  const nav = $('#bnav'); if (!nav) return;
   const due = todayList().length;
-  const b = (label, ic, on, fn, badge) => h('button', { class: 'bn' + (on ? ' on' : ''), 'aria-label': label, onclick: fn }, icon(ic, 22), h('span', {}, label), badge ? h('i', { class: 'bnb' }, badge) : null);
-  nav.replaceChildren(
+  const b = (label, ic, on, fn, badge) => h('button', { class: 'bn' + (on ? ' on' : ''), onclick: fn }, icon(ic, 22), h('span', {}, label), badge ? h('i', { class: 'bnb' }, badge) : null);
+  $('#bnav').replaceChildren(
     b('Accueil', 'home', route.name === 'home', () => go('#/')),
-    b('Modules', 'list', ['courses', 'course', 'module'].includes(route.name), () => go('#/courses')),
-    h('button', { class: 'bn plus', 'aria-label': 'Nouveau cours', onclick: () => newCourse('audio') }, icon('plus', 26)),
+    b('Matières', 'list', IN_SUBJECTS.includes(route.name), () => go('#/courses')),
+    h('button', { class: 'bn plus', 'aria-label': 'Enregistrer un cours', onclick: () => newCourse('audio') }, icon('mic', 26)),
     b('Réviser', 'cards', route.name === 'review', () => go('#/review'), due || null),
-    b('Plus', 'dots', ['graph', 'ask', 'recordings', 'manage', 'account', 'search'].includes(route.name), openMore));
+    b('Demander', 'spark', route.name === 'ask', () => go('#/ask')));
 }
 
 /* ============================== rendu : coque ============================== */
-function render() { renderSide(); renderMain(); renderBottom(); paintTop(); }
+function render() { renderSide(); renderMain(); renderBottom(); paintTop(); renderDock(); }
 function dueList(scope) { const out = [], now = Date.now(); courses.forEach(c => { if (scope && c.id !== scope) return; arr(c.cards).forEach((card, i) => { if (!card.due || card.due <= now) out.push({ c, card, i }); }); }); return out; }
 // fiches du jour : une dose limitée, les plus utiles d'abord ; « extra » ajoute une dose quand on veut continuer
 const DOSES = [10, 20, 40, 100];
@@ -684,53 +673,24 @@ const doneToday = () => (meta.activity || {})[ymd(new Date())] || 0;
 const classOf = mo => mo.closed ? null : nextClass(mo.days);
 const soonModules = () => meta.modules.filter(mo => { const n = classOf(mo); return n && n.wait <= 1; });
 const todayList = () => pickCards(dueList(), { now: Date.now(), left: Math.max(0, dose() + extra - doneToday()), soon: new Set(soonModules().map(mo => mo.id)) });
-const recents = n => [...courses.values()].sort((a, b) => (b.updated || b.created) - (a.updated || a.created)).slice(0, n);
 const placeLabel = c => [c.subject || 'Sans matière', moduleOf(c.moduleId)?.name].filter(Boolean).join(' › ');
 const put = (box, ...kids) => box.replaceChildren(...kids.flat(9).filter(k => k != null && k !== false));
-const dotOf = c => 'dot ' + (isBusy(c) ? 'busy' : c.status?.stage === 'error' ? 'err' : c.analysis ? 'ok' : '');
 
-/* barre latérale : le squelette est construit une fois (le champ de recherche garde le focus), puis chaque zone se redessine seule */
-const fold = new Set((() => { try { return JSON.parse(localStorage.getItem('cs-fold') || '[]'); } catch { return []; } })());
-let finderQ = '';
-function toggleFold(k) { if (fold.has(k)) fold.delete(k); else fold.add(k); try { localStorage.setItem('cs-fold', JSON.stringify([...fold])); } catch {} renderMain(); }
-function buildSide(side) {
-  side.replaceChildren(
-    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'cours', h('span', {}, 'studio')), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
-    h('div', { id: 'recbox' }),
-    h('div', { class: 'nav', id: 'navbox' }),
-    h('div', { class: 'grow' }),
-    h('div', { class: 'sidefoot', id: 'footbox' }));
-}
-function paintRec() {
-  const box = $('#recbox'); if (!box) return;
-  put(box, rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : null);
-}
-function paintNav() {
-  const box = $('#navbox'); if (!box) return; const due = todayList().length;
-  const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
-  const grp = label => h('div', { class: 'navgrp' }, label);
-  put(box, nb('#/', 'home', 'Accueil', route.name === 'home'),
-    grp('Apprendre'), nb('#/courses', 'list', 'Mes modules', ['courses', 'course', 'module'].includes(route.name)), nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), nb('#/ask', 'spark', 'Demander', route.name === 'ask'), nb('#/graph', 'graph', 'Graphe', route.name === 'graph'),
-    grp('Créer'), h('button', { class: 'navbtn new', onclick: () => newCourse('audio') }, icon('plus'), 'Enregistrer un cours'), nb('#/recordings', 'mic', 'Mes enregistrements', route.name === 'recordings'),
-    grp('Gérer'), nb('#/manage', 'folder', 'Organiser', route.name === 'manage'), nb('#/account', 'user', 'Mon compte', route.name === 'account'));
-}
-function paintFoot() {
-  const box = $('#footbox'); if (!box) return; const nm = meName();
-  put(box,
-    h('button', { class: 'me', onclick: () => go('#/account'), title: 'Mon compte' }, h('span', { class: 'avatar sm' }, initialOf(nm || 'M')), h('span', { class: 'mt' }, h('b', {}, nm || 'Mon espace'), h('small', {}, 'Espace personnel'))),
-    hasApk ? h('a', { class: 'ibtn', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk', title: 'Télécharger l’app Android', 'aria-label': 'Télécharger l’app Android' }, icon('down', 17)) : null,
-    h('button', { class: 'ibtn', title: 'Quitter', 'aria-label': 'Quitter', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17)));
-}
 function renderSide() {
-  const side = $('#side'); if (!side) return;
-  if (!side.dataset.built) { buildSide(side); side.dataset.built = '1'; }
-  paintRec(); paintNav(); paintFoot();
+  const due = todayList().length;
+  const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
+  put($('#side'),
+    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'cours', h('span', {}, 'studio')), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
+    h('button', { class: 'btn pri newbtn', onclick: () => newCourse('audio') }, icon('mic', 18), 'Enregistrer un cours'),
+    h('nav', { class: 'nav', 'aria-label': 'Menu' }, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/courses', 'list', 'Mes matières', IN_SUBJECTS.includes(route.name)),
+      nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), nb('#/ask', 'spark', 'Demander', route.name === 'ask'), nb('#/graph', 'graph', 'Graphe', route.name === 'graph')));
 }
 
 function renderMain() {
   const m = $('#main'); m.replaceChildren();
-  let body;
-  if (route.name === 'graph') body = viewGraph();
+  let body; const focus = onAir(); document.body.classList.toggle('onair', focus);
+  if (focus) body = viewLive(cur());
+  else if (route.name === 'graph') body = viewGraph();
   else if (route.name === 'review') body = viewReview();
   else if (route.name === 'recordings') body = viewRecordings();
   else if (route.name === 'manage') body = viewManage();
@@ -739,7 +699,8 @@ function renderMain() {
   else if (route.name === 'module') body = viewModule(moduleOf(route.id));
   else if (route.name === 'exam') body = viewExam(moduleOf(route.id));
   else if (route.name === 'search') body = viewSearch();
-  else if (route.name === 'courses') body = viewCourses();
+  else if (route.name === 'courses') body = viewSubjects();
+  else if (route.name === 'subject') body = viewSubject(subjectOf(route.id));
   else { const c = cur(); body = c ? viewCourse(c) : viewHome(); }
   // l'animation d'entrée ne rejoue pas quand la même page se redessine
   m.append(h('div', { class: 'wrap' + (m.dataset.at === location.hash ? ' still' : '') }, body)); m.dataset.at = location.hash;
@@ -770,7 +731,6 @@ function weekStats() {
   for (let i = 0; i < 400; i++) { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() - i); if ((act[ymd(d)] || 0) > 0) streak++; else if (i > 0) break; }
   return { days, streak, week: days.reduce((n, d) => n + d.rev, 0), added: days.reduce((n, d) => n + d.add, 0) };
 }
-const masteryOf = c => { const k = arr(c.cards); return k.length ? Math.round(k.filter(x => (x.box || 0) >= 3).length / k.length * 100) : 0; };
 
 function ringArt(col) {
   return S('svg', { viewBox: '0 0 250 170', 'aria-hidden': 'true' },
@@ -798,64 +758,46 @@ function rhythmChart(days) {
   return svg;
 }
 
+// ce qui reste à faire sur un cours : reprendre sa transcription, lancer son analyse, ou rien
+const pendingOf = c => isBusy(c) || imp?.id === c.id ? null : savedRecs(c).some(r => isPartial(r) && !isLive(r)) ? 'resume' : !c.analysis && ((c.words || 0) >= 15 || arr(c.notes).length) ? 'analyze' : null;
+/* Une action du jour : { icon, tag, title, text, label, fn, alt: [libellé, fonction], color } */
+function actionOf(a) {
+  const mo = a.module || moduleOf(a.course?.moduleId), c = a.course, color = mo ? modColor(mo) : c ? subjColor(c.subject) : '#7164ef', prep = () => go('#/m/' + mo.id + '/prochain');
+  return { color, ...({
+    record: () => ({ icon: 'mic', tag: 'Aujourd’hui', title: 'C’est jour de cours : ' + mo.name, text: 'Lance l’enregistrement quand le cours commence. Tu peux aussi relire ta préparation avant.', label: 'Enregistrer le cours', fn: () => newCourse('audio', mo.id), alt: ['Préparer le cours', prep] }),
+    prepare: () => ({ icon: 'book', tag: 'Demain', title: 'Prépare ton cours : ' + mo.name, text: 'Rappel du dernier cours, points fragiles et questions à poser.', label: 'Préparer', fn: prep }),
+    resume: () => ({ icon: 'mic', tag: 'À terminer', title: 'Transcription à reprendre : ' + c.title, text: 'Le son est sauvegardé, il reste une partie à transcrire.', label: 'Reprendre', fn: () => go('#/c/' + c.id + '/atelier') }),
+    analyze: () => ({ icon: 'spark', tag: 'À terminer', title: 'Cours à analyser : ' + c.title, text: 'Claude en tirera le résumé, les chapitres, les fiches et le quiz.', label: 'Ouvrir le cours', fn: () => go('#/c/' + c.id + '/atelier') }),
+    review: () => ({ icon: 'cards', tag: 'À réviser', title: plural(a.n, 'fiche à revoir', 'fiches à revoir') + ' aujourd’hui', text: 'Environ ' + Math.max(1, Math.round(a.n * .4)) + ' min, les plus utiles d’abord.', label: 'Commencer', fn: () => go('#/review') }),
+    practice: () => ({ icon: 'check', tag: 'En pratique', title: 'As-tu appliqué ton cours aujourd’hui ?', text: 'Coche tes actions de la semaine, juste en dessous.', label: 'Voir mes actions', fn: () => $('#practice').scrollIntoView({ block: 'center', behavior: 'smooth' }) }),
+    continue: () => ({ icon: 'book', tag: 'Dernier cours', title: c.title, text: placeLabel(c) + ' · modifié ' + ago(c.updated || c.created), label: 'Continuer', fn: () => go('#/c/' + c.id) }),
+    new: () => ({ icon: 'mic', tag: 'Pour commencer', title: 'Enregistre ton premier cours', text: 'Il sera transcrit, résumé et transformé en fiches.', label: 'Enregistrer un cours', fn: () => newCourse('audio') })
+  })[a.kind]() };
+}
 function viewHome() {
   if (!courses.size && !meta.modules.length) return viewWelcome();
-  const due = todayList(), last = recents(1)[0];
-  const open = meta.modules.filter(m => !m.closed), shut = meta.modules.filter(m => m.closed);
-  const wk = weekStats();
-  const allCards = [...courses.values()].flatMap(c => arr(c.cards));
-  const mastered = allCards.filter(k => (k.box || 0) >= 3).length;
+  const open = meta.modules.filter(m => !m.closed), wk = weekStats(), practice = practiceList();
+  const today = ymd(new Date()), todo = practice.some(c => c.actions.some(x => !x.days.includes(today)));
+  const [first, ...rest] = todayActions({ modules: open, courses: [...courses.values()], pending: pendingOf, due: todayList().length, practice: todo }).map(actionOf);
+  const next = rest.filter(x => x.icon !== 'check').slice(0, 4);   // les actions à cocher ont déjà leur bloc sur la page
+  if (pcLate() && !pcState.ready && !pcBusy) next.push({ icon: 'down', color: '#36a6e8', title: 'Copier la sauvegarde sur ce PC', text: 'La copie du jour n’est pas encore faite.', fn: pcGo });
+  const hero = h('section', { class: 'rhero', style: '--sc:' + first.color }, h('div', { class: 'rh-body' }, h('span', { class: 'pill' }, first.tag), h('h2', { dir: 'auto' }, first.title), h('p', { class: 'rh-meta', dir: 'auto' }, first.text),
+      h('div', { class: 'rh-act' }, h('button', { class: 'btn pri', onclick: first.fn }, icon(first.icon, 17), first.label), first.alt ? h('button', { class: 'btn', onclick: first.alt[1] }, first.alt[0]) : null)),
+    h('div', { class: 'rh-art' }, ringArt(first.color)));
+  const allCards = [...courses.values()].flatMap(c => arr(c.cards)), mastered = allCards.filter(k => (k.box || 0) >= 3).length;
   const mins = Math.round([...courses.values()].reduce((n, c) => n + (c.words || 0), 0) / 140), analysed = [...courses.values()].filter(c => c.analysis).length;
-  const modCard = mo => {
-    const sy = mo.synth, list = modCourses(mo), done = list.filter(c => c.analysis).length, work = modWorking(mo);
-    const text = sy ? clip(unmd(mo.closed && sy.conclusion ? sy.conclusion : sy.overview), 230) : done ? 'La synthèse arrive…' : 'Pas encore de synthèse : elle se crée dès qu’un cours du module est analysé.';
-    return h('button', { class: 'mlive', style: '--sc:' + modColor(mo), onclick: () => go('#/m/' + mo.id) },
-      h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (work ? ' busy' : '') }), subjectOf(mo.subjectId)?.name || 'Sans matière'),
-        mo.closed ? h('span', { class: 'chip ok' }, 'Clôturé') : work ? h('span', { class: 'chip warn' }, 'Mise à jour…') : mo.stale && sy ? h('span', { class: 'chip warn' }, 'À actualiser') : null),
-      h('h3', { dir: 'auto' }, mo.name), h('p', { dir: 'auto' }, text),
-      h('div', { class: 'bar' }, h('span', { style: 'width:' + (list.length ? Math.round(done / list.length * 100) : 0) + '%' })),
-      h('small', {}, done + ' / ' + list.length + (list.length > 1 ? ' cours analysés' : ' cours analysé')));
-  };
-  const courseRow = c => h('button', { class: 'drow', style: '--sc:' + subjColor(c.subject), onclick: () => go('#/c/' + c.id) },
-    h('i'), h('span', { class: 'dt' }, h('b', { dir: 'auto' }, (c.number ? c.number + '. ' : '') + c.title), h('small', {}, placeLabel(c) + ' · ' + fmtDate(c.created))), h('span', { class: dotOf(c) }));
-
-  const hero = last ? (() => {
-    const col = subjColor(last.subject), pc = masteryOf(last), mo = moduleOf(last.moduleId), tc = teacherOf(last);
-    return h('section', { class: 'rhero', style: '--sc:' + col },
-      h('div', { class: 'rh-body' },
-        h('span', { class: 'pill' }, 'À reprendre'),
-        h('h2', { dir: 'auto' }, last.title),
-        h('p', { class: 'rh-meta' }, [last.subject || 'Sans matière', mo && mo.name, last.number ? 'Cours ' + last.number : '', tc && tc.name].filter(Boolean).join('  ·  ')),
-        h('div', { class: 'rh-act' }, h('button', { class: 'btn pri', onclick: () => go('#/c/' + last.id) }, 'Continuer', icon('chev', 16)), h('span', { class: 'mute small' }, 'Modifié ' + ago(last.updated || last.created)))),
-      h('div', { class: 'rh-art' }, ringArt(col), h('small', {}, (last.number ? 'Cours ' + last.number : 'Cours') + '  ·  ' + (last.analysis ? pc + ' % maîtrisé' : 'à analyser'))));
-  })() : null;
-
   const metric = (cls, ic, val, lab, sub) => h('div', { class: 'metric ' + cls }, h('span', { class: 'mi' }, icon(ic, 18)), h('b', {}, val), h('small', {}, lab + (sub ? '  ·  ' + sub : '')));
-  const week = h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Votre semaine'), h('span', { class: 'mute small' }, wk.week + ' fiche' + (wk.week > 1 ? 's' : '') + ' revue' + (wk.week > 1 ? 's' : '') + ' en 7 jours')),
-    h('div', { class: 'metrics' },
-      metric('m1', 'mic', mins >= 60 ? Math.floor(mins / 60) + ' h ' + pad2(mins % 60) : mins + ' min', 'Cours transcrits', '≈ estimé'),
-      metric('m2', 'book', analysed + (analysed > 1 ? ' cours' : ' cours'), 'Analysés par Claude', wk.added ? '+' + wk.added + ' cette semaine' : ''),
-      metric('m3', 'spark', mastered + (mastered > 1 ? ' fiches' : ' fiche'), 'Solidement mémorisées', ''),
-      metric('m4', 'cards', wk.streak + (wk.streak > 1 ? ' jours' : ' jour'), 'Série de révision', '')));
-  const chart = h('section', { class: 'panel' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'Rythme d’étude'), h('small', {}, 'Fiches revues par jour, et cours ajoutés')), h('span', { class: 'chip' }, '7 derniers jours')), rhythmChart(wk.days));
-
-  const bySubj = new Map();
-  due.forEach(({ c }) => { const k = c.subject || 'Sans matière'; const g = bySubj.get(k) || { n: 0, c0: c }; g.n++; bySubj.set(k, g); });
-  const review = h('section', { class: 'panel rev' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'À réviser aujourd’hui'), h('small', {}, due.length ? due.length + ' carte' + (due.length > 1 ? 's' : '') + ' · environ ' + Math.max(1, Math.round(due.length * .4)) + ' min' : 'Tout est à jour'))),
-    due.length ? h('div', { class: 'rlist' }, [...bySubj.entries()].slice(0, 5).map(([k, g]) => h('button', { class: 'rrow', style: '--sc:' + subjColor(k === 'Sans matière' ? '' : k), onclick: () => go('#/review') },
-      h('span', { class: 'rn' }, g.n), h('span', { class: 'rt' }, h('b', { dir: 'auto' }, k), h('small', { dir: 'auto' }, clip(g.c0.title, 40))), icon('chev', 16))))
-      : h('p', { class: 'mute small', style: 'padding:6px 4px 14px' }, 'Rien à revoir pour l’instant. Les fiches reviennent selon tes réponses.'),
-    h('button', { class: 'btn pri wide', disabled: !due.length, onclick: () => go('#/review') }, 'Commencer la session', icon('chev', 16)));
-
-  const reminders = soonModules().map(mo => h('div', { class: 'status' }, icon('book', 18), h('span', { style: 'flex:1', dir: 'auto' }, 'Cours ' + inDays(classOf(mo).wait) + ' : ' + mo.name + '. Ses fiches passent en premier dans la révision.'), h('button', { class: 'btn sm pri', onclick: () => { go('#/m/' + mo.id); setTimeout(() => $('#sec-prep')?.scrollIntoView({ block: 'start' }), 300); } }, 'Préparer')));
-  if (pcLate() && !pcState.ready && !pcBusy) reminders.push(h('div', { class: 'status' }, icon('down', 18), h('span', { style: 'flex:1' }, 'La sauvegarde du jour n’est pas encore sur ce PC.'), h('button', { class: 'btn sm pri', onclick: pcGo }, 'Copier')));
-  return h('div', { class: 'dash' }, reminders,
-    h('div', { class: 'homegrid' }, h('div', { class: 'hg-main' }, hero, practiceHome(), week, chart), h('aside', { class: 'hg-side' }, review,
-      h('section', { class: 'panel addp' }, h('h3', {}, 'Ajouter un cours'),
-        h('button', { class: 'btn pri wide', onclick: () => newCourse('audio') }, icon('mic', 16), 'Avec audio ou vidéo'), h('button', { class: 'btn wide', onclick: () => newCourse('notes') }, icon('book', 16), 'À partir de notes')))),
-    open.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Modules en cours'), h('span', { class: 'mute small' }, 'Chaque synthèse se met à jour toute seule à chaque nouveau cours analysé')), h('div', { class: 'mgrid2' }, open.map(modCard))) : null,
-    shut.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Modules clôturés'), h('span', { class: 'mute small' }, 'Bilan final écrit')), h('div', { class: 'mgrid2' }, shut.map(modCard))) : null,
-    courses.size ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Derniers cours')), h('div', { class: 'dlist' }, recents(6).map(courseRow))) : null);
+  return h('div', { class: 'dash' }, hero,
+    next.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Ensuite')), h('div', { class: 'dlist' }, next.map(x => h('button', { class: 'drow', style: '--sc:' + x.color, onclick: x.fn }, h('span', { class: 'di' }, icon(x.icon, 17)), h('span', { class: 'dt' }, h('b', { dir: 'auto' }, x.title), h('small', { dir: 'auto' }, x.text)), icon('chev', 16))))) : null,
+    practiceHome(practice),
+    open.length ? h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Mes modules en cours'), h('button', { class: 'btn sm ghost', onclick: () => go('#/courses') }, 'Mes matières', icon('chev', 14))), h('div', { class: 'mgrid2' }, open.map(moduleTile))) : null,
+    h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Ma semaine'), h('span', { class: 'mute small' }, plural(wk.week, 'fiche revue', 'fiches revues') + ' en 7 jours')),
+      h('div', { class: 'metrics' },
+        metric('m1', 'mic', mins >= 60 ? Math.floor(mins / 60) + ' h ' + pad2(mins % 60) : mins + ' min', 'Cours transcrits', '≈ estimé'),
+        metric('m2', 'book', analysed + ' cours', 'Analysés par Claude', wk.added ? '+' + wk.added + ' cette semaine' : ''),
+        metric('m3', 'spark', plural(mastered, 'fiche', 'fiches'), 'Solidement mémorisées', ''),
+        metric('m4', 'cards', plural(wk.streak, 'jour', 'jours'), 'Série de révision', '')),
+      h('div', { class: 'panel' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'Rythme d’étude'), h('small', {}, 'Fiches revues par jour, et cours ajoutés')), h('span', { class: 'chip' }, '7 derniers jours')), rhythmChart(wk.days))));
 }
 
 /* ============================== barre du haut + moteur de recherche ============================== */
@@ -911,19 +853,32 @@ function buildTop() {
     else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) { e.preventDefault(); $('#gq').focus(); }
   });
 }
+// Mes matières > matière (ses modules) > module > cours ; null hors de ce parcours
+function pathOf() {
+  const root = ['Mes matières', '#/courses'], subj = id => [subjectOf(id)?.name || 'Sans matière', '#/s/' + (id || 'none')], mo = moduleOf(route.id), c = cur(), last = list => [...list.slice(0, -1), [list[list.length - 1][0]]];
+  if (route.name === 'recordings') return [root, ['Mes enregistrements']];
+  if (route.name === 'manage') return [root, ['Organiser']];
+  if (route.name === 'subject') return last([root, subj(route.id)]);
+  if (route.name === 'module') return last([root, subj(mo.subjectId), [mo.name]]);
+  if (route.name === 'exam') return [root, subj(mo.subjectId), [mo.name, '#/m/' + mo.id + '/examen'], ['Examen']];
+  if (!c) return null;
+  const inMod = moduleOf(c.moduleId);
+  return [root, subj(c.subjectId), ...(inMod ? [[inMod.name, '#/m/' + inMod.id]] : []), [c.number ? 'Cours ' + c.number : c.title]];
+}
 function paintTop() {
   buildTop();
   const t = $('#tbtitle'), av = $('#tbav'); if (!t || !av) return;
   const nm = meName(); av.textContent = initialOf(nm || 'M'); av.title = (nm ? nm + ' · ' : '') + 'Mon compte';
-  let a = '', b = '';
+  const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
+  const path = pathOf(); t.classList.toggle('path', !!path);
+  if (path) return put(t, h('nav', { class: 'crumbs', 'aria-label': 'Fil d’Ariane' }, path.map(([label, hash], i) => [i ? icon('chev', 13) : null, hash ? h('button', { dir: 'auto', onclick: () => go(hash) }, label) : h('b', { dir: 'auto', 'aria-current': 'page' }, label)])));
+  let a, b;
   if (route.name === 'home') {
     const hr = new Date().getHours(), ds = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-    a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1) + ' · votre espace d’apprentissage';
-  } else if (route.name === 'course') { const c = cur(); a = c ? (c.subject || 'Cours') : 'Cours'; b = (c && [moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : ''].filter(Boolean).join(' · ')) || 'Fiche du cours'; }
-  else if (['module', 'exam'].includes(route.name)) { a = route.name === 'exam' ? 'Examen' : 'Module'; b = (moduleOf(route.id) || {}).name || ''; }
-  else { a = { account: 'Mon compte', courses: 'Mes modules', review: 'Révision espacée', graph: 'Graphe de connaissances', recordings: 'Mes enregistrements', manage: 'Organiser', search: 'Recherche', ask: 'Demander à mes cours' }[route.name] || ''; b = { account: 'Ton identité, la connexion à Claude et tes réglages', courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', ask: 'Une réponse tirée de tes cours et de tes notes', recordings: 'Le son de tes cours, en privé sur ton serveur', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
+    a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1);
+  } else [a, b] = { account: ['Mon compte', 'Ton identité, la connexion à Claude et tes réglages'], courses: ['Mes matières', 'Choisis une matière pour voir ses modules'], review: ['Révision espacée', 'Les fiches à revoir aujourd’hui'], graph: ['Graphe de connaissances', 'Les notions reliées entre tous tes cours'],
+    search: ['Recherche', 'Cours, notions, notes, transcriptions'], ask: ['Demander à mes cours', 'Une réponse tirée de tes cours et de tes notes'] }[route.name];
   put(t, h('b', {}, a), h('small', {}, b));
-  const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
 }
 
 function viewSearch() {
@@ -977,18 +932,16 @@ function showModal(title, sub, ...kids) {
 function openMove(c) {
   const pick = async body => {
     closeModal();
-    if (await patchLinks(c, body)) { if ((route.name === 'course' && route.id === c.id) || route.name === 'courses') renderMain(); flash('« ' + clip(c.title, 40) + ' » est classé : ' + placeLabel(c) + '.'); }
+    if (await patchLinks(c, body)) { if ((route.name === 'course' && route.id === c.id) || ['subject', 'module'].includes(route.name)) renderMain(); flash('« ' + clip(c.title, 40) + ' » est classé : ' + placeLabel(c) + '.'); }
   };
   const here = (sid, mid) => (c.subjectId || '') === sid && (c.moduleId || '') === mid;
   const opt = ({ ic, label, sub, sc, on, fn, off, add, indent }) => h('button', { class: 'mvopt' + (on ? ' on' : '') + (add ? ' add' : '') + (indent ? ' in' : ''), style: '--sc:' + sc, disabled: !!off, onclick: fn },
     icon(ic, 20), h('span', { class: 'mvt', dir: 'auto' }, h('b', {}, label), sub ? h('small', {}, sub) : null), on ? h('span', { class: 'ck' }, icon('check', 18)) : null);
   const newModule = async s => {
-    const name = (prompt('Nom du nouveau module dans « ' + s.name + ' » ? (ex. Qana’a)') || '').trim(); if (!name) return;
-    try { const mo = await api('/api/meta/modules', { method: 'POST', body: { name, subjectId: s.id } }); meta.modules.push(mo); await pick({ moduleId: mo.id }); } catch (e) { flash(e.message); }
+    const mo = await createMeta('modules', 'Nom du nouveau module dans « ' + s.name + ' » ? (ex. Qana’a)', { subjectId: s.id }); if (mo) await pick({ moduleId: mo.id });
   };
   const newSubject = async () => {
-    const name = (prompt('Nom de la nouvelle matière ?') || '').trim(); if (!name) return;
-    try { const it = await api('/api/meta/subjects', { method: 'POST', body: { name } }); meta.subjects.push(it); await pick({ subjectId: it.id, moduleId: '' }); } catch (e) { flash(e.message); }
+    const it = await createMeta('subjects', 'Nom de la nouvelle matière ?'); if (it) await pick({ subjectId: it.id, moduleId: '' });
   };
   const blocks = meta.subjects.map(s => {
     const mods = meta.modules.filter(m => m.subjectId === s.id).sort((a, b) => a.created - b.created);
@@ -1031,59 +984,56 @@ function titleBox(c) {
   requestAnimationFrame(fit); addEventListener('resize', fit, { once: true });
   return t;
 }
-/* ============================== page Cours (bibliothèque) ============================== */
-let libQ = '', libSubj = '', paintLib = null;
+/* ============================== mes matières, puis les modules d'une matière ============================== */
 const courseStat = c => isBusy(c) ? ['busy', 'Analyse en cours'] : c.status?.stage === 'error' ? ['err', 'Erreur']
   : c.analysis ? (notesPending(c).length ? ['warn', 'Notes à intégrer'] : ['ok', 'Analysé']) : arr(c.notes).length ? ['warn', 'Notes à analyser'] : ['', 'Pas analysé'];
-function viewCourses() {
-  const body = h('div', { class: 'libbody' }), chips = h('div', { class: 'schips' }), hero = h('div');
-  const paint = () => {
-    const q = norm(libQ), all = sorted();
-    const hay = c => norm([c.title, c.subject, moduleOf(c.moduleId)?.name, teacherOf(c)?.name, c.number ? 'cours ' + c.number : ''].filter(Boolean).join(' '));
-    const subjOk = k => !libSubj || (libSubj === '__none' ? !k : k === libSubj);
-    const vis = all.filter(c => subjOk(c.subject || '') && (!q || hay(c).includes(q)));
-    const chip = (v, label, n, col) => h('button', { class: 'schip' + (libSubj === v ? ' on' : ''), style: '--sc:' + col, onclick: () => { libSubj = v; paint(); } }, v ? h('b', { class: 'sd' }) : null, label, h('i', {}, n));
-    const noneN = all.filter(c => !c.subject).length;
-    put(chips, chip('', 'Tout', all.length, '#7658e9'), meta.subjects.map(sj => chip(sj.name, sj.name, all.filter(c => c.subject === sj.name).length, sj.color)), noneN ? chip('__none', 'Sans matière', noneN, '#8990a4') : null);
-    const last = recents(1)[0];
-    put(hero, last && !q && !libSubj ? h('div', { class: 'libhero', style: '--sc:' + subjColor(last.subject) },
-      h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'À reprendre'), h('b', { class: 'lt', dir: 'auto' }, (last.number ? last.number + '. ' : '') + last.title), h('small', {}, placeLabel(last))),
-      h('button', { class: 'btn pri', onclick: () => go('#/c/' + last.id) }, 'Continuer', icon('chev', 15))) : null);
-    const groups = new Map(), grp = k => { if (!groups.has(k)) groups.set(k, { mods: new Map(), loose: [] }); return groups.get(k); };
-    const modSubj = mo => (subjectOf(mo.subjectId) || {}).name || '';
-    if (!q) for (const mo of meta.modules) if (subjOk(modSubj(mo))) grp(modSubj(mo)).mods.set(mo.id, []);
-    for (const c of vis) { const mo = c.moduleId && moduleOf(c.moduleId); if (mo) { const g = grp(modSubj(mo)); if (!g.mods.has(mo.id)) g.mods.set(mo.id, []); g.mods.get(mo.id).push(c); } else grp(c.subject || '').loose.push(c); }
-    for (const g of groups.values()) { g.loose.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || b.created - a.created); for (const l of g.mods.values()) l.sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created); }
-    const keys = [...groups.keys()].sort((a, b) => (a === '') - (b === '') || a.localeCompare(b, 'fr'));
-    const row = c => { const st = courseStat(c); return h('div', { class: 'crow', style: '--sc:' + subjColor(c.subject) },
-      h('button', { class: 'cmain', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'cn' }, c.number || '·'),
-        h('span', { class: 'ct' }, h('b', { dir: 'auto' }, c.title), h('small', {}, [teacherOf(c)?.name, fmtDate(c.created)].filter(Boolean).join(' · '))), h('span', { class: 'st ' + st[0] }, st[1])),
-      h('button', { class: 'mv', title: 'Changer la matière ou le module', 'aria-label': 'Classer « ' + c.title + ' »', onclick: () => openMove(c) }, icon('dots', 18))); };
-    const modCard = (mo, list) => {
-      const key = 'm:' + mo.id, folded = !q && fold.has(key), sy = mo.synth;
-      const st = modWorking(mo) ? ['busy', 'Synthèse en cours…'] : mo.closed ? ['done', 'Clôturé · bilan final'] : mo.stale && sy ? ['stale', 'À actualiser'] : sy ? ['ok', 'Synthèse à jour'] : ['none', list.some(c => c.analysis) ? 'Synthèse à venir' : 'Pas de synthèse'];
-      return h('section', { class: 'modcard' + (folded ? ' folded' : ''), style: '--sc:' + modColor(mo) },
-        h('div', { class: 'mch' }, h('button', { class: 'fold', 'aria-expanded': String(!folded), 'aria-label': folded ? 'Déplier le module' : 'Replier le module', onclick: () => toggleFold(key) }, icon('chev', 16)),
-          h('span', { class: 'mdot' }), h('b', { class: 'mtitle', dir: 'auto' }, mo.name), h('span', { class: 'mcount' }, list.length + ' cours'),
-          h('span', { class: 'ms ' + st[0] }, h('i'), st[1]), h('span', { class: 'grow' }),
-          h('button', { class: 'btn sm', onclick: () => go('#/m/' + mo.id) }, icon(mo.closed ? 'lock' : 'spark', 15), 'Ouvrir la synthèse')),
-        folded ? null : list.length ? list.map(row) : h('div', { class: 'mute small', style: 'padding:10px 16px' }, 'Aucun cours dans ce module pour l’instant.'));
-    };
-    const blocks = keys.flatMap(k => {
-      const g = groups.get(k), mods = [...g.mods.entries()].map(([id, list]) => ({ mo: moduleOf(id), list })).filter(x => x.mo).sort((a, b) => a.mo.created - b.mo.created);
-      return [keys.length > 1 || k ? h('div', { class: 'sgrp2', style: '--sc:' + subjColor(k) }, h('i'), k || 'Sans matière') : null, ...mods.map(x => modCard(x.mo, x.list)),
-        g.loose.length ? h('section', { class: 'modcard loose', style: '--sc:' + subjColor(k) }, h('div', { class: 'mch' }, h('span', { class: 'mdot' }), h('b', { class: 'mtitle' }, 'Sans module'), h('span', { class: 'mcount' }, g.loose.length + ' cours')), g.loose.map(row)) : null];
-    });
-    put(body, blocks.length ? blocks : h('div', { class: 'card empty' }, h('h2', {}, q ? 'Aucun résultat' : 'Aucun cours pour l’instant'),
-      h('p', {}, q ? 'Essaie un autre mot, ou une autre matière.' : 'Écoute un cours ou dépose tes notes pour commencer.'),
-      q ? null : h('div', { class: 'row', style: 'justify-content:center' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'À partir de notes'))));
+const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
+function courseRow(c) {
+  const st = courseStat(c);
+  return h('div', { class: 'crow', style: '--sc:' + subjColor(c.subject) },
+    h('button', { class: 'cmain', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'cn' }, c.number || '·'),
+      h('span', { class: 'ct' }, h('b', { dir: 'auto' }, c.title), h('small', {}, [teacherOf(c)?.name, fmtDate(c.created)].filter(Boolean).join(' · '))), h('span', { class: 'st ' + st[0] }, st[1])),
+    h('button', { class: 'mv', title: 'Changer la matière ou le module', 'aria-label': 'Classer « ' + c.title + ' »', onclick: () => openMove(c) }, icon('dots', 18)));
+}
+const courseRows = list => h('section', { class: 'modcard' }, list.map(courseRow));
+function moduleTile(mo) {
+  const sy = mo.synth, list = modCourses(mo), done = list.filter(c => c.analysis).length, work = modWorking(mo), next = classOf(mo);
+  return h('button', { class: 'mlive', style: '--sc:' + modColor(mo), onclick: () => go('#/m/' + mo.id) },
+    h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (work ? ' busy' : '') }), subjectOf(mo.subjectId)?.name || 'Sans matière'),
+      mo.closed ? h('span', { class: 'chip ok' }, 'Clôturé') : work ? h('span', { class: 'chip warn' }, 'Mise à jour…') : next ? h('span', { class: 'chip' }, 'Cours ' + inDays(next.wait)) : null),
+    h('h3', { dir: 'auto' }, mo.name),
+    h('p', { dir: 'auto' }, sy ? clip(unmd(mo.closed && sy.conclusion ? sy.conclusion : sy.overview), 170) : done ? 'La synthèse arrive…' : 'La synthèse se crée dès qu’un cours est analysé.'),
+    h('div', { class: 'bar' }, h('span', { style: 'width:' + (list.length ? Math.round(done / list.length * 100) : 0) + '%' })),
+    h('small', {}, list.length ? done + ' / ' + list.length + ' cours analysés' : 'Aucun cours'));
+}
+async function createMeta(kind, question, extra) {
+  const name = (prompt(question) || '').trim(); if (!name) return null;
+  try { const it = await api('/api/meta/' + kind, { method: 'POST', body: { name, ...extra } }); meta[kind].push(it); return it; } catch (e) { flash(e.message); return null; }
+}
+function viewSubjects() {
+  const tile = (id, name, color) => {
+    const mods = meta.modules.filter(m => (m.subjectId || '') === id), list = [...courses.values()].filter(c => (c.subjectId || '') === id);
+    if (!id && !mods.length && !list.length) return null;
+    return h('button', { class: 'subj', style: '--sc:' + color, onclick: () => go('#/s/' + (id || 'none')) }, h('span', { class: 'si' }, icon('book', 20)),
+      h('span', { class: 'sn' }, h('b', { dir: 'auto' }, name), h('small', {}, plural(mods.length, 'module', 'modules') + ' · ' + list.length + ' cours')), icon('chev', 18));
   };
-  paintLib = () => { if (route.name === 'courses' && body.isConnected) paint(); };
-  paint();
-  return h('div', { class: 'lib' },
-    h('div', { class: 'libtop' }, h('div', { class: 'finder wide' }, icon('search', 16), h('input', { type: 'search', value: libQ, placeholder: 'Filtrer par titre, module, professeur…', 'aria-label': 'Filtrer mes cours', autocomplete: 'off', oninput: e => { libQ = e.target.value; paint(); } })),
-      h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Nouveau cours'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book', 17), 'À partir de notes')),
-    hero, chips, body);
+  const tool = (hash, ic, title, sub) => h('button', { class: 'subj tool', onclick: () => go(hash) }, h('span', { class: 'si' }, icon(ic, 20)), h('span', { class: 'sn' }, h('b', {}, title), h('small', {}, sub)), icon('chev', 18));
+  const recs = [...courses.values()].reduce((n, c) => n + savedRecs(c).length, 0);
+  return h('div', {}, h('div', { class: 'subjs' }, meta.subjects.map(s => tile(s.id, s.name, s.color)), tile('', 'Sans matière', '#8990a4'),
+      h('button', { class: 'subj add', onclick: async () => { const s = await createMeta('subjects', 'Nom de la nouvelle matière ?'); if (s) go('#/s/' + s.id); } }, h('span', { class: 'si' }, icon('plus', 20)), h('span', { class: 'sn' }, h('b', {}, 'Nouvelle matière')))),
+    h('div', { class: 'dsec' }, h('h3', {}, 'Retrouver et ranger')),
+    h('div', { class: 'subjs' }, tool('#/recordings', 'mic', 'Mes enregistrements', recs ? plural(recs, 'enregistrement', 'enregistrements') + ' sur ton serveur' : 'Le son de tes cours'), tool('#/manage', 'folder', 'Organiser', 'Matières, modules, professeurs, élèves, corrections')));
+}
+function viewSubject(sj) {
+  const id = sj?.id || '', mods = meta.modules.filter(m => (m.subjectId || '') === id).sort((a, b) => a.created - b.created), open = mods.filter(m => !m.closed), shut = mods.filter(m => m.closed);
+  const loose = sorted().filter(c => (c.subjectId || '') === id && !moduleOf(c.moduleId)), analysed = [...courses.values()].some(c => (c.subjectId || '') === id && c.analysis);
+  const newMod = async () => { const mo = await createMeta('modules', 'Nom du nouveau module dans « ' + sj.name + ' » ? (ex. Qana’a)', { subjectId: id }); if (mo) go('#/m/' + mo.id); };
+  return h('div', {}, h('div', { class: 'head pagehead', style: '--sc:' + (sj?.color || '#8990a4') }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow', dir: 'auto' }, sj?.name || 'Sans matière'), h('h1', { class: 'page' }, 'Mes modules')),
+      sj ? h('div', { class: 'row' }, h('button', { class: 'btn ghost', disabled: !analysed, onclick: () => go('#/graph/subject/' + id) }, icon('graph', 17), 'Graphe'), h('button', { class: 'btn', onclick: newMod }, icon('plus', 17), 'Nouveau module')) : null),
+    open.length ? h('div', { class: 'mgrid2' }, open.map(moduleTile)) : null,
+    mods.length || loose.length ? null : h('div', { class: 'card empty' }, h('h2', {}, 'Aucun module pour l’instant'), h('p', {}, 'Un module regroupe une série de cours, avec sa propre synthèse et son examen.')),
+    loose.length ? [h('div', { class: 'dsec' }, h('h3', {}, 'Cours sans module')), courseRows(loose)] : null,
+    shut.length ? [h('div', { class: 'dsec' }, h('h3', {}, 'Modules clôturés')), h('div', { class: 'mgrid2' }, shut.map(moduleTile))] : null);
 }
 
 /* ============================== vue cours ============================== */
@@ -1091,24 +1041,20 @@ let editFor = '';
 function courseAside(c) {
   const mo = moduleOf(c.moduleId); if (!mo) return null;
   const list = modCourses(mo), i = list.findIndex(x => x.id === c.id), prev = list[i - 1], next = list[i + 1];
-  const pn = (x, label, ic) => h('button', { class: 'btn sm pn', disabled: !x, title: x ? x.title : '', onclick: () => x && go('#/c/' + x.id + '/' + (tab === 'atelier' || tab === 'notes' ? tab : 'resume')) }, ic === 'l' ? '‹ ' + label : label + ' ›');
+  const pn = (x, label, ic) => h('button', { class: 'btn sm pn', disabled: !x, title: x ? x.title : '', onclick: () => x && go('#/c/' + x.id + '/' + tab) }, ic === 'l' ? '‹ ' + label : label + ' ›');
   return h('aside', { class: 'cvside' }, moduleStrip(c, 170),
     h('div', { class: 'card modlist' }, h('div', { class: 'eyebrow' }, 'Dans ce module'),
       list.map((x, k) => h('button', { class: 'ml' + (x.id === c.id ? ' on' : ''), onclick: () => go('#/c/' + x.id + '/' + (x.analysis ? 'resume' : 'atelier')) }, h('span', { class: 'n' }, x.number || k + 1), h('span', { class: 't', dir: 'auto' }, x.title)))),
     h('div', { class: 'pnrow' }, pn(prev, prev && prev.number ? 'Cours ' + prev.number : 'Précédent', 'l'), pn(next, next && next.number ? 'Cours ' + next.number : 'Suivant', 'r')));
 }
+const tabBar = (tabs, on, hash, counts = {}) => h('nav', { class: 'tabs', 'aria-label': 'Parties de la page' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (on === k ? ' on' : ''), 'aria-current': on === k ? 'page' : null, onclick: () => go(hash(k)) }, l, counts[k] ? h('i', {}, counts[k]) : null)));
 function viewCourse(c) {
-  const tabs = [['atelier', 'Atelier'], ['notes', 'Notes' + (arr(c.notes).length ? ' (' + c.notes.length + ')' : '')], ['resume', 'Résumé'], ['fiches', 'Fiches'], ['mindmap', 'Mindmap'], ['quiz', 'Quiz']];
   let del = null;
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => { if (!del) { delBtn.textContent = 'Confirmer la suppression'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3000); } else { await api('/api/courses/' + c.id, { method: 'DELETE' }).catch(e => flash(e.message)); courses.delete(c.id); tx.delete(c.id); go('#/'); } } }, 'Supprimer');
   const setLinks = body => patchLinks(c, body);
-  const quickAdd = async (kind, label) => {
-    const name = (prompt(label) || '').trim(); if (!name) return null;
-    try { const it = await api('/api/meta/' + kind, { method: 'POST', body: { name } }); meta[kind].push(it); return it; } catch (e) { flash(e.message); return null; }
-  };
   const teachers = meta.teachers.filter(t => !c.subjectId || !(t.subjectIds || []).length || t.subjectIds.includes(c.subjectId) || t.id === c.teacherId);
   const teachSel = h('select', { class: 'sel pick', 'aria-label': 'Professeur', onchange: async e => {
-    if (e.target.value === '__new') { const it = await quickAdd('teachers', 'Nom du professeur ?'); if (!it) { e.target.value = c.teacherId || ''; return; } await setLinks({ teacherId: it.id }); renderMain(); return; }
+    if (e.target.value === '__new') { const it = await createMeta('teachers', 'Nom du professeur ?'); if (!it) { e.target.value = c.teacherId || ''; return; } await setLinks({ teacherId: it.id }); renderMain(); return; }
     await setLinks({ teacherId: e.target.value }); } },
     h('option', { value: '' }, 'Professeur…'), teachers.map(t => h('option', { value: t.id, selected: t.id === c.teacherId }, t.name)), h('option', { value: '__new' }, '+ Nouveau professeur'));
   const numIn = h('input', { class: 'sub-in num', type: 'number', min: 1, max: 9999, inputmode: 'numeric', placeholder: 'N°', value: c.number || '', 'aria-label': 'Numéro du cours', onchange: e => setLinks({ number: e.target.value }) });
@@ -1119,20 +1065,17 @@ function viewCourse(c) {
   const pill = (ic, t) => h('span', { class: 'cpill' }, ic ? icon(ic, 14) : null, t);
   const pills = h('div', { class: 'pillrow', hidden: open }, c.number ? pill('list', 'Cours n°' + c.number) : null, pill('book', fmtDate(c.created)), teacherOf(c) ? pill('home', teacherOf(c).name) : null,
     c.period && PERIODS[c.period] ? pill('spark', PERIODS[c.period]) : null, h('span', { class: 'cpill st ' + st[0] }, st[1]));
-  const meta2 = h('div', { class: 'metarow editrow', hidden: !open }, dateIn, teachSel, numIn, perSel);
+  const meta2 = h('div', { class: 'metarow editrow', hidden: !open }, classChip(c), dateIn, teachSel, numIn, perSel, delBtn);
   const editBtn = h('button', { class: 'btn sm', onclick: () => { editFor = editFor === c.id ? '' : c.id; const o = editFor === c.id; pills.hidden = o; meta2.hidden = !o; editBtn.textContent = o ? 'Terminé' : 'Modifier'; if (!o) renderMain(); } }, open ? 'Terminé' : 'Modifier');
   const head = h('div', { class: 'head' },
-    h('div', { class: 'grow' }, classChip(c), titleBox(c)),
-    h('div', { class: 'row' }, editBtn, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe'), delBtn));
-  
-  const bar = h('div', { class: 'tabs' }, tabs.map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { location.hash = '#/c/' + c.id + '/' + k; } }, l)));
-  let content;
-  if (tab === 'atelier') content = viewAtelier(c);
-  else if (tab === 'notes') content = viewNotes(c);
-  else if (!c.analysis) content = h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Écoute le cours (ou colle une transcription) dans l’atelier, puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Aller à l’atelier'));
-  else content = ({ resume: tabResume, fiches: tabFiches, mindmap: tabMindmap, quiz: tabQuiz })[tab](c);
+    h('div', { class: 'grow' }, titleBox(c)),
+    h('div', { class: 'row' }, editBtn, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe')));
+    const content = tab === 'atelier' ? viewSource(c)
+    : !c.analysis ? h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Ajoute le son, le texte ou tes notes dans « Source », puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => go('#/c/' + c.id + '/atelier') }, 'Ouvrir la source'))
+    : tab === 'fiches' ? tabReviser(c) : tabComprendre(c);
   const side = courseAside(c);
-  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2, statRow(c), h('div', { class: 'cvgrid' + (side ? '' : ' solo') }, h('div', { class: 'cvmain' }, bar, content), side ? resizer('cvside-w', () => side) : null, side));
+  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2, h('div', { class: 'cvgrid' + (side ? '' : ' solo') },
+    h('div', { class: 'cvmain' }, tabBar(COURSE_TABS, tab, k => '#/c/' + c.id + '/' + k, { fiches: arr(c.cards).length }), content), side ? resizer('cvside-w', () => side) : null, side));
 }
 
 /* ============================== notes (PDF, photos) ============================== */
@@ -1147,7 +1090,7 @@ async function uploadNotes(c, files) {
   const author = noteAuthor || myId();
   for (const f of list) {
     if (f.size > 40e6) { flash('« ' + f.name + ' » dépasse 40 Mo.'); continue; }
-    uploading++; if (route.name === 'course' && tab === 'notes') renderMain();
+    uploading++; if (route.name === 'course' && tab === 'atelier') renderMain();
     try {
       const r = await fetch('/api/courses/' + c.id + '/notes?name=' + encodeURIComponent(f.name) + '&student=' + encodeURIComponent(author), { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f, credentials: 'same-origin' });
       const j = await r.json().catch(() => ({}));
@@ -1185,7 +1128,7 @@ function viewNotes(c) {
   const drop = h('div', { class: 'dropzone', tabindex: 0, role: 'button', 'aria-label': 'Ajouter des fichiers de notes',
     onclick: () => input.click(), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
     ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
-    ondrop: e => { e.preventDefault(); drop.classList.remove('over'); uploadNotes(c, e.dataTransfer.files); } },
+    ondrop: e => { e.preventDefault(); e.stopPropagation(); /* la page importe elle-même les fichiers audio déposés ailleurs */ drop.classList.remove('over'); uploadNotes(c, e.dataTransfer.files); } },
     h('div', { class: 'dzico' }, icon('upload', 26)), h('b', {}, uploading ? 'Envoi en cours…' : 'Dépose tes PDF ou photos de notes ici'), h('span', { class: 'mute small' }, 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par Claude · tu peux aussi coller du texte'), input);
   const pend = notesPending(c), busy = isBusy(c);
   const rows = arr(c.notes).map(n => {
@@ -1203,8 +1146,8 @@ function viewNotes(c) {
   });
   const go2 = h('button', { class: 'btn pri', disabled: busy || (!arr(c.notes).length), onclick: () => runAnalyze(c.id) }, icon('spark'),
     busy ? 'Claude travaille…' : c.analysis ? 'Mettre à jour avec les notes' + (pend.length ? ' (' + pend.length + ' nouvelle' + (pend.length > 1 ? 's' : '') + ')' : '') : 'Analyser avec les notes');
-  return h('div', {}, statusBanner(c),
-    h('div', { class: 'card' }, h('h2', { style: 'margin:0 0 4px;font:600 22px var(--serif)' }, 'Notes complémentaires'),
+  return h('div', { id: 'sec-notes' },
+    h('div', { class: 'card' }, h('h2', {}, 'Mes notes'),
       h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Tes notes (même manuscrites) et celles de tes camarades. Claude les lit, les compare à la transcription, complète le cours, corrige les erreurs et signale les divergences en citant l’élève.'),
       h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute small' }, 'Auteur des prochains fichiers :'), authorSel, h('button', { class: 'btn sm', onclick: () => { textOpen = !textOpen; renderMain(); } }, 'Coller du texte')), drop),
     textOpen ? textForm(c) : null,
@@ -1387,12 +1330,11 @@ function pcBox() {
 
 /* ============================== préparation du prochain cours ============================== */
 function prepCard(mo, done) {
-  if (mo.closed) return null;
   const st = mo.prepStatus?.stage, busy = jobBusy(mo.prepStatus), pr = mo.prep, next = classOf(mo), last = done[done.length - 1], days = arr(mo.days);
   const setDay = async d => {
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { days: days.includes(d) ? days.filter(x => x !== d) : [...days, d] } })); render(); } catch (e) { flash(e.message); }
   };
-  return h('div', { class: 'card', id: 'sec-prep' }, h('h2', {}, 'Prochain cours' + (next ? ' : ' + inDays(next.wait) : '')),
+  return h('div', { class: 'card' }, h('h2', {}, 'Prochain cours' + (next ? ' : ' + inDays(next.wait) : '')),
     h('div', { class: 'row', style: 'gap:6px;margin-bottom:14px' }, h('span', { class: 'mute small' }, 'Jours de cours :'), [1, 2, 3, 4, 5, 6, 0].map(d => h('button', { class: 'chipbtn' + (days.includes(d) ? ' on' : ''), 'aria-pressed': String(days.includes(d)), onclick: () => setDay(d) }, DAYS[d]))),
     busy ? h('div', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, mo.prepStatus.msg)) : st === 'error' ? h('div', { class: 'status err' }, mo.prepStatus.msg) : null,
     pr ? h('div', { dir: 'auto' }, last && pr.course !== last.id ? h('p', { class: 'mute small' }, 'Un cours s’est ajouté depuis cette préparation.') : null,
@@ -1415,9 +1357,9 @@ async function askExam(mo) {
   try { Object.assign(mo, await api('/api/meta/modules/' + mo.id + '/exam', { method: 'POST' })); ex = null; prevExam.set(mo.id, mo.examStatus); renderMain(); } catch (e) { flash(e.message); }
 }
 function examCard(mo, done) {
-  if (!done.length) return null;
+  if (!done.length) return h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’examen'), h('p', {}, 'Il se prépare dès qu’un cours du module est analysé.'));
   const st = mo.examStatus?.stage, busy = jobBusy(mo.examStatus), n = mo.exam ? mo.exam.questions.length : 0;
-  return h('div', { class: 'card', id: 'sec-exam' }, h('h2', {}, 'Examen du module'),
+  return h('div', { class: 'card' }, h('h2', {}, 'Examen du module'),
     h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Des questions sur tous les cours analysés du module, avec ou sans audio.'),
     busy ? h('div', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, mo.examStatus.msg)) : st === 'error' ? h('div', { class: 'status err' }, mo.examStatus.msg) : null,
     h('div', { class: 'row' }, n && !busy ? h('button', { class: 'btn pri', onclick: () => { ex = null; go('#/exam/' + mo.id); } }, 'Passer l’examen (' + n + ' questions)') : null,
@@ -1426,10 +1368,10 @@ function examCard(mo, done) {
 }
 function viewExam(mo) {
   const qs = mo.exam?.questions;
-  if (!qs) return h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’examen'), h('button', { class: 'btn pri', onclick: () => go('#/m/' + mo.id) }, 'Ouvrir le module'));
+  if (!qs) return h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’examen'), h('button', { class: 'btn pri', onclick: () => go('#/m/' + mo.id + '/examen') }, 'Ouvrir le module'));
   if (!ex || ex.at !== mo.exam.at) ex = { at: mo.exam.at, i: 0, answers: qs.map(() => null), result: null };
-  const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Examen · ' + mo.name), h('h1', { class: 'page' }, ex.result ? scoreText(ex.result) : 'Question ' + (ex.i + 1) + ' / ' + qs.length)), h('button', { class: 'btn sm ghost', onclick: () => go('#/m/' + mo.id) }, 'Quitter'));
-  if (ex.result) return h('div', {}, head, h('div', { class: 'card' }, scoreList(mo.scores), h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn pri', onclick: () => { ex = null; renderMain(); } }, 'Recommencer'), h('button', { class: 'btn', onclick: () => { askExam(mo); go('#/m/' + mo.id); } }, icon('spark', 17), 'Nouvelles questions'))),
+  const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Examen · ' + mo.name), h('h1', { class: 'page' }, ex.result ? scoreText(ex.result) : 'Question ' + (ex.i + 1) + ' / ' + qs.length)), h('button', { class: 'btn sm ghost', onclick: () => go('#/m/' + mo.id + '/examen') }, 'Quitter'));
+  if (ex.result) return h('div', {}, head, h('div', { class: 'card' }, scoreList(mo.scores), h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn pri', onclick: () => { ex = null; renderMain(); } }, 'Recommencer'), h('button', { class: 'btn', onclick: () => { askExam(mo); go('#/m/' + mo.id + '/examen'); } }, icon('spark', 17), 'Nouvelles questions'))),
     qs.map((q, i) => {
       const ok = ex.answers[i] === q.answer, c = courses.get(q.course), k = c && arr(c.chapters).find(x => x.title === q.chapter);
       return h('div', { class: 'card', dir: 'auto' }, h('div', { class: 'row' }, h('span', { class: 'chip ' + (ok ? 'ok' : 'warn') }, ok ? 'Juste' : 'À revoir'), h('b', { style: 'flex:1' }, q.q)),
@@ -1474,7 +1416,7 @@ function glossaryCard(mo) {
       h('button', { class: 'btn sm ghost', 'aria-label': 'Modifier ' + t.fr, onclick: () => editTerm(mo, t) }, 'Modifier'),
       h('button', { class: 'btn sm ghost danger', 'aria-label': 'Retirer ' + t.fr, onclick: async () => {
         try { await api('/api/meta/modules/' + mo.id + '/terms/' + t.id, { method: 'DELETE' }); mo.terms = mo.terms.filter(x => x !== t); renderMain(); } catch (e) { flash(e.message); } } }, 'Retirer')));
-  return h('div', { class: 'card', id: 'sec-terms' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Glossaire'), h('button', { class: 'btn sm', onclick: () => editTerm(mo) }, icon('plus', 15), 'Ajouter un terme')),
+  return h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Glossaire'), h('button', { class: 'btn sm', onclick: () => editTerm(mo) }, icon('plus', 15), 'Ajouter un terme')),
     h('p', { class: 'mute small', style: 'margin:0 0 12px' }, all.length ? 'Claude relève les termes arabes à chaque analyse et utilise ceux que tu as validés pour les cours suivants.' : 'Les termes arabes arriveront ici dès la prochaine analyse d’un cours de ce module.'),
     wait.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'À vérifier (' + wait.length + ')'), wait.map(row)) : null,
     all.length > wait.length ? h('div', {}, wait.length ? h('div', { class: 'eyebrow', style: 'margin-top:16px' }, 'Validés') : null, all.filter(t => t.ok).map(row)) : null);
@@ -1532,6 +1474,7 @@ function mdOfModule(mo) {
     '\n\n## Points essentiels\n\n' + sy.keyPoints.map(k => '- ' + k).join('\n') + '\n\n## Fils rouges\n\n' + sy.themes.map(t => '- **' + t.name + '** : ' + t.text).join('\n') + '\n\n## À retenir\n\n' + sy.retain.map(k => '- ' + k).join('\n') + '\n';
 }
 function viewModule(mo) {
+  const at = mo.closed && route.tab === 'prochain' ? 'cours' : route.tab;
   const sj = subjectOf(mo.subjectId), list = modCourses(mo), done = list.filter(c => c.analysis), sy = mo.synth, working = modWorking(mo);
   const concepts = new Set(); done.forEach(c => c.analysis.concepts.forEach(k => concepts.add(norm(k.name))));
   const nCards = done.reduce((n, c) => n + arr(c.cards).length, 0);
@@ -1546,7 +1489,7 @@ function viewModule(mo) {
   let del = null;
   const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
     if (!del) { delBtn.textContent = 'Confirmer (les cours sont gardés)'; del = setTimeout(() => { del = null; delBtn.textContent = 'Supprimer'; }, 3500); return; }
-    try { await api('/api/meta/modules/' + mo.id, { method: 'DELETE' }); meta.modules = meta.modules.filter(x => x !== mo); for (const c of courses.values()) if (c.moduleId === mo.id) c.moduleId = ''; go('#/'); } catch (e) { flash(e.message); } } }, 'Supprimer');
+    try { await api('/api/meta/modules/' + mo.id, { method: 'DELETE' }); meta.modules = meta.modules.filter(x => x !== mo); for (const c of courses.values()) if (c.moduleId === mo.id) c.moduleId = ''; go('#/s/' + (mo.subjectId || 'none')); } catch (e) { flash(e.message); } } }, 'Supprimer');
   const subjSel = h('select', { class: 'sel pick', 'aria-label': 'Matière du module', onchange: async e => {
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { subjectId: e.target.value } })); const s2 = subjectOf(mo.subjectId); for (const c of list) { c.subjectId = s2 ? s2.id : ''; c.subject = s2 ? s2.name : ''; } renderSide(); renderMain(); } catch (er) { flash(er.message); e.target.value = mo.subjectId || ''; } } },
     h('option', { value: '' }, 'Sans matière'), meta.subjects.map(x => h('option', { value: x.id, selected: x.id === mo.subjectId }, x.name)));
@@ -1556,38 +1499,42 @@ function viewModule(mo) {
     : (mo.stale && sy && done.length) ? h('div', { class: 'status', id: 'modstat' }, h('span', { style: 'flex:1' }, mo.closed ? 'Un cours a changé depuis la clôture : le bilan n’est plus à jour.' : 'Un cours a changé depuis la dernière synthèse.'), h('button', { class: 'btn sm', onclick: () => call('synthesize') }, mo.closed ? 'Régénérer le bilan' : 'Mettre à jour'))
     : null;
   const acts = h('div', { class: 'row modacts' },
-    mo.closed ? null : h('button', { class: 'btn pri', onclick: () => newCourse('audio', mo.id) }, icon('plus'), 'Nouveau cours dans ce module'),
-    h('button', { class: 'btn', disabled: working || !done.length, onclick: () => call('synthesize') }, icon('spark', 18), sy ? 'Mettre à jour la synthèse' : 'Générer la synthèse'),
+    h('button', { class: 'btn' + (sy ? '' : ' pri'), disabled: working || !done.length, onclick: () => call('synthesize') }, icon('spark', 18), sy ? 'Mettre à jour la synthèse' : 'Générer la synthèse'),
     mo.closed ? h('button', { class: 'btn', onclick: () => call('reopen') }, icon('folder', 18), 'Rouvrir le module') : h('button', { class: 'btn closebtn', disabled: working || !done.length, onclick: closeIt }, icon('lock', 18), 'Clôturer le module'),
-    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 18), 'Graphe du module'),
-    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => printModule(mo) }, icon('down', 18), 'Livret du module (PDF)'));
-  const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, (sj ? sj.name : 'Sans matière') + ' · Module · ' + (mo.closed ? 'clôturé le ' + fmtDate(mo.closedAt) : 'en cours')), title), delBtn);
+    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => printModule(mo) }, icon('down', 18), 'Livret du module (PDF)'),
+    sy ? h('button', { class: 'btn ghost', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down', 18), 'Synthèse (.md)') : null);
+  const open = editFor === mo.id;
+  const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, title),
+    h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { editFor = open ? '' : mo.id; renderMain(); } }, open ? 'Terminé' : 'Modifier'),
+      h('button', { class: 'btn sm ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 16), 'Graphe')));
+  const next = classOf(mo), pill = (ic, x, cls = '') => h('span', { class: 'cpill ' + cls }, ic ? icon(ic, 14) : null, x);
+  const info = open ? h('div', { class: 'metarow editrow' }, subjSel, delBtn)
+    : h('div', { class: 'pillrow' }, mo.closed ? pill('lock', 'Clôturé le ' + fmtDate(mo.closedAt), 'st ok') : next ? pill('book', 'Prochain cours ' + inDays(next.wait)) : null, pill('list', list.length + ' cours, ' + done.length + (done.length > 1 ? ' analysés' : ' analysé')));
   const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
   const body = [];
   if (sy) {
     if (closedFinal) body.push(h('div', { class: 'card' }, h('h2', {}, 'Vue d’ensemble'), h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(sy.at)), h('div', { class: 'summary', dir: 'auto' }, rich(sy.overview, modNames))));
-    if (sy.progression.length) body.push(h('div', { class: 'card', id: 'sec-prog' }, h('h2', {}, 'Cours après cours'), h('div', { class: 'prog' }, sy.progression.map((p, i) => {
+    if (sy.progression.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours après cours'), h('div', { class: 'prog' }, sy.progression.map((p, i) => {
       const c = p.id && courses.get(p.id), inner = [h('span', { class: 'pn' }, (c && c.number) || i + 1), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c ? c.title : p.course), h('small', { dir: 'auto' }, inline(p.gist, modNames, 2)))];
       return c ? h('button', { class: 'prow', onclick: () => go('#/c/' + c.id + '/resume') }, inner) : h('div', { class: 'prow' }, inner); }))));
-    if (sy.keyPoints.length) body.push(h('div', { class: 'card', id: 'sec-kp' }, h('h2', {}, 'Points essentiels'), h('ul', { class: 'kp', dir: 'auto' }, sy.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, modNames, 2)))))));
-    if (sy.themes.length) body.push(h('div', { class: 'card', id: 'sec-themes' }, h('h2', {}, 'Fils rouges'), h('div', { class: 'themes' }, sy.themes.map(x => h('div', { class: 'theme', dir: 'auto' }, h('b', {}, x.name), h('p', {}, inline(x.text, modNames, 3)))))));
-    if (sy.retain.length) body.push(h('div', { class: 'card', id: 'sec-retain' }, h('h2', {}, 'À retenir'), h('ul', { class: 'kp', dir: 'auto' }, sy.retain.map(k => h('li', {}, h('span', {}, inline(k, modNames, 2)))))));
-    if (!mo.closed && sy.next) body.push(h('div', { class: 'card', id: 'sec-next' }, h('h2', {}, 'Pour la suite'), h('div', { class: 'summary', dir: 'auto' }, rich(sy.next, modNames))));
-    body.push(h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down'), 'Exporter la synthèse (.md)')));
-  } else if (!working) {
-    body.push(h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore de synthèse'), h('p', {}, list.length ? 'Dès qu’un cours du module est analysé, la synthèse se crée toute seule, puis se met à jour à chaque nouveau cours.' : 'Rattache des cours à ce module (menu « Module » en haut de chaque cours) ou crée-en un ici. La synthèse se créera et se mettra à jour toute seule à chaque cours analysé.')));
+    if (sy.keyPoints.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Points essentiels'), h('ul', { class: 'kp', dir: 'auto' }, sy.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, modNames, 2)))))));
+    if (sy.themes.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Fils rouges'), h('div', { class: 'themes' }, sy.themes.map(x => h('div', { class: 'theme', dir: 'auto' }, h('b', {}, x.name), h('p', {}, inline(x.text, modNames, 3)))))));
+    if (sy.retain.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'À retenir'), h('ul', { class: 'kp', dir: 'auto' }, sy.retain.map(k => h('li', {}, h('span', {}, inline(k, modNames, 2)))))));
+    if (!mo.closed && sy.next) body.push(h('div', { class: 'card' }, h('h2', {}, 'Pour la suite'), h('div', { class: 'summary', dir: 'auto' }, rich(sy.next, modNames))));
   }
-  const rest = list.filter(c => !c.analysis);
-  if (rest.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours pas encore analysés'), h('p', { class: 'mute small', style: 'margin:-4px 0 12px' }, 'Ils entreront dans la synthèse une fois analysés.'), h('div', { class: 'prog' }, rest.map(c => h('button', { class: 'prow', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'pn' }, c.number || '·'), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c.title), h('small', {}, isBusy(c) ? 'Analyse en cours…' : fmtDate(c.created))))))));
-  const secs = [['sec-prep', 'Prochain cours', !mo.closed], ['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next], ['sec-exam', 'Examen', done.length], ['sec-terms', 'Glossaire', arr(mo.terms).length]].filter(x => x[2]);
-  const secnav = secs.length ? h('div', { class: 'secnav' }, secs.map(([id, l]) => h('button', { class: 'chipbtn', onclick: () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, l))) : null;
   const hero = h('div', { class: 'card livehero' + (closedFinal ? ' finalcard' : '') },
     h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (working ? ' busy' : '') }), closedFinal ? 'Point final · bilan du module' : mo.closed ? 'Module clôturé' : 'Synthèse vivante'),
       sy ? h('span', { class: 'mute small' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(closedFinal ? mo.closedAt : sy.at)) : null),
-    banner, sy ? h('div', { class: 'summary', dir: 'auto' }, rich(closedFinal ? sy.conclusion : sy.overview, modNames)) : null, acts);
-  return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, h('div', { class: 'metarow' }, subjSel, mo.closed ? h('span', { class: 'chip ok' }, 'Module clôturé') : null),
-    hero, h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
-    secnav, h('div', { style: 'height:8px' }), prepCard(mo, done), body, examCard(mo, done), glossaryCard(mo));
+    sy ? h('div', { class: 'summary', dir: 'auto' }, rich(closedFinal ? sy.conclusion : sy.overview, modNames)) : working ? null : h('p', { class: 'mute' }, done.length ? 'La synthèse n’est pas encore écrite.' : 'Dès qu’un cours du module est analysé, la synthèse se crée toute seule, puis se met à jour à chaque nouveau cours.'), acts);
+  const part = {
+    cours: () => [mo.closed ? null : h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio', mo.id) }, icon('mic', 18), 'Enregistrer un cours'), h('button', { class: 'btn', onclick: () => newCourse('notes', mo.id) }, icon('book', 17), 'À partir de notes')),
+      list.length ? courseRows(list) : h('div', { class: 'card empty' }, h('h2', {}, 'Aucun cours dans ce module'), h('p', {}, 'Enregistre ton premier cours, ou pars de tes notes.')),
+      done.length ? h('div', { class: 'stats' }, t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')) : null],
+    prochain: () => prepCard(mo, done),
+    synthese: () => [hero, body],
+    examen: () => [examCard(mo, done), glossaryCard(mo)]
+  }[at]();
+  return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, info, tabBar(mo.closed ? MODULE_TABS.filter(([k]) => k !== 'prochain') : MODULE_TABS, at, k => '#/m/' + mo.id + '/' + k), ['cours', 'synthese'].includes(at) ? banner : null, part);
 }
 
 /* ============================== graphe : périmètre ============================== */
@@ -1607,10 +1554,6 @@ function graphScopeBar() {
   return h('div', { class: 'metarow', style: 'margin:0 0 16px' }, kindSel, idSel);
 }
 
-function statRow(c) {
-  const a = c.analysis, t = (n, l, col) => h('div', { class: 'stat', style: '--tc:' + col }, h('b', {}, String(n)), h('span', {}, l));
-  return h('div', { class: 'stats' }, t(c.words || 0, 'mots transcrits', 'var(--acc2)'), t(arr(c.cards).length, 'fiches de révision', 'var(--acc)'), t(a ? a.concepts.length : 0, 'notions reliées', 'var(--warm)'), t(a ? a.quiz.length : 0, 'questions de quiz', 'var(--rose)'));
-}
 function stepper(c) {
   const mine = rec.active && rec.courseId === c.id, w = c.words || 0, st = c.status?.stage;
   const s = [
@@ -1631,35 +1574,40 @@ function statusBanner(c) {
 function updateAnalysisUI() {
   const c = cur(); if (!c) return;
   const b = $('#banner'); if (b) b.replaceWith(statusBanner(c));
-  const s = $('#steps'); if (s) s.replaceWith(stepper(c));
-  if (c.analysis && tab === 'atelier' && !isBusy(c) && !rec.active) {/* la bascule vers « Résumé » est gérée dans refreshList */}
+  const s = $('#steps'); if (s && !c.analysis) s.replaceWith(stepper(c));
 }
 function modelSelect() {
   const g = asr.gpu;
   return h('select', { class: 'sel', 'aria-label': 'Modèle de transcription', onchange: e => { modelKey = e.target.value; localStorage.setItem('cs-model', modelKey); asr.state = asr.model === modelKey ? asr.state : 'idle'; updateModelUI(); } },
     Object.entries(MODELS).filter(([, m]) => !m.gpuOnly || (g && g.gpu && g.f16)).map(([k, m]) => h('option', { value: k, selected: k === modelKey }, m.label)));
 }
-function viewAtelier(c) {
-  const mine = rec.active && rec.courseId === c.id, other = rec.active && !mine;
-  let hero;
-  if (imp && imp.id === c.id) {
-    hero = h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, imp.title || 'Import en cours'), h('h2', { dir: 'auto' }, imp.name),
+const trText = c => {
+  const ta = h('textarea', { id: 'tr', class: 'transcript', dir: 'auto', 'aria-label': 'Transcription', placeholder: 'La transcription apparaît ici en direct. Tu peux aussi coller un texte, ou corriger à la main.', oninput: e => { tx.set(c.id, e.target.value); c.words = countWords(e.target.value); dirty.add(c.id); patchTranscriptSoon(c.id); updateCount(); } });
+  ta.value = tx.get(c.id) || ''; return ta;
+};
+/* Mode cours : pendant l'enregistrement, seulement le temps, l'état du son, les marqueurs et la fin. */
+const onAir = () => rec.active && route.name === 'course' && route.id === rec.courseId;
+function viewLive(c) {
+  return h('div', { class: 'air', id: 'hero' },
+    h('div', { class: 'airtop' }, h('span', { class: 'mute small', dir: 'auto' }, placeLabel(c) + (c.number ? ' › Cours ' + c.number : '')), h('button', { class: 'btn sm ghost', onclick: () => go('#/') }, 'Revenir à l’appli')),
+    h('div', { class: 'airstate' }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Je termine la transcription…' : rec.kind === 'tab' ? 'J’écoute le son partagé' : 'J’écoute le micro'),
+    h('div', { class: 'timer', id: 'timer' }, stamp((Date.now() - rec.t0) / 1000)), h('canvas', { class: 'wave', id: 'wave' }),
+    h('div', { class: 'chips' }, h('span', { class: 'chip', id: 'audchip' }), h('span', { class: 'chip ok', id: 'lagchip' }, 'Transcription à jour'), h('span', { class: 'chip', id: 'modelchip' })),
+    h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })),
+    rec.stopping ? null : h('div', { class: 'marks' }, h('button', { class: 'btn', onclick: () => addMark('key') }, h('b', {}, '!'), MARKS.key), h('button', { class: 'btn', onclick: () => addMark('doubt') }, h('b', {}, '?'), MARKS.doubt)),
+    h('button', { class: 'btn endbtn', onclick: stopListening, disabled: rec.stopping }, icon('stop', 18), 'Terminer le cours'),
+    h('p', { class: 'mute small' }, rec.stopping ? 'Si c’est long, tu peux fermer la page dès que « Audio sauvegardé » s’affiche et cliquer sur « Reprendre » plus tard.' : 'Garde cette page ouverte. Le son part sur ton serveur toutes les 5 secondes, et l’analyse démarre toute seule à la fin.'),
+    h('details', { class: 'airtext' }, h('summary', {}, 'Voir le texte en direct (', h('span', { id: 'count' }, countWords(tx.get(c.id)) + ' mots'), ')'), trText(c)));
+}
+const importHero = c => h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, imp.title || 'Import en cours'), h('h2', { dir: 'auto' }, imp.name),
       h('div', { class: 'impnum' }, h('b', { id: 'imppct' }, Math.round(imp.pct * 100) + ' %'), h('span', { id: 'impeta', class: 'mute' }, imp.phase)),
       h('div', { class: 'bar big' }, h('i', { id: 'impbar', style: 'width:' + Math.round(imp.pct * 100) + '%' })),
       h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: () => { imp.cancel = true; } }, imp.title ? 'Mettre en pause' : 'Annuler'), h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'mute small' }, 'Tu peux changer de page, la transcription continue tant que cet onglet reste ouvert.')),
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })));
-  } else if (mine) {
-    hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'live' },
-      h('button', { class: 'orb', 'aria-label': 'Terminer', onclick: stopListening, disabled: rec.stopping }, icon('stop')),
-      h('div', {}, h('div', { class: 'eyebrow' }, rec.stopping ? 'Finalisation…' : 'Écoute en cours · ' + (rec.kind === 'tab' ? 'son partagé' : 'micro')), h('div', { class: 'timer', id: 'timer' }, stamp((Date.now() - rec.t0) / 1000)),
-        h('canvas', { class: 'wave', id: 'wave' }),
-        h('div', { class: 'chips' }, h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'chip ok', id: 'lagchip' }, 'Transcription à jour'), h('span', { class: 'chip', id: 'audchip' }))),
-      h('button', { class: 'btn pri', onclick: stopListening, disabled: rec.stopping }, icon('spark'), 'Terminer et analyser')),
-      h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })),
-      rec.stopping ? null : h('div', { class: 'marks' }, h('button', { class: 'btn', onclick: () => addMark('key') }, h('b', {}, '!'), MARKS.key), h('button', { class: 'btn', onclick: () => addMark('doubt') }, h('b', {}, '?'), MARKS.doubt)),
-      h('p', { class: 'mute small', style: 'margin:14px 0 0' }, rec.stopping ? 'Je termine la transcription. Si c’est long, tu peux fermer la page dès que « Audio sauvegardé » s’affiche et cliquer sur « Reprendre » plus tard.' : 'Profite du cours : tu peux changer d’onglet, mais garde cette page ouverte. Le son part sur ton serveur toutes les 5 secondes. Le texte apparaît ci-dessous et se sauvegarde tout seul.'));
-  } else {
-    hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'eyebrow' }, 'Atelier'), h('h2', {}, 'Profite du cours, je m’occupe du reste.'),
+function captureHero(c) {
+  const other = rec.active;
+  detectGpu().then(() => { if (!$('select.sel option[value="turbo"]') && asr.gpu.gpu && asr.gpu.f16 && route.name === 'course' && tab === 'atelier' && !rec.active) renderMain(); });
+  return h('div', { class: 'hero' }, h('h2', {}, 'Profite du cours, je m’occupe du reste.'),
       h('div', { class: 'mute' }, 'Écoute en direct (Zoom) ou en replay : transcription automatique, puis résumé, fiches, mindmap et graphe.'),
       other ? h('div', { class: 'status', style: 'margin-top:16px' }, 'Une écoute est déjà en cours dans un autre cours.') : h('div', { class: 'sources' },
         !canTab ? null : h('button', { class: 'source main', onclick: () => startListening('tab') }, h('span', { class: 'ic' }, icon('monitor', 24)), h('b', {}, 'Onglet ou ordinateur'), h('span', {}, 'Zoom, replay vidéo, YouTube… capte le son que tu entends.')),
@@ -1673,21 +1621,25 @@ function viewAtelier(c) {
       h('div', { class: 'row', style: 'margin-top:16px' }, modelSelect(), h('span', { class: 'chip', id: 'modelchip' }), h('button', { class: 'btn sm ghost', onclick: () => ensureModel().catch(e => flash(e.message)) }, 'Précharger'),
         h('span', { class: 'mute small' }, 'Chrome ou Edge sur ordinateur.')),
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })));
-    detectGpu().then(() => { if (!$('select.sel option[value="turbo"]') && asr.gpu.gpu && asr.gpu.f16 && route.name === 'course' && tab === 'atelier' && !rec.active) renderMain(); });
-  }
-  const ta = h('textarea', { id: 'tr', class: 'transcript', dir: 'auto', placeholder: 'La transcription apparaît ici en direct. Tu peux aussi coller un texte, ou corriger à la main.', oninput: e => { tx.set(c.id, e.target.value); c.words = countWords(e.target.value); dirty.add(c.id); patchTranscriptSoon(c.id); updateCount(); } });
-  ta.value = tx.get(c.id) || '';
-  const busy = mine || (imp && imp.id === c.id), canRead = !busy && !!str(tx.get(c.id)), hasSound = savedRecs(c).length > 0;
-  const reading = canRead && listenFor === c.id, fixes = busy ? [] : findFixes(tx.get(c.id), moduleOf(c.moduleId)?.terms);
-  return h('div', {}, hero, stepper(c), statusBanner(c), busy ? null : savedRecs(c).filter(isPartial).map(r => resumeBanner(c, r)),
-    h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'),
-        canRead ? h('button', { class: 'btn sm', onclick: () => { listenFor = reading ? '' : c.id; renderMain(); } }, icon(reading || !hasSound ? 'book' : 'play', 15), reading ? 'Modifier le texte' : hasSound ? 'Réécouter' : 'Lire par passages') : null,
-        h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), reading ? listenView(c) : ta,
-      h('div', { class: 'row', style: 'margin-top:14px' },
-        h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || busy, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
-        h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
-        h('button', { class: 'btn', onmousedown: e => e.preventDefault(), onclick: () => openRule(pickedText()) }, icon('check', 17), 'Corriger un mot partout'),
-        fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null)), busy ? null : marksCard(c));
+}
+/* Onglet Source : le son, le texte et les notes d'un cours. Les consignes d'enregistrement ne s'affichent que pour un cours encore vide. */
+function viewSource(c) {
+  const importing = imp?.id === c.id, hasText = !!str(tx.get(c.id)), hasSound = savedRecs(c).length > 0, canRead = !importing && hasText;
+  const empty = !hasText && !hasSound && !arr(c.notes).length && c.source !== 'notes';
+  const reading = canRead && listenFor === c.id, fixes = importing ? [] : findFixes(tx.get(c.id), moduleOf(c.moduleId)?.terms);
+  const text = h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'),
+      canRead ? h('button', { class: 'btn sm', onclick: () => { listenFor = reading ? '' : c.id; renderMain(); } }, icon(reading || !hasSound ? 'book' : 'play', 15), reading ? 'Modifier le texte' : hasSound ? 'Réécouter' : 'Lire par passages') : null,
+      h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), reading ? listenView(c) : trText(c),
+    h('div', { class: 'row', style: 'margin-top:14px' },
+      h('button', { id: 'anabtn', class: 'btn' + (c.analysis ? '' : ' pri'), disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || importing, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
+      h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
+      h('button', { class: 'btn', onmousedown: e => e.preventDefault(), onclick: () => openRule(pickedText()) }, icon('check', 17), 'Corriger un mot partout'),
+      fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null));
+  const sound = [text, importing ? null : marksCard(c)], notes = viewNotes(c);
+  return h('div', {}, importing ? importHero(c) : empty ? captureHero(c) : null, c.analysis ? null : stepper(c), statusBanner(c),
+    importing ? null : savedRecs(c).filter(isPartial).map(r => resumeBanner(c, r)),
+    c.source === 'notes' && !hasText ? [notes, sound] : [sound, notes],
+    importing || empty ? null : h('details', { class: 'how2 more' }, h('summary', {}, hasSound || hasText ? 'Ajouter un autre enregistrement ou un fichier' : 'Ajouter un enregistrement ou un fichier'), captureHero(c)));
 }
 let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }
 
@@ -1702,11 +1654,41 @@ function resumeBanner(c, r) {
   if (isLive(r)) return h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Un enregistrement de ce cours est en cours dans un autre onglet ou sur un autre appareil, ou vient d’être coupé. Tu pourras reprendre dans une minute.'), h('button', { class: 'btn sm', onclick: () => refreshList().then(render).catch(e => flash(e.message)) }, 'Actualiser'));
   return h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Transcription incomplète : ' + stamp(r.tr) + ' sur ' + stamp(r.dur) + '. Le son est sauvegardé.'), h('button', { class: 'btn sm pri', disabled: rec.active || !!imp, onclick: () => resumeRec(c, r) }, 'Reprendre'));
 }
-let jumpTo = null;                         // passage à ouvrir dès l'affichage du texte : { t, quote }
+let jumpTo = null;                         // passage à ouvrir dès l'affichage du texte : { t, quote, quiet } ; quiet : sans lancer le son
 /* Ouvre un cours au passage voulu : le son démarre s'il existe, sinon le texte (transcription ou note importée) s'affiche au bon endroit. */
 function openAt(c, spot) {
   if (spot.note) return openNoteText(c, spot);
   listenFor = c.id; jumpTo = spot; go('#/c/' + c.id + '/atelier');
+}
+/* ---------- barre du bas : le lecteur reste ouvert d'une page à l'autre, et l'enregistrement en cours reste visible ---------- */
+const player = h('audio', { controls: true, preload: 'metadata', 'aria-label': 'Lecteur audio' });
+let loaded = null;                         // son chargé : { c, r }, identifiants du cours et de l'enregistrement
+const dockTitle = h('button', { class: 'dockname', onclick: () => { const x = playingNow(); if (x) openAt(x.c, { t: x.r.base + player.currentTime, quiet: true }); } }), dockClose = h('button', { class: 'xbtn', 'aria-label': 'Fermer le lecteur', onclick: () => { player.pause(); loaded = null; renderDock(); } }, icon('x', 14));
+const dockPlayer = h('div', { class: 'dockrow' }, dockTitle, player, dockClose), dockRec = h('button', { class: 'dockrow dockrec', onclick: () => go('#/c/' + rec.courseId + '/atelier') });
+$('#dock').append(dockPlayer, dockRec);
+const playingNow = () => { const c = loaded && courses.get(loaded.c), r = c && savedRecs(c).find(x => x.id === loaded.r); return r ? { c, r } : null; };
+function loadSound(c, r) { if (loaded?.r === r.id) return; loaded = { c: c.id, r: r.id }; player.src = recUrl(c, r); }
+/* Lance le son d'un cours à l'instant t (secondes depuis le début du cours). */
+function playAt(c, t) {
+  if (rec.active) { flash('Le son se réécoute une fois l’enregistrement terminé.'); return; }
+  const r = savedRecs(c).find(x => t >= x.base && t < x.base + x.dur); if (!r) return;
+  loadSound(c, r);
+  const seek = () => { player.currentTime = t - r.base; };
+  if (player.readyState) seek(); else { player.addEventListener('loadedmetadata', seek, { once: true }); player.load(); }
+  player.play().catch(e => { if (e.name !== 'AbortError') flash('Lecture impossible : ' + e.message); });
+  renderDock();
+}
+player.addEventListener('ended', () => { const x = playingNow(), next = x && savedRecs(x.c).filter(r => r.base > x.r.base).sort((a, b) => a.base - b.base)[0]; if (next) playAt(x.c, next.base); });
+function renderDock() {
+  const c = cur(), first = c && savedRecs(c)[0];
+  if (loaded && (rec.active || !playingNow())) { player.pause(); player.removeAttribute('src'); loaded = null; }
+  // sur la page d'un cours, le lecteur propose le son de ce cours, sauf si un autre est en train de jouer
+  if (!rec.active && first && player.paused && loaded?.c !== c.id) loadSound(c, first);
+  const x = playingNow();
+  if (x) put(dockTitle, icon('play', 14), h('span', { dir: 'auto' }, (x.c.number ? x.c.number + '. ' : '') + x.c.title));
+  if (rec.active) put(dockRec, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), h('b', {}, rec.stopping ? 'Fin de la transcription…' : 'Cours en cours d’enregistrement'), h('span', { class: 'btn sm' }, 'Revenir au cours'));
+  dockPlayer.hidden = !x || (player.paused && x.c.id !== c?.id); dockRec.hidden = !rec.active || onAir();
+  const shown = !dockPlayer.hidden || !dockRec.hidden; $('#dock').hidden = !shown; document.body.classList.toggle('docked', shown);
 }
 async function openNoteText(c, spot) {
   const n = arr(c.notes).find(x => x.id === spot.note); if (!n) { flash('Cette note a été retirée du cours.'); return; }
@@ -1717,25 +1699,18 @@ async function openNoteText(c, spot) {
   } catch (e) { flash(e.message); }
 }
 function listenView(c) {
-  const player = h('audio', { controls: true, preload: 'none' }), recs = savedRecs(c), list = readable(tx.get(c.id));
-  const plays = list.map(p => {
-    const r = p.t != null && recs.find(x => p.t >= x.base && p.t < x.base + x.dur); if (!r) return null;
-    return () => {
-      const at = p.t - r.base, seek = () => { player.currentTime = at; };
-      if (player.dataset.rec !== r.id) { player.dataset.rec = r.id; player.src = recUrl(c, r); player.addEventListener('loadedmetadata', seek, { once: true }); player.load(); } else seek();
-      player.play().catch(e => { if (e.name !== 'AbortError') flash('Lecture impossible : ' + e.message); });
-    };
-  });
+  const recs = savedRecs(c), list = readable(tx.get(c.id));
+  const plays = list.map(p => p.t != null && recs.some(x => p.t >= x.base && p.t < x.base + x.dur) ? () => playAt(c, p.t) : null);
   const select = i => rows.forEach((x, k) => x.classList.toggle('on', k === i));
   const rows = list.map((p, i) => h('div', { class: 'passage' },
     plays[i] ? h('button', { class: 'btn sm', 'aria-label': 'Réécouter à ' + stamp(p.t), onclick: () => { select(i); plays[i](); } }, icon('play', 13), stamp(p.t)) : h('span', { class: 'mute small' }, p.t != null ? stamp(p.t) : ''),
     h('p', { dir: 'auto' }, p.text)));
   if (jumpTo) {
-    const i = locate(list, jumpTo); jumpTo = null;
-    if (i >= 0) requestAnimationFrame(() => { select(i); rows[i].scrollIntoView({ block: 'center' }); plays[i]?.(); });
+    const i = locate(list, jumpTo), quiet = jumpTo.quiet; jumpTo = null;
+    if (i >= 0) requestAnimationFrame(() => { select(i); rows[i].scrollIntoView({ block: 'center' }); if (!quiet) plays[i]?.(); });
     else flash('Ce passage a changé depuis l’analyse.');
   }
-  return h('div', { class: 'listen' }, plays.some(Boolean) ? player : null, h('div', { class: 'passages' }, rows));
+  return h('div', { class: 'passages' }, rows);
 }
 function viewRecordings() {
   const all = sorted().flatMap(c => savedRecs(c).map(r => ({ c, r }))).sort((a, b) => b.r.created - a.r.created);
@@ -1745,20 +1720,19 @@ function viewRecordings() {
     const del = h('button', { class: 'btn sm ghost danger', disabled: live, onclick: async () => {
       if (!armed) { del.textContent = 'Confirmer la suppression'; armed = setTimeout(() => { armed = null; del.textContent = 'Supprimer le son'; }, 3000); return; }
       clearTimeout(armed);
-      try { await api(recUrl(c, r), { method: 'DELETE' }); await refreshList(); renderMain(); flash('Son supprimé. Le texte du cours est conservé.'); } catch (e) { flash(e.message); }
+      try { await api(recUrl(c, r), { method: 'DELETE' }); await refreshList(); render(); flash('Son supprimé. Le texte du cours est conservé.'); } catch (e) { flash(e.message); }
     } }, 'Supprimer le son');
     return h('div', { class: 'card reccard' },
       h('div', { class: 'row' }, h('a', { class: 'rectitle', href: '#/c/' + c.id + '/atelier', dir: 'auto' }, c.title), h('span', { class: 'chip' + (live || isPartial(r) ? ' warn' : ' ok') }, live ? 'En cours' : isPartial(r) ? 'Transcrit jusqu’à ' + stamp(r.tr) : 'Transcrit')),
       h('p', { class: 'mute small', dir: 'auto' }, [placeLabel(c), REC_KIND[r.kind], r.name, new Date(r.created).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }), stamp(r.dur), fmtSize(r.size)].filter(Boolean).join(' · ')),
-      h('audio', { controls: true, preload: 'none', src: recUrl(c, r) }),
-      h('div', { class: 'row' }, !live && isPartial(r) ? h('button', { class: 'btn sm pri', disabled: rec.active || !!imp, onclick: () => resumeRec(c, r) }, 'Reprendre la transcription') : null,
+      h('div', { class: 'row' }, live ? null : h('button', { class: 'btn sm', onclick: () => playAt(c, r.base) }, icon('play', 14), 'Écouter'), !live && isPartial(r) ? h('button', { class: 'btn sm pri', disabled: rec.active || !!imp, onclick: () => resumeRec(c, r) }, 'Reprendre la transcription') : null,
         h('a', { class: 'btn sm', href: recUrl(c, r) + '?dl=1' }, icon('down', 15), 'Télécharger'), del));
   }));
 }
 
 /* ---------- import de fichiers audio / vidéo ---------- */
 let imp = null;
-function notesTile(c) { return h('button', { class: 'source', onclick: () => { location.hash = '#/c/' + c.id + '/notes'; } }, h('span', { class: 'ic' }, icon('book', 24)), h('b', {}, 'Mes notes'), h('span', {}, 'Pas d’audio ? Pars de notes : PDF, photos (même manuscrites) ou texte collé.')); }
+function notesTile(c) { return h('button', { class: 'source', onclick: () => go('#/c/' + c.id + '/notes') }, h('span', { class: 'ic' }, icon('book', 24)), h('b', {}, 'Mes notes'), h('span', {}, 'Pas d’audio ? Pars de notes : PDF, photos (même manuscrites) ou texte collé.')); }
 function importTile() {
   const inp = h('input', { type: 'file', accept: MEDIA, hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); } });
   return h('button', { class: 'source drop', onclick: () => inp.click() }, inp, h('span', { class: 'ic' }, icon('upload', 24)), h('b', {}, 'Importer un fichier'), h('span', {}, 'Audio ou vidéo du cours (mp3, m4a, wav, mp4…). Tu peux aussi le glisser ici.'));
@@ -1836,7 +1810,7 @@ function chaptersCard(c) {
   if (!list.length) return isBusy(c) ? null : h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Ce cours n’est pas encore découpé en chapitres.'), h('button', { class: 'btn sm', onclick: async () => {
     try { await api('/api/courses/' + c.id + '/chapters', { method: 'POST' }); await refreshList(); render(); } catch (e) { flash(e.message); } } }, 'Créer les chapitres'));
   const recs = savedRecs(c), sound = k => !k.note && k.t != null && recs.some(r => k.t >= r.base && k.t < r.base + r.dur);
-  return h('div', { class: 'card' }, h('h2', {}, 'Chapitres'), h('div', { class: 'chaps' }, list.map((k, i) => h('button', { class: 'chap', onclick: () => openAt(c, k) },
+  return h('div', { class: 'card' }, h('h2', {}, 'Chapitres'), h('div', { class: 'chaps' }, list.map((k, i) => h('button', { class: 'chap', onclick: () => sound(k) ? playAt(c, k.t) : openAt(c, k) },
     h('span', { class: 'n' }, i + 1), h('span', { class: 't', dir: 'auto' }, h('b', {}, k.title), h('small', {}, k.gist)),
     h('span', { class: 'chip' }, icon(sound(k) ? 'play' : 'book', 13), sound(k) ? stamp(k.t) : k.note ? 'Notes' : 'Texte')))));
 }
@@ -1857,30 +1831,34 @@ function practiceCard(c) {
     h('form', { class: 'row', style: 'margin-top:12px', onsubmit: async e => { e.preventDefault(); if (!input.value.trim()) return; try { c.actions = await api('/api/courses/' + c.id + '/actions', { method: 'POST', body: { text: input.value } }); renderMain(); } catch (er) { flash(er.message); } } }, input, h('button', { class: 'btn sm' }, icon('plus', 15), 'Ajouter')));
 }
 // accueil : les actions du dernier cours de chaque module ouvert, et des cours sans module des deux dernières semaines
-function practiceHome() {
-  const list = meta.modules.filter(mo => !mo.closed).map(mo => modCourses(mo).filter(c => arr(c.actions).length).sort((a, b) => b.created - a.created)[0]).filter(Boolean)
-    .concat([...courses.values()].filter(c => !c.moduleId && arr(c.actions).length && Date.now() - c.created < 14 * 864e5));
+const practiceList = () => meta.modules.filter(mo => !mo.closed).map(mo => modCourses(mo).filter(c => arr(c.actions).length).sort((a, b) => b.created - a.created)[0]).filter(Boolean)
+  .concat([...courses.values()].filter(c => !c.moduleId && arr(c.actions).length && Date.now() - c.created < 14 * 864e5));
+function practiceHome(list) {
   if (!list.length) return null;
-  return h('section', { class: 'panel', style: 'margin-top:18px' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'À mettre en pratique cette semaine'), h('small', {}, 'Coche chaque jour où tu l’as fait'))), list.flatMap(c => c.actions.map(a => actionRow(c, a, c.title))));
+  return h('section', { class: 'panel', id: 'practice', style: 'margin-top:18px' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'À mettre en pratique cette semaine'), h('small', {}, 'Coche chaque jour où tu l’as fait'))), list.flatMap(c => c.actions.map(a => actionRow(c, a, c.title))));
 }
 
-function tabResume(c) {
+function tabComprendre(c) {
   const a = c.analysis;
-  return h('div', {}, isBusy(c) ? statusBanner(c) : null, chaptersCard(c),
+  return h('div', {}, isBusy(c) ? statusBanner(c) : null,
     h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, rich(a.summary, richNames(a)))),
-    practiceCard(c),
+    chaptersCard(c),
     h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(a), 2)))))),
+    h('div', { class: 'card', id: 'sec-mindmap' }, h('h2', {}, 'Carte mentale'), mindmap(c)),
     h('div', { class: 'card ccard' }, h('h2', {}, 'Notions du cours'), a.concepts.length ? a.concepts.map(k => h('div', { class: 'concept', dir: 'auto' }, h('b', {}, k.name), k.def ? ' — ' + k.def : '', k.links.length ? h('div', {}, k.links.map(l => h('span', { class: 'tag' }, (l.rel ? l.rel + ' → ' : '→ ') + l.to))) : null)) : h('span', { class: 'mute' }, 'Aucune notion extraite.')),
+    practiceCard(c),
     h('div', { class: 'row' },
       h('button', { class: 'btn', onclick: () => printCourse(c) }, icon('down'), 'Livret du cours (PDF)'),
       h('button', { class: 'btn', onclick: () => download(c.title + '.md', mdOf(c), 'text/markdown') }, icon('down'), 'Notes Obsidian (.md)'),
-      h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)'),
-      h('button', { class: 'btn ghost', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Voir la transcription')));
+      h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)')));
 }
-function tabFiches(c) {
-  const due = dueList(c.id).length;
-  return h('div', {}, h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + c.cards.length + ')'), h('button', { class: 'btn', onclick: () => printCards(c) }, icon('down'), 'Fiches en PDF'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
-    h('div', { class: 'fcs' }, c.cards.map(f => { const el = h('button', { class: 'fc', onclick: () => el.classList.toggle('flip') }, h('div', {}, h('div', { class: 'f', dir: 'auto' }, f.q), h('div', { class: 'b', dir: 'auto' }, f.a))); return el; })));
+let allCards = '';                         // cours dont toutes les fiches sont affichées
+function tabReviser(c) {
+  const due = dueList(c.id).length, list = arr(c.cards), shown = allCards === c.id ? list : list.slice(0, 6);
+  return h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Fiches'), h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', disabled: !list.length, onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + list.length + ')'), h('button', { class: 'btn', onclick: () => printCards(c) }, icon('down'), 'Fiches en PDF'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
+      h('div', { class: 'fcs' }, shown.map(f => { const el = h('button', { class: 'fc', onclick: () => el.classList.toggle('flip') }, h('div', {}, h('div', { class: 'f', dir: 'auto' }, f.q), h('div', { class: 'b', dir: 'auto' }, f.a))); return el; })),
+      shown.length < list.length ? h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => { allCards = c.id; renderMain(); } }, 'Voir les ' + list.length + ' fiches') : null),
+    h('div', { id: 'sec-quiz' }, h('div', { class: 'dsec' }, h('h3', {}, 'Quiz')), tabQuiz(c)));
 }
 function tabQuiz(c) {
   const qs = c.analysis.quiz;
@@ -1899,7 +1877,7 @@ function tabQuiz(c) {
 }
 
 /* ---------- mindmap ---------- */
-function tabMindmap(c) {
+function mindmap(c) {
   const root = JSON.parse(JSON.stringify(c.analysis.mindmap)); if (!root.t || root.t === '…') root.t = c.title;
   const rowH = 36, cw = t => Math.min(t.length, 46) * 7.4 + 30;
   let y = 0; const cols = [];
@@ -2120,10 +2098,9 @@ async function init() {
   try { const [, , me] = await Promise.all([refreshList(), loadMeta(), api('/api/me')]); Object.assign(account, me); } catch { return; }
   render(); await onRoute(); startPolling();
   pcDaily().catch(console.error); setInterval(() => pcDaily().catch(console.error), 3600e3);
-  fetch('/downloads/cours-studio.apk', { method: 'HEAD' }).then(r => { if (r.ok) { hasApk = true; renderSide(); } }).catch(() => {});
+  fetch('/downloads/cours-studio.apk', { method: 'HEAD' }).then(r => { if (r.ok) { hasApk = true; if (route.name === 'account') renderMain(); } }).catch(() => {});
 }
 addEventListener('hashchange', onRoute);
-$('#scrim')?.addEventListener('click', () => toggleDrawer(false));
 addEventListener('beforeunload', e => { if (rec.active || imp) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && rec.active && !rec.wake) { try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
 // Sans carte graphique exploitable, Whisper « small » tourne à peu près en temps réel (1 h de cours = 1 h d'attente) :

@@ -20,7 +20,14 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 
 ## Utilisation
 
-Le menu a trois groupes : **Apprendre** (Mes modules, Réviser, Graphe), **Créer** (Enregistrer un cours, Mes enregistrements) et **Gérer** (Organiser, Mon compte).
+**Se repérer** : Mes matières > mes modules > nom du module > cours. Le chemin s'affiche en haut de chaque page, et chaque niveau est cliquable.
+
+- **Accueil** : une seule action en avant selon le jour (enregistrer le cours, terminer un cours resté en plan, préparer celui de demain, réviser, cocher ta pratique), puis la suite et tes statistiques. L'ordre est fixé dans `public/today.js`.
+- **Mes matières** : tes matières et leurs modules, avec **Mes enregistrements** et **Organiser** juste en dessous. **Mon compte** est sous ton initiale, en haut à droite.
+- **Un module** : Cours, Prochain cours, Synthèse, Examen et glossaire.
+- **Un cours** : Comprendre (résumé, chapitres, carte mentale, mise en pratique), Réviser (fiches, quiz) et Source (son, texte, notes). Le lecteur reste en bas quand tu changes de page.
+- **Pendant un enregistrement** : un écran épuré avec le temps, l'état du son, « Important », « Pas compris » et « Terminer le cours ». « Revenir à l'appli » n'arrête rien.
+- **Sur téléphone** : la barre du bas donne Accueil, Matières, Enregistrer, Réviser et Demander. Le graphe s'ouvre depuis un module ou un cours.
 
 **Enregistrer un cours** suit quatre étapes :
 
@@ -29,7 +36,7 @@ Le menu a trois groupes : **Apprendre** (Mes modules, Réviser, Graphe), **Crée
 3. **Transcription** : le texte apparaît au fil du cours.
 4. **Analyse** : à l'arrêt, le résumé, les fiches, la mindmap et le quiz sont générés automatiquement.
 
-**Importer un cours déjà enregistré** : « Enregistrer un cours », puis « Fichier audio ou vidéo » (ou glisse-le dans l'atelier d'un cours) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Une version compressée du son est gardée sur ton serveur ; la vidéo et le fichier d'origine restent sur ton PC.
+**Importer un cours déjà enregistré** : « Enregistrer un cours », puis « Fichier audio ou vidéo » (ou glisse-le dans l'onglet « Source » d'un cours) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Une version compressée du son est gardée sur ton serveur ; la vidéo et le fichier d'origine restent sur ton PC.
 
 **Régler l'affichage** : le contenu occupe toute la largeur de la fenêtre. Glisse la barre entre le cours et le panneau du module, ou le bord droit du menu, pour changer leur largeur ; un double-clic rétablit la taille d'origine. Le réglage est gardé dans ton navigateur.
 
@@ -39,13 +46,13 @@ La transcription est réglée sur le français : les termes arabes y sont souven
 
 - **À vérifier** : les termes dont Claude n'est pas sûr. Valide-les, modifie-les ou retire-les. Un terme retiré n'est plus proposé.
 - Les termes validés sont transmis à Claude lors des analyses suivantes, et ce que tu as écrit n'est jamais remplacé.
-- **Corriger les termes** : dans l'atelier d'un cours, ce bouton remplace les formes mal entendues par le bon terme. Tu choisis lesquelles.
+- **Corriger les termes** : dans l'onglet « Source » d'un cours, ce bouton remplace les formes mal entendues par le bon terme. Tu choisis lesquelles.
 
 Le glossaire et les chapitres ajoutent une seule demande à Claude par analyse. Un cours sans module n'a pas de glossaire. Code : `server/glossary.js`, `public/terms.js`.
 
 ## Corriger un mot partout
 
-Dans l'atelier d'un cours, sélectionne un mot mal transcrit puis « Corriger un mot partout ». La correction s'applique aux transcriptions, notes importées, résumés, fiches, examens et synthèses de tous les cours, puis à chaque nouveau passage transcrit. L'aperçu dit combien de fois le mot apparaît : vérifie qu'il n'est jamais juste ailleurs. La liste se gère dans « Organiser », et retirer une ligne ne remet pas l'ancien texte.
+Dans l'onglet « Source » d'un cours, sélectionne un mot mal transcrit puis « Corriger un mot partout ». La correction s'applique aux transcriptions, notes importées, résumés, fiches, examens et synthèses de tous les cours, puis à chaque nouveau passage transcrit. L'aperçu dit combien de fois le mot apparaît : vérifie qu'il n'est jamais juste ailleurs. La liste se gère dans « Organiser », et retirer une ligne ne remet pas l'ancien texte.
 
 **Différence avec le glossaire** : le glossaire propose des corrections, cours par cours et dans un module ; ici, la correction est immédiate et générale.
 
@@ -60,13 +67,13 @@ Dans l'atelier d'un cours, sélectionne un mot mal transcrit puis « Corriger un
 ## Révision et préparation
 
 - **Dose du jour** : 20 fiches par jour au départ, réglable dans « Réviser ». Les fiches ratées passent en premier, puis celles en retard, puis les nouvelles. Relancer une analyse garde la progression des fiches dont la question n'a pas changé.
-- **Jours de cours** : choisis-les dans la page du module. La veille et le jour même, l'accueil te le rappelle et les fiches de ce module passent devant. Le rappel s'affiche dans l'appli : il n'y a pas de notification sur le téléphone ni d'e-mail.
+- **Jours de cours** : choisis-les dans l'onglet « Prochain cours » du module. La veille et le jour même, l'accueil te le rappelle et les fiches de ce module passent devant. Le rappel s'affiche dans l'appli : il n'y a pas de notification sur le téléphone ni d'e-mail.
 - **Prochain cours** : « Préparer le prochain cours » demande à Claude un rappel du dernier cours, tes points fragiles (fiches ratées, erreurs d'examen, passages pas compris) et des questions à poser au professeur.
-- **Marqueurs** : pendant l'écoute, « Important » et « Pas compris » notent l'instant exact. Tu retrouves ces moments dans l'atelier, avec le son, et Claude en tient compte dans l'analyse.
+- **Marqueurs** : pendant l'écoute, « Important » et « Pas compris » notent l'instant exact. Tu retrouves ces moments dans l'onglet « Source », avec le son, et Claude en tient compte dans l'analyse.
 
 ## Mise en pratique
 
-À chaque analyse, Claude relève une ou deux actions concrètes dites ou clairement appelées par le cours, sans avis religieux de sa part. Tu peux retirer une action ou ajouter la tienne dans l'onglet « Résumé ». L'accueil montre celles du dernier cours de chaque module, avec les sept jours de la semaine à cocher. Relancer l'analyse garde les actions déjà cochées ou ajoutées à la main. Pour un cours analysé avant cette version : « Chercher des actions ».
+À chaque analyse, Claude relève une ou deux actions concrètes dites ou clairement appelées par le cours, sans avis religieux de sa part. Tu peux retirer une action ou ajouter la tienne dans l'onglet « Comprendre ». L'accueil montre celles du dernier cours de chaque module, avec les sept jours de la semaine à cocher. Relancer l'analyse garde les actions déjà cochées ou ajoutées à la main. Pour un cours analysé avant cette version : « Chercher des actions ».
 
 ## Graphe des notions
 
@@ -92,7 +99,7 @@ Pose une question en français dans « Demander », sur tous tes cours ou sur un
 
 **Sauvegarde complète** : dans « Mon compte », télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe et le jeton Claude n'y sont jamais.
 
-**Copie automatique sur ton PC** : dans « Mon compte », choisis un dossier une seule fois (Chrome ou Edge). Chaque jour où tu ouvres l'appli sur ce PC, la sauvegarde y est copiée (7 gardées), avec les enregistrements terminés qui manquent. Si le navigateur redemande l'accès au dossier, choisis « Autoriser à chaque visite » ; sinon, l'accueil affiche un bouton « Copier ». Supprimer un enregistrement dans l'appli ne le supprime pas du PC.
+**Copie automatique sur ton PC** : dans « Mon compte », choisis un dossier une seule fois (Chrome ou Edge). Chaque jour où tu ouvres l'appli sur ce PC, la sauvegarde y est copiée (7 gardées), avec les enregistrements terminés qui manquent. Si le navigateur redemande l'accès au dossier, choisis « Autoriser à chaque visite » ; sinon, l'accueil te propose de la copier. Supprimer un enregistrement dans l'appli ne le supprime pas du PC.
 
 **Choix technique** : le navigateur écrit dans le dossier (`public/pcbackup.js`), plutôt qu'un script Windows planifié. Rien à installer et aucun mot de passe sur le PC, mais il n'y a pas de copie les jours où l'appli n'est pas ouverte.
 
@@ -123,8 +130,8 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 
 - **Pendant le cours**, la pastille « Audio sauvegardé » confirme que le son arrive sur le serveur. Si le réseau coupe, le son attend dans l'onglet et part dès le retour de la connexion.
 - **Onglet fermé, PC trop lent ou Whisper en panne** : rouvre le cours et clique sur **Reprendre**. La transcription repart de là où elle s'était arrêtée. Après une coupure brutale, attends environ une minute avant que le bouton apparaisse.
-- **Réécouter** : chaque passage commence par son heure, par exemple `[12:34]`. Dans l'atelier, « Réécouter » lance le son à cet endroit. Garde les repères quand tu corriges le texte ; ils sont ignorés par l'analyse et le compte de mots.
-- **Mes enregistrements** : écouter, télécharger (`.ogg`, lisible avec VLC, Chrome ou Edge) ou supprimer le son en gardant le texte.
+- **Réécouter** : chaque passage commence par son heure, par exemple `[12:34]`. Dans l'onglet « Source », « Réécouter » lance le son à cet endroit. Garde les repères quand tu corriges le texte ; ils sont ignorés par l'analyse et le compte de mots.
+- **Mes enregistrements** (dans « Mes matières ») : écouter, télécharger (`.ogg`, lisible avec VLC, Chrome ou Edge) ou supprimer le son en gardant le texte.
 - **Place** : environ 15 Mo par heure, dans `/data/audio/<cours>/`. Supprimer un cours supprime aussi son audio.
 
 Préviens ton professeur et demande son accord avant d'enregistrer.
