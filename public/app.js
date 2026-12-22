@@ -487,6 +487,33 @@ async function newCourse(source, extra) {
 let saveTimers = {};
 function patchSoon(id, body) { clearTimeout(saveTimers[id + Object.keys(body)[0]]); saveTimers[id + Object.keys(body)[0]] = setTimeout(() => api('/api/courses/' + id, { method: 'PATCH', body }).catch(e => flash(e.message)), 600); }
 
+/* ============================== largeurs réglables ============================== */
+// side : côté du panneau réglé par la poignée. La largeur est gardée dans ce navigateur.
+const PANELS = { 'side-w': { label: 'Largeur du menu', side: 'left', def: 264, min: 210, max: 420 }, 'cvside-w': { label: 'Largeur du panneau du module', side: 'right', def: 300, min: 220, max: 720 } };
+function setPanel(key, w) {
+  const p = PANELS[key], v = Math.round(Math.min(p.max, Math.max(p.min, w)));
+  document.documentElement.style.setProperty('--' + key, v + 'px');
+  document.querySelectorAll('[data-panel="' + key + '"]').forEach(e => e.setAttribute('aria-valuenow', v));
+  try { localStorage.setItem('cs-' + key, v); } catch {}
+}
+function panelWidth(key) { let v = 0; try { v = +localStorage.getItem('cs-' + key); } catch {} return v || PANELS[key].def; }
+function resizer(key, panelOf, props) {
+  const p = PANELS[key], dir = p.side === 'left' ? 1 : -1;
+  const grip = h('div', { ...props, class: 'resizer', role: 'separator', tabindex: 0, 'data-panel': key, 'aria-orientation': 'vertical', 'aria-label': p.label, 'aria-valuemin': p.min, 'aria-valuemax': p.max, 'aria-valuenow': panelWidth(key), title: 'Glisse pour régler la largeur, double-clic pour rétablir',
+    onpointerdown: e => {
+      if (e.button) return; e.preventDefault(); grip.focus(); grip.setPointerCapture(e.pointerId);
+      const x = e.clientX, w = panelOf().offsetWidth, move = ev => setPanel(key, w + dir * (ev.clientX - x));
+      const end = () => { grip.removeEventListener('pointermove', move); grip.classList.remove('drag'); document.body.classList.remove('resizing'); };
+      grip.classList.add('drag'); document.body.classList.add('resizing');
+      grip.addEventListener('pointermove', move); grip.addEventListener('lostpointercapture', end, { once: true });
+    },
+    ondblclick: () => setPanel(key, p.def),
+    onkeydown: e => { const s = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (s) { e.preventDefault(); setPanel(key, panelWidth(key) + dir * s * 20); } } });
+  return grip;
+}
+for (const key of Object.keys(PANELS)) setPanel(key, panelWidth(key));
+$('#app').append(resizer('side-w', () => $('#side'), { id: 'sidegrip' }));
+
 /* ============================== navigation mobile ============================== */
 function toggleDrawer(force) {
   const side = $('#side'), open = typeof force === 'boolean' ? force : !side.classList.contains('open');
@@ -970,7 +997,7 @@ function viewCourse(c) {
   else if (!c.analysis) content = h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Écoute le cours (ou colle une transcription) dans l’atelier, puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Aller à l’atelier'));
   else content = ({ resume: tabResume, fiches: tabFiches, mindmap: tabMindmap, quiz: tabQuiz })[tab](c);
   const side = courseAside(c);
-  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2, statRow(c), h('div', { class: 'cvgrid' + (side ? '' : ' solo') }, h('div', { class: 'cvmain' }, bar, content), side));
+  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2, statRow(c), h('div', { class: 'cvgrid' + (side ? '' : ' solo') }, h('div', { class: 'cvmain' }, bar, content), side ? resizer('cvside-w', () => side) : null, side));
 }
 
 /* ============================== notes (PDF, photos) ============================== */
