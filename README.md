@@ -51,6 +51,12 @@ Le glossaire et les chapitres ajoutent une seule demande à Claude par analyse. 
 
 **Choix technique** : un chapitre garde le repère de temps et le début de son passage, pas sa position. Il reste donc valable quand tu corriges le texte.
 
+## Graphe des notions
+
+Chaque couleur est une **famille** : des notions très reliées entre elles. La famille porte le nom de sa notion la plus reliée, et un clic sur ce nom dans la légende la met en avant. Un anneau signale une notion présente dans plusieurs cours. Le fond suit le thème clair ou sombre.
+
+Les familles sont calculées dans le navigateur à partir des liens (`public/graph.js`), sans demande à Claude. Elles peuvent donc changer quand un cours s'ajoute.
+
 ## Mon compte
 
 - **Créer le compte** : entre avec `APP_PASSWORD`, ouvre « Mon compte », puis choisis ton nom, ton e-mail et un mot de passe. Ensuite, `APP_PASSWORD` ne permet plus d'entrer.
