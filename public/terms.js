@@ -19,3 +19,16 @@ export function applyFixes(text, fixes) {
   const to = new Map(fixes.map(f => [f.from, f.to]));
   return text.replace(matcher([...to.keys()]), w => to.get(flat(w)));
 }
+
+/** Corrections enregistrées, valables pour tous les cours : [{ from, to }]. Une majuscule en début de mot est gardée. */
+export function correct(text, rules) {
+  if (!text || !rules || !rules.length) return text;
+  const to = new Map(rules.map(r => [flat(r.from), r.to]));
+  return text.replace(matcher([...to.keys()]), w => { const x = to.get(flat(w)), up = w[0] !== w[0].toLowerCase() && w.slice(1) === w.slice(1).toLowerCase(); return up ? x[0].toUpperCase() + x.slice(1) : x; });
+}
+
+/** Ajoute une correction à la liste. Les corrections qui menaient à l'ancien mot suivent, pour qu'elles ne se contredisent jamais. */
+export function addRule(rules, from, to) {
+  const kept = rules.filter(r => flat(r.from) !== flat(from)).map(r => flat(r.to) === flat(from) ? { ...r, to } : r).filter(r => r.from !== r.to && flat(r.from) !== flat(r.to));
+  return [...kept, { from, to }];
+}

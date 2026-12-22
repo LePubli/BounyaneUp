@@ -1,7 +1,8 @@
 /* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
-import { findFixes, applyFixes } from './terms.js';
+import { findFixes, applyFixes, correct } from './terms.js';
+import * as pc from './pcbackup.js';
 import { families } from './graph.js';
 import { printDoc } from './print.js';
 import { pickCards, nextClass, inDays } from './review.js';
@@ -384,7 +385,7 @@ async function transcribePiece(id, audio, from, dur, pcm) {
   if (audio) { progress.set(id, { ...progress.get(id), [audio.id]: from + dur }); dirty.add(id); }
 }
 function addText(id, t, text) {
-  tx.set(id, addPassage(tx.get(id), t, text)); dirty.add(id);
+  tx.set(id, addPassage(tx.get(id), t, correct(text, meta.fixes))); dirty.add(id);
   const c = courses.get(id); if (c) c.words = countWords(tx.get(id));
   const ta = $('#tr');
   if (ta && route.id === id) {
@@ -449,6 +450,7 @@ async function stopListening() {
   else flash('Pas assez de texte capté pour lancer l’analyse.');
 }
 async function runAnalyze(id, auto) {
+  if (tx.has(id) && correct(tx.get(id), meta.fixes) !== tx.get(id)) { tx.set(id, correct(tx.get(id), meta.fixes)); dirty.add(id); }
   try { await saveAll(); await api('/api/courses/' + id + '/analyze', { method: 'POST' }); await refreshList(); render(); if (auto) flash('Transcription terminée : Claude prépare tes notes…'); }
   catch (e) { flash(e.message); }
 }
@@ -845,6 +847,7 @@ function viewHome() {
     h('button', { class: 'btn pri wide', disabled: !due.length, onclick: () => go('#/review') }, 'Commencer la session', icon('chev', 16)));
 
   const reminders = soonModules().map(mo => h('div', { class: 'status' }, icon('book', 18), h('span', { style: 'flex:1', dir: 'auto' }, 'Cours ' + inDays(classOf(mo).wait) + ' : ' + mo.name + '. Ses fiches passent en premier dans la révision.'), h('button', { class: 'btn sm pri', onclick: () => { go('#/m/' + mo.id); setTimeout(() => $('#sec-prep')?.scrollIntoView({ block: 'start' }), 300); } }, 'Préparer')));
+  if (pcLate() && !pcState.ready && !pcBusy) reminders.push(h('div', { class: 'status' }, icon('down', 18), h('span', { style: 'flex:1' }, 'La sauvegarde du jour n’est pas encore sur ce PC.'), h('button', { class: 'btn sm pri', onclick: pcGo }, 'Copier')));
   return h('div', { class: 'dash' }, reminders,
     h('div', { class: 'homegrid' }, h('div', { class: 'hg-main' }, hero, week, chart), h('aside', { class: 'hg-side' }, review,
       h('section', { class: 'panel addp' }, h('h3', {}, 'Ajouter un cours'),
@@ -1268,7 +1271,7 @@ function moduleCard() {
 }
 function viewManage() {
   return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Organisation'), h('h2', { style: 'margin:0;font-family:var(--serif);font-size:32px' }, 'Matières, modules, professeurs, élèves'))),
-    h('div', { class: 'mgrid' }, metaCard('subjects'), moduleCard(), metaCard('teachers'), metaCard('students')));
+    h('div', { class: 'mgrid' }, metaCard('subjects'), moduleCard(), metaCard('teachers'), metaCard('students'), rulesCard()));
 }
 
 /* ============================== mon compte ============================== */
@@ -1353,8 +1356,32 @@ function backupCard() {
   const link = (href, label, cls = '') => h('a', { class: 'btn ' + cls, href, download: '' }, icon('down', 17), label);
   api('/api/backups').then(b => put(box, b.error ? h('div', { class: 'status err' }, 'La dernière copie automatique a échoué : ' + b.error) : null,
     b.list.length ? h('details', { class: 'how2' }, h('summary', {}, 'Copies automatiques (' + b.list.length + ')'), h('div', { class: 'row', style: 'margin-top:10px' }, b.list.map(x => link('/api/backups/' + x.name, fmtDate(x.at) + ' · ' + size(x.size), 'sm')))) : h('p', { class: 'mute' }, 'La première copie automatique arrive dans un instant.')), e => put(box, h('p', { class: 'mute' }, e.message)));
-  return h('div', { class: 'card' }, h('h2', {}, 'Sauvegardes'), h('p', { class: 'mute' }, 'Une copie de tes cours est faite chaque jour, et les 7 dernières sont gardées. Elles restent sur ton serveur : télécharge de temps en temps une sauvegarde complète sur ton PC.'),
-    h('div', { class: 'row', style: 'margin-bottom:12px' }, link('/api/backups/full', 'Sauvegarde complète', 'pri'), link('/api/backups/full?audio=1', 'Avec les enregistrements')), box);
+  return h('div', { class: 'card' }, h('h2', {}, 'Sauvegardes'), h('p', { class: 'mute' }, 'Une copie de tes cours est faite chaque jour, et les 7 dernières sont gardées. Elles restent sur ton serveur : garde aussi une copie sur ton PC.'),
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, link('/api/backups/full', 'Sauvegarde complète', 'pri'), link('/api/backups/full?audio=1', 'Avec les enregistrements')), box, pcBox());
+}
+
+/* ---------- copie sur ce PC ---------- */
+let pcState = null, pcBusy = false;
+const pcLate = () => pcState && ymd(new Date(pcState.at)) !== ymd(new Date());
+async function pcCopy(manual) {
+  if (pcBusy) return; pcBusy = true; if (route.name === 'account') renderMain();
+  try {
+    await refreshList();
+    const sounds = [...courses.values()].flatMap(c => savedRecs(c).filter(r => r.done && r.size).map(r => ({ course: c.id, id: r.id, size: r.size, url: recUrl(c, r) })));
+    await pc.run(pcState, ymd(new Date()), sounds); if (manual) flash('Sauvegarde copiée sur ton PC.');
+  } catch (e) { console.error(e); flash('Copie sur ton PC impossible : ' + (e.name === 'NotFoundError' ? 'le dossier choisi n’existe plus.' : e.message)); }
+  pcBusy = false; pcState = await pc.state(); if (['account', 'home'].includes(route.name)) renderMain();
+}
+// une copie par jour, dès que l'appli est ouverte sur ce PC, jamais pendant une écoute
+async function pcDaily() { pcState = await pc.state(); if (pcLate() && pcState.ready && !rec.active) await pcCopy(); else if (route.name === 'home' && pcLate()) renderMain(); }
+const pcGo = async () => { try { if (await pc.allow(pcState)) await pcCopy(true); else flash('L’accès au dossier a été refusé.'); } catch (e) { flash(e.message); } };
+function pcBox() {
+  if (!pc.supported) return h('p', { class: 'mute small' }, 'Pour une copie automatique sur ton PC, ouvre cette page avec Chrome ou Edge sur ton PC.');
+  const pick = h('button', { class: 'btn', disabled: pcBusy, onclick: async () => { try { await pc.choose(); pcState = await pc.state(); await pcCopy(true); } catch (e) { if (e.name !== 'AbortError') flash(e.message); } } }, icon('folder', 17), pcState ? 'Changer de dossier' : 'Choisir un dossier de ce PC');
+  return h('div', { class: 'pcbox' }, h('h3', {}, 'Copie automatique sur ce PC'),
+    h('p', { class: 'mute' }, pcBusy ? 'Copie en cours…' : pcState ? 'Dossier « ' + pcState.dir.name + ' ». ' + (pcState.at ? 'Dernière copie : ' + fmtDate(pcState.at) + '.' : 'Aucune copie pour l’instant.') : 'Choisis un dossier une fois. Ensuite, tes cours et tes enregistrements y sont copiés chaque jour où tu ouvres l’appli.'),
+    h('div', { class: 'row' }, pcState ? h('button', { class: 'btn pri', disabled: pcBusy, onclick: pcGo }, icon('down', 17), 'Copier maintenant') : null, pick,
+      pcState ? h('button', { class: 'btn ghost', disabled: pcBusy, onclick: async () => { await pc.forget(); pcState = null; renderMain(); } }, 'Arrêter') : null));
 }
 
 /* ============================== préparation du prochain cours ============================== */
@@ -1459,6 +1486,41 @@ function openFixes(c, fixes) {
       tx.set(c.id, applyFixes(tx.get(c.id), fixes.filter((f, i) => boxes[i].checked))); c.words = countWords(tx.get(c.id)); dirty.add(c.id);
       closeModal(); await saveAll(); renderMain(); flash('Transcription corrigée.');
     } }, 'Corriger la transcription')));
+}
+
+/* ---------- corrections valables pour tous les cours ---------- */
+// mot sélectionné dans la transcription, s'il est court
+function pickedText() {
+  const ta = $('#tr'), s = ta && ta.selectionEnd > ta.selectionStart ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : String(getSelection());
+  const t = s.replace(/\s+/g, ' ').trim(); return t.length <= 80 ? t : '';
+}
+function openRule(word) {
+  const from = h('input', { class: 'sub-in', dir: 'auto', value: word, maxlength: 80, required: true, oninput: () => { clearTimeout(timer); timer = setTimeout(look, 300); } }), to = h('input', { class: 'sub-in', dir: 'auto', maxlength: 80, required: true });
+  const info = h('div', { class: 'mute small', 'aria-live': 'polite' }), btn = h('button', { class: 'btn pri wide' }, 'Corriger partout'); let timer;
+  const look = async () => {
+    const w = from.value.trim(); if (w.length < 2) { info.textContent = 'Écris le mot tel qu’il apparaît dans la transcription.'; return; }
+    try {
+      const hits = await api('/api/fixes?from=' + encodeURIComponent(w)); if (w !== from.value.trim()) return;
+      const n = hits.reduce((t, x) => t + x.count, 0);
+      put(info, n ? 'Trouvé ' + n + ' fois : ' + hits.slice(0, 4).map(x => x.title + ' (' + x.count + ')').join(', ') + (hits.length > 4 ? '…' : '.') + ' Vérifie que ce mot n’est jamais juste ailleurs.' : 'Absent de tes cours pour l’instant. La correction servira pour les prochains.');
+    } catch (e) { info.textContent = e.message; }
+  };
+  showModal('Corriger un mot partout', 'Dans tous tes cours, leurs fiches, et les prochains.', h('form', { class: 'guide', onsubmit: async e => {
+    e.preventDefault(); btn.disabled = true;
+    const rule = { from: from.value.replace(/\s+/g, ' ').trim(), to: to.value.replace(/\s+/g, ' ').trim() };
+    try {
+      await saveAll(); const r = await api('/api/fixes', { method: 'POST', body: rule });
+      for (const [id, text] of tx) tx.set(id, correct(text, [rule])); // même règle que sur le serveur, y compris pour le cours en train d'être écouté
+      asks = null; await Promise.all([refreshList(), loadMeta()]); closeModal(); render(); flash(r.changed ? 'Corrigé dans ' + r.changed + ' cours.' : 'Correction gardée pour les prochains cours.');
+    } catch (er) { flash(er.message); btn.disabled = false; }
+  } }, h('label', { class: 'field' }, h('span', {}, 'Mot mal transcrit'), from), h('label', { class: 'field' }, h('span', {}, 'Bonne écriture'), to), info, btn));
+  (word ? to : from).focus(); look();
+}
+function rulesCard() {
+  const list = arr(meta.fixes);
+  return h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Corrections automatiques'), h('button', { class: 'btn sm', onclick: () => openRule('') }, icon('plus', 15), 'Ajouter')),
+    h('p', { class: 'mute small', style: 'margin:0 0 12px' }, list.length ? 'Ces mots sont corrigés dans chaque nouveau cours. Retirer une ligne arrête la correction, sans changer les textes déjà corrigés.' : 'Corrige un mot mal transcrit une seule fois : il le sera dans tous tes cours.'),
+    [...list].reverse().map(r => h('div', { class: 'fix' }, h('span', { dir: 'auto' }, r.from), icon('chev', 14), h('b', { dir: 'auto', style: 'flex:1' }, r.to), h('button', { class: 'xbtn', 'aria-label': 'Retirer la correction de ' + r.from, onclick: async () => { try { meta.fixes = await api('/api/fixes/' + r.id, { method: 'DELETE' }); renderMain(); } catch (e) { flash(e.message); } } }, icon('x', 14)))));
 }
 
 /* ============================== vue module ============================== */
@@ -1623,6 +1685,7 @@ function viewAtelier(c) {
       h('div', { class: 'row', style: 'margin-top:14px' },
         h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || busy, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
         h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
+        h('button', { class: 'btn', onmousedown: e => e.preventDefault(), onclick: () => openRule(pickedText()) }, icon('check', 17), 'Corriger un mot partout'),
         fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null)), busy ? null : marksCard(c));
 }
 let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }
@@ -2019,6 +2082,7 @@ function initGraph() {
 async function init() {
   try { const [, , me] = await Promise.all([refreshList(), loadMeta(), api('/api/me')]); Object.assign(account, me); } catch { return; }
   render(); await onRoute(); startPolling();
+  pcDaily().catch(console.error); setInterval(() => pcDaily().catch(console.error), 3600e3);
   fetch('/downloads/cours-studio.apk', { method: 'HEAD' }).then(r => { if (r.ok) { hasApk = true; renderSide(); } }).catch(() => {});
 }
 addEventListener('hashchange', onRoute);
