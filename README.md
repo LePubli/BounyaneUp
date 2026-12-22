@@ -24,6 +24,8 @@ Nouveau cours → « Onglet ou ordinateur » → choisis l'onglet Zoom/replay et
 
 **Importer un cours déjà enregistré** : dans l'atelier, « Importer un fichier » (ou glisse-le sur la page) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Une version compressée du son est gardée sur ton serveur ; la vidéo et le fichier d'origine restent sur ton PC.
 
+**Régler l'affichage** : le contenu occupe toute la largeur de la fenêtre. Glisse la barre entre le cours et le panneau du module, ou le bord droit du menu, pour changer leur largeur ; un double-clic rétablit la taille d'origine. Le réglage est gardé dans ton navigateur.
+
 ## Enregistrements audio
 
 - **Pendant le cours**, la pastille « Audio sauvegardé » confirme que le son arrive sur le serveur. Si le réseau coupe, le son attend dans l'onglet et part dès le retour de la connexion.

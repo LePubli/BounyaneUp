@@ -669,7 +669,7 @@ textarea.title-in { display: block; resize: none; overflow: hidden; height: auto
 .source b { font-size: 19px; }
 
 /* lecture confortable */
-.cv .summary { max-width: 74ch; }
+.cv .summary { max-width: 110ch; }
 .cv .kp li { transition: transform .18s var(--ease), border-color .18s; }
 .cv .kp li:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--sc) 40%, var(--line)); }
 
