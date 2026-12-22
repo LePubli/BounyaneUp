@@ -64,7 +64,14 @@ Dans l'atelier d'un cours, sélectionne un mot mal transcrit puis « Corriger un
 - **Prochain cours** : « Préparer le prochain cours » demande à Claude un rappel du dernier cours, tes points fragiles (fiches ratées, erreurs d'examen, passages pas compris) et des questions à poser au professeur.
 - **Marqueurs** : pendant l'écoute, « Important » et « Pas compris » notent l'instant exact. Tu retrouves ces moments dans l'atelier, avec le son, et Claude en tient compte dans l'analyse.
 
+## Mise en pratique
+
+À chaque analyse, Claude relève une ou deux actions concrètes dites ou clairement appelées par le cours, sans avis religieux de sa part. Tu peux retirer une action ou ajouter la tienne dans l'onglet « Résumé ». L'accueil montre celles du dernier cours de chaque module, avec les sept jours de la semaine à cocher. Relancer l'analyse garde les actions déjà cochées ou ajoutées à la main. Pour un cours analysé avant cette version : « Chercher des actions ».
+
 ## Graphe des notions
+
+**Ma progression** colore chaque notion selon tes révisions : acquise (toutes ses fiches réussies au moins trois fois de suite), en cours, fragile (une fiche ratée, ou une question ratée au dernier examen), jamais révisée. Une fiche compte pour une notion quand elle contient son nom : une notion sans fiche reste donc « jamais révisée ». Touche un état dans la légende pour le mettre en avant.
+
 
 Chaque couleur est une **famille** : des notions très reliées entre elles. La famille porte le nom de sa notion la plus reliée, et un clic sur ce nom dans la légende la met en avant. Un anneau signale une notion présente dans plusieurs cours. Le fond suit le thème clair ou sombre.
 
