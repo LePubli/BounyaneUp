@@ -3,6 +3,7 @@
 Écoute un cours (Zoom ou replay) → transcription en direct → Claude fait résumé, points clés, fiches, quiz, mindmap et graphe de connaissances.
 
 - **Transcription** : Whisper tourne dans ton navigateur (Chrome/Edge), gratuit. Le VPS ne fait aucun calcul lourd.
+- **Audio sauvegardé** : le son est compressé dans le navigateur puis envoyé à ton serveur toutes les 5 secondes, en privé.
 - **Analyse** : le CLI `claude` dans le conteneur, avec ton abonnement Claude (pas d'API payante).
 
 ## Installation sur le VPS
@@ -21,10 +22,42 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 
 Nouveau cours → « Onglet ou ordinateur » → choisis l'onglet Zoom/replay et coche **Partager l'audio de l'onglet** (appli Zoom : « Écran entier » + audio du système). À l'arrêt, tout est généré automatiquement.
 
-**Importer un cours déjà enregistré** : dans l'atelier, « Importer un fichier » (ou glisse-le sur la page) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Il reste sur ton PC.
+**Importer un cours déjà enregistré** : dans l'atelier, « Importer un fichier » (ou glisse-le sur la page) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Une version compressée du son est gardée sur ton serveur ; la vidéo et le fichier d'origine restent sur ton PC.
+
+## Enregistrements audio
+
+- **Pendant le cours**, la pastille « Audio sauvegardé » confirme que le son arrive sur le serveur. Si le réseau coupe, le son attend dans l'onglet et part dès le retour de la connexion.
+- **Onglet fermé, PC trop lent ou Whisper en panne** : rouvre le cours et clique sur **Reprendre**. La transcription repart de là où elle s'était arrêtée. Après une coupure brutale, attends environ une minute avant que le bouton apparaisse.
+- **Réécouter** : chaque passage commence par son heure, par exemple `[12:34]`. Dans l'atelier, « Réécouter » lance le son à cet endroit. Garde les repères quand tu corriges le texte ; ils sont ignorés par l'analyse et le compte de mots.
+- **Mes enregistrements** : écouter, télécharger (`.ogg`, lisible avec VLC, Chrome ou Edge) ou supprimer le son en gardant le texte.
+- **Place** : environ 15 Mo par heure, dans `/data/audio/<cours>/`. Supprimer un cours supprime aussi son audio.
+
+Préviens ton professeur et demande son accord avant d'enregistrer.
+
+**Limites** : il faut Chrome ou Edge à jour ; sinon la transcription marche, mais « Audio non sauvegardé » s'affiche. Fermer l'onglet pendant une coupure réseau perd le son pas encore envoyé (la page te prévient). Les cours faits avant cette version n'ont pas d'audio.
+
+**Choix technique** : Opus dans un fichier Ogg écrit au fil de l'eau (`public/recorder.js`, `public/ogg.js`, `server/audio.js`), plutôt que `MediaRecorder` en WebM. Un WebM en cours d'écriture ne permet pas de relire un extrait seul, ce dont la reprise a besoin, et `ffmpeg` alourdirait le serveur.
+
+## Développement
+
+Il faut Node 22 ou plus. Le serveur n'a pas besoin de `npm install` : seul le CLI `claude` sert à l'analyse, et `test/fake-claude.js` le remplace en local.
+
+```bash
+APP_PASSWORD=test DATA_DIR=./test/data CLAUDE_BIN="node $PWD/test/fake-claude.js" npm start   # http://localhost:8000
+npm test                                                                                      # tests automatiques
+```
+
+## Dépannage
+
+| Message | Que faire |
+|---|---|
+| Audio non sauvegardé | Survole la pastille pour voir la raison : navigateur trop ancien, serveur injoignable… |
+| Le disque du serveur est plein | Supprime d'anciens sons dans « Mes enregistrements » : l'envoi reprend tout seul. |
+| Transcription incomplète | Clique sur « Reprendre ». Sur un PC lent, choisis le modèle « Rapide ». |
+| Envoi refusé derrière un proxy | Autorise des requêtes d'au moins 4 Mo (`client_max_body_size 4m;` avec Nginx). |
 
 ## Notes
 
 - Le premier lancement télécharge le modèle Whisper (≈250 Mo, mis en cache ensuite).
-- Données : volume Docker `data` (cours + connexion Claude). Sauvegarde-le.
+- Données : volume Docker `data` (cours, audio et connexion Claude). Sauvegarde-le.
 - Si l'analyse dit « Claude n'est pas connecté » : vérifie `CLAUDE_CODE_OAUTH_TOKEN`.
