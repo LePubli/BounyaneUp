@@ -2,6 +2,7 @@
 import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, readable, locate, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes } from './terms.js';
+import { families } from './graph.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
@@ -697,7 +698,8 @@ function renderMain() {
   else if (route.name === 'search') body = viewSearch();
   else if (route.name === 'courses') body = viewCourses();
   else { const c = cur(); body = c ? viewCourse(c) : viewHome(); }
-  m.append(h('div', { class: 'wrap' }, body));
+  // l'animation d'entrée ne rejoue pas quand la même page se redessine
+  m.append(h('div', { class: 'wrap' + (m.dataset.at === location.hash ? ' still' : '') }, body)); m.dataset.at = location.hash;
   if (route.name === 'graph') initGraph();
   if (rec.active) tickUI();
   updateModelUI();
@@ -1779,100 +1781,89 @@ function viewGraph() {
   return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Carte de ce que tu sais' + (sc ? ' · ' + (sc.kind === 'subject' ? 'matière' : sc.kind === 'module' ? 'module' : 'cours') : '')), h('h1', { class: 'page', dir: 'auto' }, sc && name ? 'Graphe · ' + name : 'Graphe de connaissances')),
     h('label', { class: 'small mute row' }, h('input', { type: 'checkbox', checked: showCourseNodes, onchange: e => { showCourseNodes = e.target.checked; gsel = null; renderMain(); } }), 'Afficher matières, modules et cours')),
     graphScopeBar(),
-    any ? h('div', {}, h('div', { class: 'gwrap', id: 'gwrap' }), h('div', { class: 'card', id: 'gdetail', style: 'margin-top:16px' }, h('span', { class: 'mute' }, 'Touche une notion pour voir sa définition et les cours où elle apparaît. Glisse le fond pour te déplacer, la molette pour zoomer, tire un nœud pour le déplacer.')))
+    any ? h('div', {}, h('div', { class: 'gwrap', id: 'gwrap' }), h('div', { class: 'card', id: 'gdetail', style: 'margin-top:16px' }, h('span', { class: 'mute' }, 'Chaque couleur est une famille de notions très reliées entre elles. Touche une notion pour voir sa définition et les cours où elle apparaît. Glisse le fond pour te déplacer, la molette pour zoomer, tire un nœud pour le déplacer.')))
       : h('div', { class: 'card empty' }, h('h2', {}, sc ? 'Rien à afficher ici' : 'Le graphe se remplit au fil des cours'), h('p', {}, sc ? 'Aucun cours analysé dans ce périmètre pour l’instant.' : 'Chaque cours analysé ajoute ses notions. Celles qui reviennent d’un cours à l’autre se rejoignent automatiquement.')));
 }
+const FAMILY = ['#7164ef', '#f0457f', '#12a594', '#e8930c', '#2a93dd', '#e5603c', '#6a9e1f', '#a855d8'];   // couleurs des familles, lisibles sur fond clair et sombre
 function initGraph() {
   const box = $('#gwrap'); if (!box) return;
   G = buildGraph(); const { nodes, edges } = G, N = nodes.length; if (!N) return;
   const cv = h('canvas'); box.append(cv);
   const view = { k: 1, x: 0, y: 0 }; let alpha = 1, hover = null, drag = null, pan = null, moved = 0, need = true, W = 0, Hh = 0, dpr = 1;
-  const rad = n => n.type === 'subject' ? 14 : n.type === 'module' ? 11 : n.type === 'course' ? 9 : 4.5 + Math.min(9, Math.sqrt(n.deg) * 2.1) + (n.courses.size > 1 ? 2 : 0);
+  const isC = n => n.type === 'c', inner = edges.filter(e => isC(e.a) && isC(e.b));   // liens entre notions
+  const rad = n => n.type === 'subject' ? 12 : n.type === 'module' ? 10 : n.type === 'course' ? 8 : 5 + Math.min(9, Math.sqrt(n.deg) * 1.8);
+  // une couleur par famille de notions très reliées ; la famille porte le nom de sa notion la plus reliée
+  const byKey = new Map(nodes.map(n => [n.k, n]));
+  const fams = families(nodes.filter(isC).map(n => n.k), inner.map(e => [e.a.k, e.b.k]), FAMILY.length).map((keys, i) => {
+    const list = keys.map(k => byKey.get(k)).sort((a, b) => b.deg - a.deg); list.forEach(n => { n.fam = i; });
+    return { name: list[0].name, col: FAMILY[i], list };
+  });
+  nodes.forEach(n => { n.col = n.fam != null ? fams[n.fam].col : '#8c93ad'; });
   const sim = () => {
-    const K = 1;
     for (let i = 0; i < N; i++) for (let j = i + 1; j < N; j++) {
       const a = nodes[i], b = nodes[j]; let dx = a.x - b.x, dy = a.y - b.y, d2 = dx * dx + dy * dy; if (d2 > 250000) continue; if (d2 < 1) { dx = Math.random() - .5; dy = Math.random() - .5; d2 = 1; }
-      const d = Math.sqrt(d2), f = 4200 * K / d2 * alpha; a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
+      const d = Math.sqrt(d2), f = 6500 / d2 * alpha; a.vx += dx / d * f; a.vy += dy / d * f; b.vx -= dx / d * f; b.vy -= dy / d * f;
     }
-    edges.forEach(e => { const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.sqrt(dx * dx + dy * dy) || .01, len = (e.a.type !== 'c' || e.b.type !== 'c') ? 125 : 92, f = (d - len) * .035 * alpha; e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f; });
-    nodes.forEach(n => { n.vx -= n.x * .004 * alpha; n.vy -= n.y * .004 * alpha; if (n === drag) { n.vx = n.vy = 0; return; } n.vx *= .8; n.vy *= .8; n.x += n.vx; n.y += n.vy; });
+    edges.forEach(e => { const dx = e.b.x - e.a.x, dy = e.b.y - e.a.y, d = Math.sqrt(dx * dx + dy * dy) || .01, own = isC(e.a) && isC(e.b), len = !own ? 150 : e.a.fam === e.b.fam ? 85 : 170, f = (d - len) * (own ? .03 : .008) * alpha; e.a.vx += dx / d * f; e.a.vy += dy / d * f; e.b.vx -= dx / d * f; e.b.vy -= dy / d * f; });
+    fams.forEach(f => { // chaque famille reste groupée
+      const x = f.list.reduce((t, n) => t + n.x, 0) / f.list.length, y = f.list.reduce((t, n) => t + n.y, 0) / f.list.length;
+      f.list.forEach(n => { n.vx += (x - n.x) * .02 * alpha; n.vy += (y - n.y) * .02 * alpha; });
+    });
+    nodes.forEach(n => { n.vx -= n.x * .006 * alpha * Math.min(1, Hh / W); n.vy -= n.y * .006 * alpha * Math.min(1, W / Hh); if (n === drag) { n.vx = n.vy = 0; return; } n.vx *= .8; n.vy *= .8; n.x += n.vx; n.y += n.vy; });
     alpha *= .985;
   };
+  W = box.clientWidth; Hh = box.clientHeight;
   for (let i = 0; i < 260; i++) sim(); alpha = .02;
-  const calm = matchMedia('(prefers-reduced-motion: reduce)').matches, hsh = str => { let x = 7; for (const ch of str) x = (x * 31 + ch.charCodeAt(0)) | 0; return Math.abs(x); };
-  edges.forEach(e => { const q = hsh(e.a.k + e.b.k); e.bend = (((q % 7) - 3) || 2) * .045; e.ph = (q % 997) / 997; e.sp = .00014 + (q % 13) * .00003; });
-  nodes.forEach(n => { n.ph = (hsh(n.k) % 628) / 100; });
-  // couleurs : chaque module a la sienne ; ses cours et ses notions la reprennent (une notion suit le module où elle revient le plus)
-  const modCol = id => { const i = meta.modules.findIndex(m => m.id === id); return i < 0 ? null : GPAL[(i + 1) % GPAL.length]; };
-  const nodeColor = n => {
-    if (n.type === 'module') return modCol(n.ref) || subjColor(n.subject);
-    if (n.type === 'course') { const c = courses.get(n.ref); return (c && modCol(c.moduleId)) || subjColor(n.subject); }
-    if (n.type === 'subject') return subjColor(n.subject);
-    const tally = new Map(); n.courses.forEach(id => { const c = courses.get(id), col = c && modCol(c.moduleId); if (col) tally.set(col, (tally.get(col) || 0) + 1); });
-    let best = null, bn = 0; tally.forEach((v, k) => { if (v > bn) { bn = v; best = k; } });
-    return best || (n.subject ? subjColor(n.subject) : '#9aa3c7');
-  };
-  nodes.forEach(n => { n.col = nodeColor(n); });
   const fit = () => {
     let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9; nodes.forEach(n => { x0 = Math.min(x0, n.x); x1 = Math.max(x1, n.x); y0 = Math.min(y0, n.y); y1 = Math.max(y1, n.y); });
     view.k = Math.min(2, Math.min(W / (x1 - x0 + 160), Hh / (y1 - y0 + 160))); view.x = W / 2 - (x0 + x1) / 2 * view.k; view.y = Hh / 2 - (y0 + y1) / 2 * view.k; need = true;
   };
   const resize = () => { dpr = devicePixelRatio || 1; W = box.clientWidth; Hh = box.clientHeight; cv.width = W * dpr; cv.height = Hh * dpr; need = true; };
-  resize(); fit(); new ResizeObserver(() => { resize(); }).observe(box);
-  const nb = new Set(); const setSel = n => { gsel = n; nb.clear(); if (n) edges.forEach(e => { if (e.a === n) nb.add(e.b); if (e.b === n) nb.add(e.a); }); detail(); need = true; };
+  resize(); fit(); new ResizeObserver(() => { const w = W; resize(); if (Math.abs(W - w) > 80) fit(); }).observe(box);
+  const setSel = n => { gsel = n; detail(); need = true; };
   const toWorld = (px, py) => [(px - view.x) / view.k, (py - view.y) / view.k];
   const pick = (px, py) => { const [wx, wy] = toWorld(px, py); let best = null, bd = 1e9; nodes.forEach(n => { const d = Math.hypot(n.x - wx, n.y - wy); if (d < rad(n) + 6 / view.k && d < bd) { bd = d; best = n; } }); return best; };
-  const cs = () => getComputedStyle(document.documentElement);
   const draw = () => {
-    const ctx = cv.getContext('2d'), tm = performance.now(), sk = Math.sqrt(view.k), INK = '#eef0ff', NIGHT = '#0d1024';
+    const ctx = cv.getContext('2d'), sk = Math.sqrt(view.k), css = getComputedStyle(box), INK = css.getPropertyValue('--g-ink').trim(), PAPER = css.getPropertyValue('--g-paper').trim();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, Hh);
     ctx.setTransform(dpr * view.k, 0, 0, dpr * view.k, dpr * view.x, dpr * view.y);
     const focus = gsel || hover, fnb = new Set(); if (focus) edges.forEach(e => { if (e.a === focus) fnb.add(e.b); if (e.b === focus) fnb.add(e.a); });
-    const colOf = n => n.col;
     ctx.lineCap = 'round';
-    edges.forEach((e, i) => { // axones : courbes en dégradé entre les couleurs des deux neurones, avec une impulsion qui voyage
-      const hot = focus && (e.a === focus || e.b === focus), ca = colOf(e.a), cb = colOf(e.b);
-      const mx = (e.a.x + e.b.x) / 2 - (e.b.y - e.a.y) * e.bend, my = (e.a.y + e.b.y) / 2 + (e.b.x - e.a.x) * e.bend;
-      const g = ctx.createLinearGradient(e.a.x, e.a.y, e.b.x, e.b.y); g.addColorStop(0, ca); g.addColorStop(1, cb);
-      ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.quadraticCurveTo(mx, my, e.b.x, e.b.y);
-      ctx.strokeStyle = g; ctx.globalAlpha = focus ? (hot ? .95 : .05) : .42; ctx.lineWidth = (hot ? 2.4 : 1.15) / sk; ctx.stroke();
-      if (!calm && (hot || (!focus && i % 2 === 0))) {
-        const t = (e.ph + tm * e.sp) % 1, u = 1 - t, px = u * u * e.a.x + 2 * u * t * mx + t * t * e.b.x, py = u * u * e.a.y + 2 * u * t * my + t * t * e.b.y, cc = t < .5 ? ca : cb, r = (hot ? 8 : 5.5) / sk;
-        const pg = ctx.createRadialGradient(px, py, 0, px, py, r); pg.addColorStop(0, '#ffffff'); pg.addColorStop(.3, cc); pg.addColorStop(1, cc + '00');
-        ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = hot ? 1 : .8; ctx.fillStyle = pg; ctx.beginPath(); ctx.arc(px, py, r, 0, 6.283); ctx.fill(); ctx.globalCompositeOperation = 'source-over';
-      }
+    edges.forEach(e => { // liens fins ; ceux de la notion choisie ressortent
+      const hot = focus && (e.a === focus || e.b === focus), own = isC(e.a) && isC(e.b), kin = own && e.a.fam != null && e.a.fam === e.b.fam;
+      ctx.beginPath(); ctx.moveTo(e.a.x, e.a.y); ctx.lineTo(e.b.x, e.b.y);
+      ctx.strokeStyle = hot && isC(focus) ? focus.col : kin ? e.a.col : '#8c93ad';
+      ctx.globalAlpha = focus ? (hot ? .85 : .05) : kin ? .42 : own ? .2 : .1; ctx.lineWidth = (hot ? 2 : 1) / sk; ctx.stroke();
     });
-    ctx.globalAlpha = 1; const labels = [];
-    nodes.forEach(n => { // neurones : halo lumineux, dendrites, noyau clair
-      const br = calm ? 1 : 1 + .07 * Math.sin(tm / 650 + n.ph), r = rad(n) * (n.type === 'c' ? br : 1), col = colOf(n), dim = focus && n !== focus && !fnb.has(n);
-      ctx.globalAlpha = dim ? .14 : 1;
-      if (!dim) {
-        const gr = r * (n === focus ? 5.2 : 3.8), g = ctx.createRadialGradient(n.x, n.y, r * .3, n.x, n.y, gr); g.addColorStop(0, col + '99'); g.addColorStop(1, col + '00');
-        ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = g; ctx.beginPath(); ctx.arc(n.x, n.y, gr, 0, 6.283); ctx.fill(); ctx.globalCompositeOperation = 'source-over';
-        if (n.type === 'c' && N <= 160) { ctx.strokeStyle = col; ctx.globalAlpha = .6; ctx.lineWidth = 1.1 / sk; for (let k = 0; k < 6; k++) { const an = n.ph + k * 1.0472 + .35 * Math.sin(tm / 1600 + k + n.ph); ctx.beginPath(); ctx.moveTo(n.x + Math.cos(an) * r * .9, n.y + Math.sin(an) * r * .9); ctx.lineTo(n.x + Math.cos(an) * r * 2, n.y + Math.sin(an) * r * 2); ctx.stroke(); } ctx.globalAlpha = 1; }
-      }
-      const gg = ctx.createRadialGradient(n.x - r * .3, n.y - r * .35, r * .04, n.x, n.y, r * 1.1); gg.addColorStop(0, '#ffffff'); gg.addColorStop(.38, col); gg.addColorStop(1, col + 'cc'); ctx.fillStyle = gg;
-      ctx.beginPath();
-      if (n.type === 'course') { ctx.moveTo(n.x, n.y - r - 2); ctx.lineTo(n.x + r + 2, n.y); ctx.lineTo(n.x, n.y + r + 2); ctx.lineTo(n.x - r - 2, n.y); ctx.closePath(); }
+    const labels = [];
+    nodes.forEach(n => {
+      const r = rad(n), dim = focus && n !== focus && !fnb.has(n);
+      ctx.globalAlpha = dim ? .16 : 1; ctx.fillStyle = n.col; ctx.strokeStyle = PAPER; ctx.lineWidth = 2 / sk; ctx.beginPath();
+      if (n.type === 'course') { ctx.moveTo(n.x, n.y - r); ctx.lineTo(n.x + r, n.y); ctx.lineTo(n.x, n.y + r); ctx.lineTo(n.x - r, n.y); ctx.closePath(); }
       else if (n.type === 'module') { if (ctx.roundRect) ctx.roundRect(n.x - r, n.y - r, 2 * r, 2 * r, 4); else ctx.rect(n.x - r, n.y - r, 2 * r, 2 * r); }
-      else if (n.type === 'subject') { for (let k = 0; k < 6; k++) { const an = Math.PI / 3 * k - Math.PI / 6; ctx[k ? 'lineTo' : 'moveTo'](n.x + Math.cos(an) * (r + 2), n.y + Math.sin(an) * (r + 2)); } ctx.closePath(); }
+      else if (n.type === 'subject') { for (let k = 0; k < 6; k++) { const an = Math.PI / 3 * k - Math.PI / 6; ctx[k ? 'lineTo' : 'moveTo'](n.x + Math.cos(an) * r, n.y + Math.sin(an) * r); } ctx.closePath(); }
       else ctx.arc(n.x, n.y, r, 0, 6.283);
-      ctx.fill();
-      if (n.courses.size > 1 && n.type === 'c') { ctx.strokeStyle = '#ffffffdd'; ctx.lineWidth = 1.6 / sk; ctx.stroke(); }
-      if (n === gsel) { ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.2 / sk; ctx.beginPath(); ctx.arc(n.x, n.y, r + 6, 0, 6.283); ctx.stroke(); }
-      const showLabel = n === focus || fnb.has(n) || n.type !== 'c' || n.deg >= 2 || N <= 60 || view.k > 1.4;
-      if (showLabel && !dim) labels.push({ n, r, t: clip(n.name, 30), p: (n === focus ? 4 : fnb.has(n) || n.type === 'subject' || n.type === 'module' ? 3 : n.type === 'course' ? 2 : 1) + n.deg / 100 });
+      ctx.fill(); ctx.stroke();
+      if (n === gsel || (isC(n) && n.courses.size > 1)) { ctx.strokeStyle = n === gsel ? INK : n.col; ctx.lineWidth = (n === gsel ? 2.4 : 1.3) / sk; ctx.beginPath(); ctx.arc(n.x, n.y, r + 3.5, 0, 6.283); ctx.stroke(); }
+      if (!dim) labels.push({ n, r, t: clip(n.name, 30), p: (n === focus ? 4 : fnb.has(n) || n.type === 'subject' || n.type === 'module' ? 3 : n.type === 'course' ? 2 : fams[n.fam]?.list[0] === n ? 2.5 : 1) + n.deg / 100 });
     });
-    ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = NIGHT;
-    labels.sort((a, b) => b.p - a.p); const boxes = [];
-    labels.forEach(L => { // pas de chevauchement : les étiquettes prioritaires passent d'abord
-      ctx.font = (L.n.type !== 'c' ? '700 ' : '500 ') + '12px system-ui,sans-serif';
-      const w = ctx.measureText(L.t).width + 8, x = L.n.x - w / 2, y = L.n.y - L.r - 20, hh = 16;
-      if (L.p < 3 && boxes.some(b => x < b.x + b.w && x + w > b.x && y < b.y + b.h && y + hh > b.y)) return;
-      boxes.push({ x, y, w, h: hh }); ctx.strokeText(L.t, L.n.x, L.n.y - L.r - 8); ctx.fillStyle = INK; ctx.fillText(L.t, L.n.x, L.n.y - L.r - 8);
+    // étiquettes de taille constante, au-dessous ou au-dessus ; les prioritaires d'abord, jamais l'une sur l'autre ni sur une notion
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.globalAlpha = 1; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 4; ctx.strokeStyle = PAPER; ctx.fillStyle = INK;
+    const boxes = nodes.map(n => { const r = rad(n) * view.k; return { n, x: n.x * view.k + view.x - r, y: n.y * view.k + view.y - r, w: 2 * r, h: 2 * r }; });
+    labels.sort((a, b) => b.p - a.p).forEach(L => {
+      ctx.font = (isC(L.n) ? '500 ' : '700 ') + '12.5px ' + css.fontFamily;
+      const w = ctx.measureText(L.t).width + 6, cx = L.n.x * view.k + view.x, cy = L.n.y * view.k + view.y, r = L.r * view.k;
+      const free = y => !boxes.some(b => b.n !== L.n && cx - w / 2 < b.x + b.w && cx + w / 2 > b.x && y < b.y + b.h && y + 16 > b.y);
+      const y = [cy + r + 5, cy - r - 21].find(free) ?? (L.n === focus ? cy + r + 5 : null); if (y == null) return;
+      boxes.push({ n: null, x: cx - w / 2, y, w, h: 16 }); ctx.strokeText(L.t, cx, y + 12); ctx.fillText(L.t, cx, y + 12);
     });
   };
-  (function loop() { if (!cv.isConnected) return; if (alpha > .012 || drag) { sim(); need = true; } if (need || !calm) { need = false; draw(); } requestAnimationFrame(loop); })();
+  let theme = '';
+  (function loop() {
+    if (!cv.isConnected) return;
+    const th = document.documentElement.dataset.theme || ''; if (th !== theme) { theme = th; need = true; }
+    if (alpha > .012 || drag) { sim(); need = true; } if (need) { need = false; draw(); } requestAnimationFrame(loop);
+  })();
   const pos = e => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
   cv.addEventListener('pointerdown', e => { const [px, py] = pos(e), n = pick(px, py); moved = 0; cv.setPointerCapture(e.pointerId); if (n) { drag = n; alpha = Math.max(alpha, .3); } else pan = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y }; cv.style.cursor = 'grabbing'; });
   cv.addEventListener('pointermove', e => {
@@ -1886,10 +1877,8 @@ function initGraph() {
   cv.addEventListener('wheel', e => { e.preventDefault(); const [px, py] = pos(e), f = e.deltaY > 0 ? .88 : 1.14, k = Math.min(5, Math.max(.2, view.k * f)); view.x = px - (px - view.x) * (k / view.k); view.y = py - (py - view.y) * (k / view.k); view.k = k; need = true; }, { passive: false });
   const zb = (txt, f) => h('button', { class: 'btn sm', 'aria-label': txt, onclick: () => { const k = Math.min(5, Math.max(.2, view.k * f)); view.x = W / 2 - (W / 2 - view.x) * (k / view.k); view.y = Hh / 2 - (Hh / 2 - view.y) * (k / view.k); view.k = k; need = true; } }, txt);
   box.append(h('div', { class: 'gctl' }, zb('+', 1.3), zb('−', 1 / 1.3), h('button', { class: 'btn sm', onclick: fit }, 'Recentrer')));
-  const subs = [...new Set(nodes.map(n => n.subject).filter(Boolean))], seenL = new Set(), legend = [];
-  nodes.filter(n => n.type === 'subject' || n.type === 'module').sort((a, b) => (a.type === 'subject' ? 0 : 1) - (b.type === 'subject' ? 0 : 1)).forEach(n => { if (!seenL.has(n.k)) { seenL.add(n.k); legend.push([n.name, n.col]); } });
-  if (!legend.length) subs.forEach(sn => legend.push([sn, subjColor(sn)]));
-  box.append(h('div', { class: 'glegend' }, legend.map(([nm, cl]) => h('span', {}, h('i', { style: 'background:' + cl }), clip(nm, 22))), showCourseNodes ? [h('span', {}, '⬢ matière'), h('span', {}, '■ module'), h('span', {}, '◆ cours')] : null, h('span', {}, '○ anneau = notion présente dans plusieurs cours')));
+  box.append(h('div', { class: 'glegend' }, fams.map(f => h('button', { onclick: () => setSel(f.list[0]), title: f.list.length + ' notions' }, h('i', { style: 'background:' + f.col }), clip(f.name, 22))),
+    showCourseNodes ? h('span', {}, '⬢ matière  ■ module  ◆ cours') : null, h('span', {}, '◎ présente dans plusieurs cours')));
   function detail() {
     const d = $('#gdetail'); if (!d) return; const n = gsel;
     if (!n) { d.replaceChildren(h('span', { class: 'mute' }, 'Touche une notion pour voir sa définition et les cours où elle apparaît.')); return; }

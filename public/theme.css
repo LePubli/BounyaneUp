@@ -368,12 +368,14 @@ aside#side .grow { flex: 1; min-height: 8px; }
 }
 .libhero .grow, .mch .grow { flex: 1; min-width: 0; }
 
-/* ------------------------------ graphe : réseau de neurones ------------------------------ */
-.gwrap { background: radial-gradient(60% 55% at 18% 22%, rgba(124, 92, 255, .30), transparent 70%), radial-gradient(55% 50% at 82% 72%, rgba(34, 191, 174, .22), transparent 70%), radial-gradient(45% 40% at 70% 12%, rgba(255, 102, 140, .18), transparent 70%), #0d1024 !important; border: 1px solid #2a2f55; box-shadow: 0 20px 50px -24px rgba(40, 30, 120, .6); }
-.gwrap .glegend { color: #b8bfe6; }
-.gwrap .glegend span { background: rgba(13, 16, 36, .6); padding: 3px 9px; border-radius: 99px; border: 1px solid #2a2f55; }
-.gwrap .gctl .btn { background: rgba(255, 255, 255, .08); border-color: #343a6b; color: #eef0ff; box-shadow: none; }
-.gwrap .gctl .btn:hover { background: rgba(255, 255, 255, .16); }
+/* ------------------------------ graphe des notions ------------------------------ */
+.gwrap { --g-ink: #252b42; --g-paper: #fbfbff; --g-line: #dfe3f0; border: 1px solid var(--g-line);
+  background: radial-gradient(60% 55% at 18% 22%, rgba(128, 100, 248, .12), transparent 70%), radial-gradient(55% 50% at 82% 72%, rgba(57, 168, 239, .10), transparent 70%), radial-gradient(45% 40% at 70% 12%, rgba(240, 69, 127, .07), transparent 70%), var(--g-paper); }
+:root[data-theme="dark"] .gwrap { --g-ink: #eef0ff; --g-paper: #0d1024; --g-line: #2a2f55;
+  background: radial-gradient(60% 55% at 18% 22%, rgba(124, 92, 255, .30), transparent 70%), radial-gradient(55% 50% at 82% 72%, rgba(34, 191, 174, .22), transparent 70%), radial-gradient(45% 40% at 70% 12%, rgba(255, 102, 140, .18), transparent 70%), var(--g-paper); }
+.gwrap .glegend { right: 14px; gap: 6px; color: var(--g-ink); }
+.gwrap .glegend > * { font: inherit; color: inherit; background: color-mix(in srgb, var(--g-paper) 80%, transparent); padding: 4px 10px; border-radius: 99px; border: 1px solid var(--g-line); }
+.gwrap .glegend button { pointer-events: auto; cursor: pointer; }
 
 @media (max-width: 900px) {
   .finder.wide { flex-basis: 100%; }
@@ -435,3 +437,5 @@ body.resizing { cursor: col-resize; user-select: none; }
 .notetext p { margin: 0 0 10px; padding: 6px 10px; border-radius: 10px; white-space: pre-wrap; } .notetext .here { background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
 .choice.sel { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
 .scores { display: grid; gap: 8px; margin: 16px 0; } .scorerow { display: grid; grid-template-columns: 90px 1fr 60px; gap: 12px; align-items: center; text-align: left; }
+
+.wrap.still { animation: none; }
