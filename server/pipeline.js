@@ -88,17 +88,18 @@ ${src}`;
 const pT = (src, c) => `Voici un cours (${ctx(c)}), découpé en passages numérotés [#1], [#2]… S'il vient d'une reconnaissance vocale réglée sur le français, les termes arabes y sont souvent mal écrits.
 1. Découpe le cours en chapitres, dans l'ordre : chaque chapitre commence au passage où le sujet change.
 2. Relève les termes arabes ou techniques importants, y compris ceux que tu reconnais sous une forme déformée.
-N'invente rien qui soit absent du cours.
+3. Relève une ou deux actions concrètes que le professeur recommande ou que le cours appelle clairement, assez simples pour être faites chaque jour pendant une semaine.
+N'invente rien qui soit absent du cours. Pour les actions, n'ajoute ni avis religieux, ni obligation, ni nombre qui ne soit pas dans le cours.
 ${gloss(c)}
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
-{"chapters":[{"at":1,"title":"titre court","gist":"ce qui y est expliqué, en une phrase"}],"terms":[{"fr":"translittération simple et lisible en lettres latines","ar":"écriture arabe, vide si le terme n'est pas arabe","def":"sens donné dans le cours, en une phrase courte","heard":["formes déformées, copiées EXACTEMENT du texte"],"sure":true}]}
-Contraintes : 3 à 12 chapitres (un seul si le cours est très court), "at" = numéro d'un passage existant, le premier chapitre commence au passage 1 ; 40 termes au maximum ; "sure" vaut false dès que tu hésites sur le mot, son écriture arabe ou son sens ; "heard" ne contient jamais un mot français courant, car il servira à corriger le texte ; pour un terme déjà dans le glossaire, reprends exactement sa translittération.
+{"actions":["action à la deuxième personne, 20 mots au maximum"],"chapters":[{"at":1,"title":"titre court","gist":"ce qui y est expliqué, en une phrase"}],"terms":[{"fr":"translittération simple et lisible en lettres latines","ar":"écriture arabe, vide si le terme n'est pas arabe","def":"sens donné dans le cours, en une phrase courte","heard":["formes déformées, copiées EXACTEMENT du texte"],"sure":true}]}
+Contraintes : 2 actions au maximum, liste vide si le cours n'en contient aucune ; 3 à 12 chapitres (un seul si le cours est très court), "at" = numéro d'un passage existant, le premier chapitre commence au passage 1 ; 40 termes au maximum ; "sure" vaut false dès que tu hésites sur le mot, son écriture arabe ou son sens ; "heard" ne contient jamais un mot français courant, car il servira à corriger le texte ; pour un terme déjà dans le glossaire, reprends exactement sa translittération.
 
 COURS :
 ${src}`;
 
 /**
- * Chapitres et termes d'un cours. Un chapitre renvoie au texte : { title, gist, note, t, quote }.
+ * Chapitres, termes et actions à mettre en pratique d'un cours. Un chapitre renvoie au texte : { title, gist, note, t, quote }.
  * « note » est vide pour la transcription, sinon l'identifiant de la note ; « t » n'existe que si le passage a un repère de temps.
  */
 async function explore(course, notes = []) {
@@ -113,7 +114,7 @@ async function explore(course, notes = []) {
   const chapters = L(R.chapters).map(k => ({ at: parseInt(k && k.at, 10), title: clip(S(k && k.title), 90), gist: clip(S(k && k.gist), 300) }))
     .filter(k => k.title && main[k.at - 1] && !seen.has(k.at) && seen.add(k.at)).sort((x, y) => x.at - y.at).slice(0, 15)
     .map(({ at, title, gist }) => ({ title, gist, note: main[at - 1].note, t: main[at - 1].t, quote: quoteOf(main[at - 1].text) }));
-  return { chapters, terms: L(R.terms) };
+  return { chapters, terms: L(R.terms), actions: L(R.actions).map(a => clip(S(a), 200)).filter(Boolean).slice(0, 2) };
 }
 
 /* ------------------------------ lecture des notes (PDF / photos) ------------------------------ */

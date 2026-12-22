@@ -464,3 +464,10 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 @media (max-width: 640px) { .askitem .chap { grid-template-columns: auto 1fr; } .askitem .chap .chip { grid-column: 2; justify-self: start; } }
 .pcbox { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; } .pcbox h3 { margin: 0 0 6px; font-size: 15px; }
+
+/* mise en pratique */
+.action { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--line); } .action:first-of-type { border-top: 0; } .action .at { flex: 1; min-width: 0; } .action small { display: block; color: var(--mute); margin-top: 2px; }
+.days { display: flex; gap: 5px; } .day { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--line2); background: none; color: var(--soft); font-size: 12.5px; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.day.today { border-color: var(--acc); color: var(--acc); font-weight: 700; } .day.on { background: var(--acc); border-color: var(--acc); color: #fff; } .day:disabled { opacity: .4; cursor: default; }
+.gmode { margin-bottom: 10px; gap: 6px; } .gdot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; } .glegend button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 640px) { .action { flex-wrap: wrap; gap: 8px; } .action .at { flex: 1 1 80%; } .days { order: 3; flex-basis: 100%; justify-content: space-between; } .day { width: 40px; height: 40px; } }

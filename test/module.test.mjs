@@ -73,3 +73,18 @@ test('marqueurs, fiches ratées et préparation du prochain cours', async () => 
   await req(cu + '/marks/' + mark.id, 'DELETE');
   assert.deepEqual((await req(cu)).body.marks, []);
 });
+
+test('actions à mettre en pratique : deux au plus, jours cochés gardés', async () => {
+  const c = (await req('/api/courses', 'POST', { source: 'notes' })).body, url = '/api/courses/' + c.id;
+  await req(url + '/notes/text', 'POST', { text: 'Des notes assez longues pour lancer une analyse complète de ce cours sans aucun son.' });
+  const run = async () => { await req(url + '/analyze', 'POST'); return (await until(async () => (await req(url)).body, x => x.status.stage === 'done')).actions; };
+  const [first, second, ...rest] = await run(); assert.equal(rest.length, 0); assert.deepEqual(first.days, []);
+  assert.equal((await req(url + '/actions/' + first.id, 'PATCH', { day: 'hier', on: true })).status, 400);
+  for (const on of [true, true, false, true]) await req(url + '/actions/' + first.id, 'PATCH', { day: '2026-12-22', on });
+  assert.equal((await req(url + '/actions', 'POST', { text: '  ' })).status, 400);
+  await req(url + '/actions', 'POST', { text: 'La mienne' });
+  const again = await run();
+  assert.deepEqual(again.map(a => [a.text, a.days.length]), [[first.text, 1], ['La mienne', 0], [second.text, 0]]);
+  assert.equal((await req(url + '/actions/' + first.id, 'DELETE')).body.length, 2);
+  assert.equal((await req(url + '/actions/' + first.id, 'DELETE')).status, 404);
+});

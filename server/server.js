@@ -213,6 +213,9 @@ async function pump() {
     try {
       const found = await explore({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, notes), mo = moduleOf(c.moduleId);
       if (found.chapters.length) c.chapters = found.chapters;
+      // les actions ajoutées à la main ou déjà cochées restent ; les autres sont remplacées
+      const kept = (c.actions || []).filter(a => a.own || a.days.length);
+      c.actions = [...kept, ...found.actions.filter(t => !kept.some(a => a.text === t)).map(text => ({ id: newId(), text, days: [] }))].slice(0, MAX_ACTIONS);
       if (mo) { glossary.merge(mo, found.terms, c.id, newId); saveMeta(); }
     } catch (e) { if (c.only || !(e instanceof ClaudeError) || /connecté|Limite/.test(e.message)) throw e; console.error('Chapitres et glossaire non mis à jour :', e.message); }
     await fixCourse(c, meta.fixes);
@@ -344,6 +347,7 @@ const backup = createBackup({ dataDir: DATA });
 const fixes = createFixes({ courses, getMeta: () => meta, persist, saveMeta, newId, ask });
 
 /* ------------------------------ API ------------------------------ */
+const MAX_ACTIONS = 10;
 const STEP = [1, 2, 4, 8, 16, 32];
 async function api(req, res, url) {
   const m = req.method, p = url.pathname.replace(/\/+$/, '');
@@ -542,6 +546,24 @@ async function api(req, res, url) {
     return send(res, 405, { error: 'Méthode non permise' });
   }
   if (await audio.handle(req, res, url, p)) return;
+  const ma = p.match(/^\/api\/courses\/([a-f0-9]{12})\/actions(?:\/([a-f0-9]{10}))?$/);
+  if (ma) { // actions à mettre en pratique : { id, text, days: ['2026-12-22', …], own: ajoutée à la main }
+    const c = courses.get(ma[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
+    const list = c.actions || [], it = list.find(a => a.id === ma[2]);
+    if (ma[2] && !it) return send(res, 404, { error: 'Action introuvable' });
+    if (m === 'DELETE' && it) c.actions = list.filter(a => a !== it);
+    else if (m === 'PATCH' && it) {
+      const b = await readBody(req, 1024);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.day)) return send(res, 400, { error: 'Jour invalide.' });
+      it.days = [...it.days.filter(d => d !== b.day), ...(b.on ? [b.day] : [])].sort().slice(-400);
+    } else if (m === 'POST' && !it) {
+      const text = String((await readBody(req, 4096)).text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!text) return send(res, 400, { error: 'Écris l’action.' });
+      if (list.length >= MAX_ACTIONS) return send(res, 400, { error: 'Ce cours a déjà ' + MAX_ACTIONS + ' actions.' });
+      c.actions = [...list, { id: newId(), text, days: [], own: true }];
+    } else return send(res, 405, { error: 'Méthode non permise' });
+    persist(c); return send(res, 200, c.actions);
+  }
   const mk = p.match(/^\/api\/courses\/([a-f0-9]{12})\/marks(?:\/([a-f0-9]{10}))?$/);
   if (mk) { // moments marqués pendant le cours : l'identifiant vient du navigateur, un envoi répété ne crée pas de doublon
     const c = courses.get(mk[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
