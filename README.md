@@ -33,6 +33,16 @@ Le menu a trois groupes : **Apprendre** (Mes modules, Réviser, Graphe), **Crée
 
 **Régler l'affichage** : le contenu occupe toute la largeur de la fenêtre. Glisse la barre entre le cours et le panneau du module, ou le bord droit du menu, pour changer leur largeur ; un double-clic rétablit la taille d'origine. Le réglage est gardé dans ton navigateur.
 
+## Glossaire des termes arabes
+
+La transcription est réglée sur le français : les termes arabes y sont souvent déformés. Pour chaque cours rangé dans un module, Claude relève ces termes (lettres latines, arabe, sens, formes mal entendues) et les ajoute au glossaire du module.
+
+- **À vérifier** : les termes dont Claude n'est pas sûr. Valide-les, modifie-les ou retire-les. Un terme retiré n'est plus proposé.
+- Les termes validés sont transmis à Claude lors des analyses suivantes, et ce que tu as écrit n'est jamais remplacé.
+- **Corriger les termes** : dans l'atelier d'un cours, ce bouton remplace les formes mal entendues par le bon terme. Tu choisis lesquelles.
+
+Le glossaire ajoute une demande à Claude par analyse. Un cours sans module n'a pas de glossaire. Code : `server/glossary.js`, `public/terms.js`.
+
 ## Mon compte
 
 - **Créer le compte** : entre avec `APP_PASSWORD`, ouvre « Mon compte », puis choisis ton nom, ton e-mail et un mot de passe. Ensuite, `APP_PASSWORD` ne permet plus d'entrer.

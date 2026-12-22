@@ -4,9 +4,10 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
+const { analyze, extractTerms, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
 const createAccount = require('./account');
 const createAudio = require('./audio');
+const glossary = require('./glossary');
 
 const PORT = +process.env.PORT || 8000;
 const DATA = process.env.DATA_DIR || '/data';
@@ -160,7 +161,14 @@ async function pump() {
       }
       if (n.text) notes.push({ id: n.id, author: authorOf(n), name: n.name, text: n.text });
     }
-    const r = await analyze(c, [...new Set(names)], m => set('analyzing', m), notes);
+    if (moduleOf(c.moduleId)) {
+      set('analyzing', 'Repérage des termes arabes…');
+      try {
+        const found = await extractTerms({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, notes), mo = moduleOf(c.moduleId);
+        if (mo) { glossary.merge(mo, found, c.id, newId); saveMeta(); }
+      } catch (e) { if (!(e instanceof ClaudeError) || /connecté|Limite/.test(e.message)) throw e; console.error('Glossaire non mis à jour :', e.message); }
+    }
+    const r = await analyze({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, [...new Set(names)], m => set('analyzing', m), notes);
     r.analysis.notesUsed = notes.map(n => n.id);
     c.analysis = r.analysis; c.cards = r.cards;
     if (c.autoTitle && r.title) c.title = r.title;
@@ -262,6 +270,7 @@ function search(q) {
     const sy = mo.synth, sj = meta.subjects.find(x => x.id === mo.subjectId);
     const base = { kind: 'module', id: mo.id, title: mo.name, place: sj ? sj.name : 'Sans matière' };
     hit(mo.name, 12, base);
+    (mo.terms || []).forEach(t => hit([t.fr, t.ar, t.def].filter(Boolean).join(' · '), 8, base));
     if (sy) [sy.overview, sy.conclusion, sy.next, ...(sy.keyPoints || []), ...(sy.retain || []), ...(sy.progression || []).map(p => p.gist), ...(sy.themes || []).map(t => t.name + ' : ' + t.text)].forEach(x => hit(x, 6, base));
   }
   // un seul résultat par cours/module et par type de contenu ; au plus 3 extraits par cours
@@ -366,6 +375,13 @@ async function api(req, res, url) {
       mo.closed = true; mo.closedAt = Date.now(); saveMeta(); enqueueModule(mo.id); return send(res, 202, mo);
     }
     enqueueModule(mo.id); return send(res, 202, mo); // synthesize
+  }
+  const gm = p.match(/^\/api\/meta\/modules\/([a-f0-9]{10})\/terms(?:\/([a-f0-9]{10}))?$/);
+  if (gm) {
+    const mo = moduleOf(gm[1]); if (!mo) return send(res, 404, { error: 'Module introuvable' });
+    const [code, out] = glossary.edit(mo, gm[2], m, await readBody(req, 8192), newId);
+    if (code < 300) saveMeta();
+    return send(res, code, out);
   }
   const km = p.match(/^\/api\/meta\/(subjects|teachers|students)(?:\/([a-f0-9]{10}))?$/);
   if (km) {

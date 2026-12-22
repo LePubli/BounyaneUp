@@ -3,7 +3,9 @@ let p = '';
 process.stdin.on('data', d => p += d).on('end', () => {
   setTimeout(() => {
     if (process.env.FAKE_LOG) require('fs').appendFileSync(process.env.FAKE_LOG, '--- ' + process.argv.slice(2).join(' ') + '\n' + p.slice(0, 1500) + '\n');
-    if (p.includes('Retranscris tout le contenu')) {
+    if (p.includes('"terms"')) {
+      console.log(JSON.stringify({ terms: [{ fr: 'qanâ’a', ar: 'قناعة', def: 'Se contenter de ce que l’on a.', heard: ['canaa', 'la cana'], sure: true }, { fr: 'zuhd', ar: 'زهد', def: 'Détachement.', heard: ['zoude'], sure: false }] }));
+    } else if (p.includes('Retranscris tout le contenu')) {
       const f = require('fs').readdirSync('.').find(x => x.startsWith('note.'));
       console.log(f ? 'Notes retranscrites depuis ' + f + ' (' + require('fs').statSync(f).size + ' octets) : la membrane plasmique est une bicouche lipidique ; les protéines assurent le transport.' : 'FICHIER ABSENT');
     } else if (p.includes('MODULE de formation')) {

@@ -63,10 +63,12 @@ function parseJSON(text) {
 
 /* ------------------------------ prompts ------------------------------ */
 const ctx = c => `Matière : ${c.subject || 'non précisée'}. Titre : ${c.title}.`;
-const pNotes = (txt, c) => `Voici un extrait de la transcription brute d'un cours (${ctx(c)}). Elle vient de la reconnaissance vocale : corrige mentalement les erreurs avec le contexte. Rédige des notes détaillées et fidèles sous forme de listes : définitions, noms propres, dates, références, exemples, arguments, avec leurs liens logiques. N'invente rien. Même langue que le cours (garde les termes arabes ou techniques d'origine).\n\nEXTRAIT :\n${txt}`;
+// Termes validés du module (server/glossary.js) : Claude les reconnaît même mal transcrits et les écrit toujours pareil.
+const gloss = c => c.glossary ? `\nGLOSSAIRE DU MODULE (écris toujours ces termes ainsi, même s'ils sont mal transcrits) :\n${c.glossary}\n` : '';
+const pNotes = (txt, c) => `Voici un extrait de la transcription brute d'un cours (${ctx(c)}). Elle vient de la reconnaissance vocale : corrige mentalement les erreurs avec le contexte. Rédige des notes détaillées et fidèles sous forme de listes : définitions, noms propres, dates, références, exemples, arguments, avec leurs liens logiques. N'invente rien. Même langue que le cours (garde les termes arabes ou techniques d'origine).\n${gloss(c)}\nEXTRAIT :\n${txt}`;
 const FUSION = `\nLe contenu ci-dessous réunit la TRANSCRIPTION du cours et des NOTES d'élèves (les miennes et celles de camarades, nommées). Fusionne-les : la transcription reste la référence ; complète-la avec ce que les notes apportent (définitions, exemples, précisions, schémas décrits) ; corrige les erreurs de reconnaissance vocale grâce aux notes ; quand deux sources se contredisent sur un point important (date, chiffre, définition), signale-le entre parenthèses en nommant l'élève, par exemple (selon les notes de Sara : …) ; quand une information ne vient que des notes d'un élève, mentionne-le. N'invente rien.\n`;
 const pA = (src, c, fusion) => `Tu es un assistant pédagogique. Voici la transcription brute d'un cours (${ctx(c)}).${fusion ? FUSION : ''} Elle vient de la reconnaissance vocale et peut contenir des erreurs (surtout sur les mots arabes et les noms propres) : corrige-les avec le contexte, sans rien inventer. Écris en français et garde les termes arabes ou techniques d'origine.
-
+${gloss(c)}
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, de cette forme :
 {"title":"titre court du cours","summary":"résumé en 4 à 6 paragraphes","keyPoints":["6 à 12 points clés, une phrase chacun"],"flashcards":[{"q":"question précise","a":"réponse courte"}],"quiz":[{"q":"question","choices":["A","B","C","D"],"answer":0,"explain":"pourquoi, en une phrase"}]}
 Mise en forme du résumé : 4 à 6 paragraphes de 2 à 4 phrases, séparés par une ligne vide (écris \\n\\n dans la chaîne JSON) ; chaque paragraphe traite une idée et commence par une phrase qui la pose ; mets entre doubles astérisques (**comme ceci**) les mots, notions, noms propres et dates vraiment importants, 3 à 6 par paragraphe, jamais plus. Fais pareil dans les points clés : un ou deux termes essentiels en **gras** par point.
@@ -75,13 +77,28 @@ Contraintes : 12 à 25 flashcards qui couvrent tout le cours (définitions, dist
 COURS :
 ${src}`;
 const pB = (src, c, names, fusion) => `Tu es un assistant pédagogique. À partir de ce cours (${ctx(c)}), construis une carte mentale et un réseau de notions.${fusion ? FUSION : ''} Écris en français.
-
+${gloss(c)}
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
 {"mindmap":{"t":"sujet central","c":[{"t":"branche","c":[{"t":"sous-point","c":[]}]}]},"concepts":[{"name":"notion","def":"définition en une ou deux phrases","links":[{"to":"autre notion","rel":"relation en 1 à 3 mots (cause de, fait partie de, s'oppose à, exemple de...)"}]}]}
 Contraintes : mindmap sur 3 niveaux au maximum, 4 à 7 branches, chaque texte de 1 à 8 mots ; 8 à 25 concepts, noms courts et canoniques ; chaque concept a 1 à 4 liens vers d'autres concepts du cours${names.length ? ' OU vers des notions déjà connues de mes autres cours.\nNotions déjà connues (réutilise EXACTEMENT ce nom quand c\'est la même notion, et crée des liens vers elles quand c\'est pertinent) : ' + names.join(' | ') : '.'}
 
 COURS :
 ${src}`;
+
+const pT = (src, c) => `Voici la transcription brute d'un cours (${ctx(c)}), faite par une reconnaissance vocale réglée sur le français : les termes arabes y sont souvent mal écrits. Relève les termes arabes ou techniques importants, y compris ceux que tu reconnais sous une forme déformée. N'invente aucun terme absent du cours.
+${gloss(c)}
+Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
+{"terms":[{"fr":"translittération simple et lisible en lettres latines","ar":"écriture arabe, vide si le terme n'est pas arabe","def":"sens donné dans le cours, en une phrase courte","heard":["formes déformées, copiées EXACTEMENT de la transcription"],"sure":true}]}
+Contraintes : 40 termes au maximum ; "sure" vaut false dès que tu hésites sur le mot, son écriture arabe ou son sens ; "heard" ne contient jamais un mot français courant, car il servira à corriger le texte ; pour un terme déjà dans le glossaire, reprends exactement sa translittération.
+
+COURS :
+${src}`;
+
+/** Termes arabes ou techniques d'un cours, avec les formes sous lesquelles ils ont été transcrits. */
+async function extractTerms(course, notes = []) {
+  const src = [plain(course.transcript), ...notes.map(n => n.text)].filter(Boolean).join('\n\n').slice(0, 200000);
+  return L(parseJSON(await runClaude(pT(src, course))).terms);
+}
 
 /* ------------------------------ lecture des notes (PDF / photos) ------------------------------ */
 async function extractNote(buf, ext, author, course) {
@@ -173,4 +190,4 @@ async function analyze(course, knownNames, progress, notes = []) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, extractNote, summarizeModule, plain, testClaude, ClaudeError };
+module.exports = { analyze, extractTerms, extractNote, summarizeModule, plain, testClaude, ClaudeError };
