@@ -1,7 +1,8 @@
 /* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
-import { findFixes, applyFixes, correct } from './terms.js';
+import { findFixes, applyFixes, correct, dirOf } from './terms.js';
+import { NAME, WORDMARK, LOGO } from './brand.js';
 import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
 import { families } from './graph.js';
@@ -24,6 +25,8 @@ function h(tag, props, ...kids) {
     else if (v !== false && v != null) e.setAttribute(k, v);
   }
   for (const kid of kids.flat(9)) { if (kid == null || kid === false) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  // « auto » suit la langue dominante du texte, pas sa première lettre ; un champ vide laisse le navigateur décider pendant la saisie
+  if (e.dir === 'auto' && (e.value || e.textContent)) e.dir = dirOf(e.value || e.textContent);
   return e;
 }
 function S(tag, props, ...kids) {
@@ -55,7 +58,7 @@ const ICONS = {
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
-  logo: '<path d="M4 14c2.5-7 5-7 6 0s3.5 7 6-1.5c.8-2.5 2-3.5 4-3.5" />'
+  logo: LOGO
 };
 function icon(name, size) {
   const s = document.createElementNS(SVGNS, 'svg');
@@ -234,7 +237,7 @@ async function showLogin() {
     e.preventDefault();
     try { await api('/api/login', { method: 'POST', body: { email: mail?.value, password: inp.value } }); box.hidden = true; box.replaceChildren(); init(); }
     catch (er) { err.textContent = er.message; inp.select(); }
-  } }, h('div', { class: 'logo' }, icon('logo', 30)), h('h1', {}, 'Cours Studio'), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), mail, inp, err, h('button', { class: 'btn pri', style: 'width:100%' }, 'Entrer'));
+  } }, h('div', { class: 'logo' }, icon('logo', 30)), h('h1', {}, NAME), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), mail, inp, err, h('button', { class: 'btn pri', style: 'width:100%' }, 'Entrer'));
   box.replaceChildren(form);
   setTimeout(() => (mail || inp).focus(), 50);
 }
@@ -680,7 +683,7 @@ function renderSide() {
   const due = todayList().length;
   const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
   put($('#side'),
-    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, 'cours', h('span', {}, 'studio')), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
+    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, WORDMARK[0], h('span', {}, WORDMARK[1])), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
     h('button', { class: 'btn pri newbtn', onclick: () => newCourse('audio') }, icon('mic', 18), 'Enregistrer un cours'),
     h('nav', { class: 'nav', 'aria-label': 'Menu' }, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/courses', 'list', 'Mes matières', IN_SUBJECTS.includes(route.name)),
       nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), nb('#/ask', 'spark', 'Demander', route.name === 'ask'), nb('#/graph', 'graph', 'Graphe', route.name === 'graph')));
@@ -1279,19 +1282,24 @@ function viewAsk() {
 }
 
 /* ============================== PDF ============================== */
-const ptable = (heads, rows) => h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(x => h('td', { dir: 'auto' }, x))))));
-const psec = (title, ...kids) => h('section', {}, h('h2', {}, title), kids);
-const pcards = list => ptable(['Question', 'Réponse'], list.map(k => [k.q, k.a]));
-const pterms = mo => { const t = arr(mo?.terms).filter(x => x.ok).sort((a, b) => a.fr.localeCompare(b.fr, 'fr')); return t.length ? psec('Glossaire', ptable(['Terme', 'Arabe', 'Sens'], t.map(x => [x.fr, h('span', { lang: 'ar', dir: 'rtl', class: 'par' }, x.ar), x.def]))) : null; };
-const plist = list => h('ul', {}, list.map(k => h('li', { dir: 'auto' }, inline(k, null, 0))));
+const pairs = list => list.reduce((out, x, i) => { if (i % 2) out[out.length - 1].append(x); else out.push(h('div', { class: 'p-two' }, x)); return out; }, []);
+const secText = (title, text, names) => ({ title, blocks: text ? [...rich(text, names).children] : [] });
+const secPoints = (title, list, names) => ({ title, blocks: pairs(arr(list).map((k, i) => h('div', { class: 'p-point' }, h('i', {}, pad2(i + 1)), h('div', { dir: 'auto' }, inline(k, names, 2))))) });
+const secCards = (title, list) => ({ title, blocks: pairs(arr(list).map((k, i) => h('div', { class: 'p-fiche' }, h('div', { class: 'q' }, h('i', {}, i + 1), h('b', { dir: 'auto' }, k.q)), h('div', { class: 'a', dir: 'auto' }, k.a)))) });
+const secTerms = mo => ({ title: 'Glossaire', blocks: pairs(arr(mo?.terms).filter(x => x.ok).sort((a, b) => a.fr.localeCompare(b.fr, 'fr')).map(x => h('div', { class: 'p-term' }, h('div', { class: 'w' }, h('b', { dir: 'auto' }, x.fr), h('span', { lang: 'ar', dir: 'rtl' }, x.ar)), h('div', { dir: 'auto' }, x.def)))) });
+const printPages = doc => printDoc({ ...doc, dirOf, meta: doc.meta.filter(Boolean), stats: doc.stats.filter(([n]) => n), sections: doc.sections.filter(x => x.blocks.length) }).catch(e => flash('Impression impossible : ' + e.message));
+const courseMeta = c => [c.subject, moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : '', teacherOf(c)?.name, fmtDate(c.created)];
 function printCourse(c) {
-  const a = c.analysis;
-  printDoc(c.title, courseLabel(c), [psec('Résumé', rich(a.summary)), psec('Points clés', plist(a.keyPoints)), arr(c.cards).length ? psec('Fiches de révision', pcards(c.cards)) : null, pterms(moduleOf(c.moduleId))]);
+  const a = c.analysis, names = richNames(a);
+  printPages({ title: c.title, kind: 'Livret du cours', meta: courseMeta(c), color: subjColor(c.subject), stats: [[a.keyPoints.length, 'points clés'], [a.concepts.length, 'notions'], [arr(c.cards).length, 'fiches']],
+    sections: [secText('Résumé', a.summary, names), secPoints('Points clés', a.keyPoints, names), secCards('Fiches de révision', c.cards), secTerms(moduleOf(c.moduleId))] });
 }
-const printCards = c => printDoc(c.title + ' - fiches', courseLabel(c), [pcards(c.cards)]);
+const printCards = c => printPages({ title: c.title, kind: 'Fiches de révision', meta: courseMeta(c), color: subjColor(c.subject), stats: [[arr(c.cards).length, 'fiches']], sections: [secCards('Fiches de révision', c.cards)] });
 function printModule(mo) {
-  const s = mo.synth, list = modCourses(mo).filter(c => arr(c.cards).length);
-  printDoc(mo.name, 'Livret du module · ' + fmtDate(Date.now()), [s ? psec('Synthèse', rich(s.overview)) : null, s ? psec('Points essentiels', plist(s.keyPoints)) : null, s?.conclusion ? psec('Bilan', rich(s.conclusion)) : null, pterms(mo), ...list.map(c => psec('Fiches : ' + c.title, pcards(c.cards)))]);
+  const s = mo.synth, done = modCourses(mo).filter(c => c.analysis), names = [...new Set(done.flatMap(c => richNames(c.analysis)))];
+  printPages({ title: mo.name, kind: 'Livret du module', meta: [subjectOf(mo.subjectId)?.name, mo.closed ? 'Module clôturé' : 'Module en cours'], color: modColor(mo),
+    stats: [[done.length, 'cours'], [new Set(names.map(norm)).size, 'notions'], [done.reduce((n, c) => n + arr(c.cards).length, 0), 'fiches']],
+    sections: [secText('Synthèse', s?.overview, names), secPoints('Points essentiels', s?.keyPoints, names), secText('Bilan', s?.conclusion, names), secTerms(mo), ...done.map(c => secCards('Fiches : ' + c.title, c.cards))] });
 }
 
 /* ============================== sauvegardes ============================== */
@@ -1583,7 +1591,8 @@ function modelSelect() {
 }
 const trText = c => {
   const ta = h('textarea', { id: 'tr', class: 'transcript', dir: 'auto', 'aria-label': 'Transcription', placeholder: 'La transcription apparaît ici en direct. Tu peux aussi coller un texte, ou corriger à la main.', oninput: e => { tx.set(c.id, e.target.value); c.words = countWords(e.target.value); dirty.add(c.id); patchTranscriptSoon(c.id); updateCount(); } });
-  ta.value = tx.get(c.id) || ''; return ta;
+  ta.value = tx.get(c.id) || ''; if (ta.value) ta.dir = dirOf(ta.value);
+  return ta;
 };
 /* Mode cours : pendant l'enregistrement, seulement le temps, l'état du son, les marqueurs et la fin. */
 const onAir = () => rec.active && route.name === 'course' && route.id === rec.courseId;

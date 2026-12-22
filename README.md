@@ -115,7 +115,11 @@ Pour une copie automatique, seule la deuxième commande change : `tar -xzf /data
 
 Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur dossier `audio` dans `/data/audio` (`docker cp audio/. cours-studio:/data/audio/`). L'écoute remarche ; une transcription interrompue ne peut plus reprendre là où elle s'était arrêtée.
 
-**PDF** : « Livret du cours », « Fiches en PDF » et « Livret du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF ». L'impression ne marche pas dans l'appli Android : utilise le navigateur.
+**PDF** : « Livret du cours », « Fiches en PDF » et « Livret du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF » comme destination ; pour une impression sur papier, garde « Couleur ». Les documents reprennent le design du site (couverture, cartes, mots surlignés, couleur de la matière), toujours en couleurs claires, avec des marges et des numéros de page. L'impression ne marche pas dans l'appli Android : utilise le navigateur.
+
+**Choix technique** : les pages A4 sont composées dans le navigateur (`public/print.js`, `public/print.css`) au lieu de laisser Chrome découper le texte. Chrome peut supprimer les marges selon le dernier réglage de sa fenêtre et couper une carte en deux. Une bibliothèque PDF aurait ajouté une dépendance et gère mal l'arabe. Seul un bloc plus haut qu'une page entière déborde sur la suivante.
+
+**Nom et logo** : ils sont dans `public/brand.js`, pour le site et les PDF. Le titre de `public/index.html` et l'appli Android (`mobile/`) se changent à part. La police arabe (Noto Naskh Arabic, licence OFL) est dans `public/fonts/`.
 
 ## Mon compte
 

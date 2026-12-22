@@ -3,6 +3,7 @@
    Chargé après style.css : redéfinit les variables, puis les composants.
    =========================================================================== */
 @font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(/fonts/inter-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212; }
+@font-face { font-family: "Noto Naskh Arabic"; font-style: normal; font-weight: 400 700; font-display: swap; size-adjust: 112%; src: url(/fonts/noto-naskh-arabic.woff2) format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFC; }
 
 :root, :root[data-theme="light"] {
   color-scheme: light;
@@ -14,7 +15,7 @@
   --grad: linear-gradient(135deg, #8064f8, #b15de2);
   --shadow: 0 12px 34px -20px rgba(35, 50, 106, .28);
   --edge: linear-gradient(var(--line), var(--line));
-  --sans: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", "Noto Naskh Arabic", sans-serif;
+  --sans: Inter, "Noto Naskh Arabic", "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Noto Sans", sans-serif;
   --serif: var(--sans);
   --r: 16px;
   --frame: #f7f8fc;
@@ -396,19 +397,6 @@ body.resizing { cursor: col-resize; user-select: none; }
 /* questions sur les cours */
 .narrow { max-width: 980px; } .narrow textarea { width: 100%; max-width: none; resize: vertical; } a.btn { text-decoration: none; } .askitem h2 { font-size: 18px; } .askitem .eyebrow { margin-top: 16px; } .chap:disabled { opacity: .6; cursor: default; }
 
-/* impression et PDF : seul #print est imprimé, en noir sur blanc quel que soit le thème */
-#print { display: none; }
-@media print {
-  @page { size: A4; margin: 15mm; }
-  html, body { background: #fff !important; height: auto !important; overflow: visible !important; }
-  body > *:not(#print) { display: none !important; }
-  #print { display: block; color: #111; font: 11pt/1.5 Inter, system-ui, sans-serif; }
-  #print * { color: #111; background: none; box-shadow: none; animation: none; }
-  #print h1 { font-size: 20pt; margin: 0 0 2mm; } #print .psub { color: #555; margin: 0 0 7mm; } #print h2 { font-size: 14pt; margin: 8mm 0 3mm; break-after: avoid; }
-  #print mark, #print b { font-weight: 700; padding: 0; border: 0; } #print p { font-size: 11pt; margin: 0 0 3mm; orphans: 3; widows: 3; } #print li { margin: 0 0 1.5mm; }
-  #print table { width: 99.5%; border-collapse: collapse; } #print thead { display: table-header-group; } #print tr { break-inside: avoid; }
-  #print th, #print td { border: 1px solid #bbb; padding: 2mm 3mm; text-align: start; vertical-align: top; } #print th { font-size: 9pt; color: #555; } #print .par { font-size: 15pt; }
-}
 @media (max-width: 640px) { .askitem .chap { grid-template-columns: auto 1fr; } .askitem .chap .chip { grid-column: 2; justify-self: start; } }
 .pcbox { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; } .pcbox h3 { margin: 0 0 6px; font-size: 15px; }
 

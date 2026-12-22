@@ -1,0 +1,48 @@
+/* Livrets et fiches en PDF (voir print.js) : #print contient des pages A4 déjà composées, toujours en couleurs claires. */
+#print {
+  --ink: #252b42; --soft: #4a5270; --mute: #838ba2; --line: #e3e7f2; --pale: #f7f8fc;
+  position: absolute; left: -400mm; top: 0; width: 210mm; visibility: hidden;   /* composé hors de l'écran, montré seulement à l'impression */
+  color: var(--ink); font: 10.5pt/1.65 var(--sans); text-rendering: geometricPrecision; -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+#print * { box-sizing: border-box; }
+.p-page { position: relative; display: flex; flex-direction: column; width: 210mm; height: 296.8mm; overflow: hidden; background: #fff; }
+.p-page.p-tall { height: auto; min-height: 296.8mm; overflow: visible; }
+.p-main { flex: 1; min-height: 0; margin: 6mm 14mm 5mm; }
+
+.p-cover { flex: none; padding: 13mm 14mm 11mm; color: #fff; background: radial-gradient(circle at 92% -10%, rgba(255,255,255,.17) 0 45mm, transparent 45.2mm), radial-gradient(circle at 78% 128%, rgba(255,255,255,.1) 0 48mm, transparent 48.2mm), linear-gradient(120deg, #6a4ff0 0%, #8a5cf0 45%, #c257d6 100%); border-bottom: 1.6mm solid var(--sc); }
+.p-brand { display: flex; align-items: center; gap: 2.5mm; font-size: 11pt; } .p-brand b { font-weight: 800; } .p-brand b span { font-weight: 500; } .p-brand i { margin-left: auto; font: 700 8pt var(--sans); letter-spacing: .1em; text-transform: uppercase; padding: 1.4mm 3.6mm; border-radius: 9mm; background: rgba(255,255,255,.2); }
+.p-logo { flex: none; display: grid; place-items: center; width: 8mm; height: 8mm; border-radius: 2.4mm; color: #7658e9; background: #fff; } .p-logo svg { width: 5.4mm; height: 5.4mm; }
+.p-cover h1 { margin: 9mm 0 4mm; font: 800 27pt/1.15 var(--sans); letter-spacing: -.015em; color: #fff; overflow-wrap: anywhere; }
+.p-meta { display: flex; flex-wrap: wrap; gap: 2mm; font-size: 9.5pt; font-weight: 600; } .p-meta span { padding: .8mm 3.2mm; border-radius: 9mm; border: .3mm solid rgba(255,255,255,.5); }
+.p-stats { display: flex; gap: 10mm; margin-top: 6mm; font-size: 9pt; } .p-stats span { display: flex; align-items: baseline; gap: 1.6mm; } .p-stats b { font: 800 17pt/1 var(--sans); }
+
+.p-head { flex: none; display: flex; align-items: center; gap: 2.5mm; margin: 9mm 14mm 0; padding-bottom: 3mm; border-bottom: .3mm solid var(--line); font-size: 8.5pt; color: var(--mute); }
+.p-head .p-logo { width: 6mm; height: 6mm; border-radius: 1.8mm; color: #fff; background: #7f5cf2; } .p-head .p-logo svg { width: 4mm; height: 4mm; } .p-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.p-foot { flex: none; display: flex; justify-content: space-between; margin: 0 14mm 8mm; padding-top: 2.5mm; border-top: .3mm solid var(--line); font-size: 8pt; color: var(--mute); } .p-foot b { color: #7658e9; }
+
+.p-card { margin-bottom: 5mm; padding: 5mm 6mm; background: #fff; border: .3mm solid var(--line); border-top: 1mm solid var(--sc); border-radius: 3.5mm; }
+.p-card:last-child { margin-bottom: 0; }
+.p-card h2 { display: flex; align-items: baseline; gap: 2.5mm; margin: 0 0 3mm; font: 800 14pt/1.3 var(--sans); color: var(--ink); } .p-card h2 small { font: 600 8.5pt var(--sans); color: var(--mute); }
+.p-body > * + * { margin-top: 3mm; }
+#print .p-body p { margin: 0; max-width: none; font: 400 10.5pt/1.7 var(--sans); color: var(--ink); } #print .p-body p + p { margin-top: 3mm; } #print .p-body p.lead { font-size: 11pt; }
+#print mark.hl { padding: .1mm 1mm; border-radius: 1.2mm; box-shadow: none; border-bottom: .45mm solid color-mix(in srgb, var(--h) 50%, #fff); font-weight: 700; color: color-mix(in srgb, var(--h) 82%, var(--ink)); background: color-mix(in srgb, var(--h) 14%, #fff); }
+
+.p-two { display: grid; grid-template-columns: 1fr 1fr; gap: 3mm; } .p-two > :only-child { grid-column: 1 / -1; }
+.p-two > * { min-width: 0; overflow-wrap: anywhere; border: .3mm solid var(--line); border-radius: 2.6mm; background: var(--pale); font-size: 9.5pt; line-height: 1.55; }
+.p-point { display: flex; gap: 2.6mm; padding: 3mm 3.4mm; } .p-point i { flex: none; font: 800 9pt/1.65 var(--sans); color: var(--sc); } .p-point div { min-width: 0; }
+.p-fiche { overflow: hidden; } .p-fiche .q { display: flex; gap: 2.4mm; padding: 2.6mm 3.4mm; background: color-mix(in srgb, var(--sc) 10%, #fff); border-bottom: .3mm solid var(--line); line-height: 1.45; } .p-fiche .q b { min-width: 0; flex: 1; } .p-fiche .q i { flex: none; font: 800 9pt/1.5 var(--sans); color: var(--sc); } .p-fiche .a { padding: 2.8mm 3.4mm; }
+#print .p-fiche { background: #fff; }
+.p-term { padding: 3mm 3.4mm; } .p-term .w { display: flex; align-items: baseline; justify-content: space-between; gap: 3mm; margin-bottom: .6mm; } .p-term .w b { font-size: 10.5pt; } .p-term .w span { font-size: 15pt; line-height: 1.5; color: var(--sc); }
+
+/* version resserrée, essayée quand la dernière page serait presque vide */
+.p-tight .p-main { margin: 5mm 14mm 4mm; } .p-tight .p-card { padding: 3.6mm 5mm; margin-bottom: 4mm; } .p-tight .p-card h2 { margin-bottom: 2.2mm; } .p-tight .p-body > * + * { margin-top: 2.2mm; }
+.p-tight .p-two { gap: 2.2mm; } .p-tight .p-two > * { font-size: 9.2pt; line-height: 1.45; } .p-tight .p-point, .p-tight .p-term { padding: 2.2mm 3mm; } .p-tight .p-fiche .q { padding: 1.8mm 3mm; } .p-tight .p-fiche .a { padding: 2mm 3mm; }
+#print.p-tight .p-body p { line-height: 1.6; }
+
+@media print {
+  @page { size: A4; margin: 0; }
+  html, body { background: #fff !important; height: auto !important; overflow: visible !important; margin: 0; }
+  body > *:not(#print) { display: none !important; }
+  #print { position: static; visibility: visible; }
+  .p-page + .p-page { break-before: page; }
+}

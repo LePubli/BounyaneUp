@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import glossary from '../server/glossary.js';
-import { findFixes, applyFixes } from '../public/terms.js';
+import { findFixes, applyFixes, dirOf } from '../public/terms.js';
 
 let n = 0; const newId = () => 'id' + ++n;
 const found = [{ fr: 'qanâ’a', ar: 'قناعة', def: 'Contentement', heard: ['canaa', 'la cana', 'le'], sure: true }, { fr: 'zuhd', ar: 'زهد', heard: ['zoude'], sure: false }, { fr: '' }, null];
@@ -38,4 +38,9 @@ test('correction du texte : mots entiers, termes validés, une seule passe', () 
   assert.deepEqual(fixes.map(f => [f.from, f.count]).sort(), [['canaa', 1], ['la cana', 1], ['zoude', 1]]);
   assert.equal(applyFixes(text, fixes), '[0:05] qanâ’a et qanâ’a, canaan. canaa, sabre.');
   assert.equal(applyFixes(text, []), text); assert.deepEqual(findFixes(text, undefined), []);
+});
+test('sens de lecture : la langue dominante compte, pas la première lettre', () => {
+  assert.equal(dirOf('كتاب veut dire « livre », كلمة veut dire « mot ».'), 'ltr');
+  assert.equal(dirOf('الْحَمْدُ لِلَّهِ (louange à Allah) رَبِّ الْعَالَمِينَ الرَّحْمَٰنِ الرَّحِيمِ'), 'rtl');
+  assert.equal(dirOf('قناعة'), 'rtl'); assert.equal(dirOf('12 : …'), 'ltr'); assert.equal(dirOf(''), 'ltr');
 });
