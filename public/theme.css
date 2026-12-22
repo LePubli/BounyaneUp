@@ -418,3 +418,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .field > input, .field > select { width: 100%; min-height: 44px; }
 .field > small { font-size: 12px; }
 .how2 { margin-top: 16px; } .how2 summary { cursor: pointer; color: var(--acc); font-weight: 600; } .how2 code { overflow-wrap: anywhere; }
+
+/* glossaire */
+.term { display: grid; grid-template-columns: minmax(130px, 1fr) 2fr auto; gap: 14px; align-items: center; padding: 12px 6px; border-top: 1px solid var(--line); }
+.term.wait { background: color-mix(in srgb, var(--warm) 8%, transparent); border-radius: 10px; }
+.term .tw { display: grid; gap: 2px; } .term .tw span { font-size: 19px; justify-self: start; }
+.term .td small { display: block; margin-top: 3px; }
+.fix { display: flex; align-items: center; gap: 10px; cursor: pointer; } .fix small { margin-left: auto; }
+@media (max-width: 700px) { .term { grid-template-columns: 1fr; gap: 6px; } }

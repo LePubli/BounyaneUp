@@ -1,6 +1,7 @@
 /* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, parsePassages, addPassage, plain } from './passages.js';
+import { findFixes, applyFixes } from './terms.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
@@ -1243,6 +1244,47 @@ function viewAccount() {
         h('button', { class: 'btn ghost danger', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17), 'Se déconnecter'))));
 }
 
+/* ============================== glossaire du module ============================== */
+function editTerm(mo, t) {
+  const inp = (label, value, props) => { const i = h('input', { class: 'sub-in', value: value || '', ...props }); return [i, h('label', { class: 'field' }, h('span', {}, label), i)]; };
+  const [fr, fFr] = inp('Terme en lettres latines', t?.fr, { required: true, placeholder: 'ex. qanâ’a' }), [ar, fAr] = inp('En arabe', t?.ar, { dir: 'rtl', lang: 'ar' });
+  const [def, fDef] = inp('Sens', t?.def, { dir: 'auto' }), [heard, fHeard] = inp('Formes mal transcrites, séparées par des virgules', arr(t?.heard).join(', '), { placeholder: 'ex. canaa, la cana' });
+  showModal(t ? 'Modifier le terme' : 'Ajouter un terme', mo.name, h('form', { class: 'guide', onsubmit: async e => {
+    e.preventDefault();
+    if (await saveTerm(mo, t, { fr: fr.value, ar: ar.value, def: def.value, heard: heard.value.split(',') })) closeModal();
+  } }, h('div', { class: 'grow2' }, fFr, fAr), fDef, fHeard, h('button', { class: 'btn pri wide' }, t ? 'Enregistrer et valider' : 'Ajouter')));
+}
+async function saveTerm(mo, t, body) {
+  try {
+    const it = await api('/api/meta/modules/' + mo.id + '/terms' + (t ? '/' + t.id : ''), { method: t ? 'PATCH' : 'POST', body });
+    if (t) Object.assign(t, it); else mo.terms = [...arr(mo.terms), it];
+    renderMain(); return true;
+  } catch (e) { flash(e.message); return false; }
+}
+function glossaryCard(mo) {
+  const all = [...arr(mo.terms)].sort((a, b) => a.fr.localeCompare(b.fr, 'fr')), wait = all.filter(t => !t.ok);
+  const row = t => h('div', { class: 'term' + (t.ok ? '' : ' wait') },
+    h('div', { class: 'tw' }, h('b', { dir: 'auto' }, t.fr), t.ar ? h('span', { lang: 'ar', dir: 'rtl' }, t.ar) : null),
+    h('div', { class: 'td', dir: 'auto' }, t.def || '—', t.heard.length ? h('small', { class: 'mute' }, 'Transcrit aussi : ' + t.heard.join(', ')) : null),
+    h('div', { class: 'row' }, t.ok ? null : h('button', { class: 'btn sm pri', onclick: () => saveTerm(mo, t, {}) }, 'Valider'),
+      h('button', { class: 'btn sm ghost', 'aria-label': 'Modifier ' + t.fr, onclick: () => editTerm(mo, t) }, 'Modifier'),
+      h('button', { class: 'btn sm ghost danger', 'aria-label': 'Retirer ' + t.fr, onclick: async () => {
+        try { await api('/api/meta/modules/' + mo.id + '/terms/' + t.id, { method: 'DELETE' }); mo.terms = mo.terms.filter(x => x !== t); renderMain(); } catch (e) { flash(e.message); } } }, 'Retirer')));
+  return h('div', { class: 'card', id: 'sec-terms' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Glossaire'), h('button', { class: 'btn sm', onclick: () => editTerm(mo) }, icon('plus', 15), 'Ajouter un terme')),
+    h('p', { class: 'mute small', style: 'margin:0 0 12px' }, all.length ? 'Claude relève les termes arabes à chaque analyse et utilise ceux que tu as validés pour les cours suivants.' : 'Les termes arabes arriveront ici dès la prochaine analyse d’un cours de ce module.'),
+    wait.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'À vérifier (' + wait.length + ')'), wait.map(row)) : null,
+    all.length > wait.length ? h('div', {}, wait.length ? h('div', { class: 'eyebrow', style: 'margin-top:16px' }, 'Validés') : null, all.filter(t => t.ok).map(row)) : null);
+}
+// Propose de remplacer, dans la transcription, les formes mal entendues par les termes validés du module.
+function openFixes(c, fixes) {
+  const boxes = fixes.map(f => h('input', { type: 'checkbox', checked: true }));
+  showModal('Corriger les termes', 'Décoche ce qui ne doit pas changer.', h('div', { class: 'guide' }, fixes.map((f, i) => h('label', { class: 'fix' }, boxes[i], h('span', { dir: 'auto' }, f.from), icon('chev', 14), h('b', { dir: 'auto' }, f.to), h('small', { class: 'mute' }, f.count + ' fois'))),
+    h('button', { class: 'btn pri wide', onclick: async () => {
+      tx.set(c.id, applyFixes(tx.get(c.id), fixes.filter((f, i) => boxes[i].checked))); c.words = countWords(tx.get(c.id)); dirty.add(c.id);
+      closeModal(); await saveAll(); renderMain(); flash('Transcription corrigée.');
+    } }, 'Corriger la transcription')));
+}
+
 /* ============================== vue module ============================== */
 function mdOfModule(mo) {
   const sy = mo.synth, sj = subjectOf(mo.subjectId);
@@ -1297,7 +1339,7 @@ function viewModule(mo) {
   }
   const rest = list.filter(c => !c.analysis);
   if (rest.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours pas encore analysés'), h('p', { class: 'mute small', style: 'margin:-4px 0 12px' }, 'Ils entreront dans la synthèse une fois analysés.'), h('div', { class: 'prog' }, rest.map(c => h('button', { class: 'prow', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'pn' }, c.number || '·'), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c.title), h('small', {}, isBusy(c) ? 'Analyse en cours…' : fmtDate(c.created))))))));
-  const secs = [['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next]].filter(x => x[2]);
+  const secs = [['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next], ['sec-terms', 'Glossaire', arr(mo.terms).length]].filter(x => x[2]);
   const secnav = secs.length ? h('div', { class: 'secnav' }, secs.map(([id, l]) => h('button', { class: 'chipbtn', onclick: () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, l))) : null;
   const hero = h('div', { class: 'card livehero' + (closedFinal ? ' finalcard' : '') },
     h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (working ? ' busy' : '') }), closedFinal ? 'Point final · bilan du module' : mo.closed ? 'Module clôturé' : 'Synthèse vivante'),
@@ -1305,7 +1347,7 @@ function viewModule(mo) {
     banner, sy ? h('div', { class: 'summary', dir: 'auto' }, rich(closedFinal ? sy.conclusion : sy.overview, modNames)) : null, acts);
   return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, h('div', { class: 'metarow' }, subjSel, mo.closed ? h('span', { class: 'chip ok' }, 'Module clôturé') : null),
     hero, h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
-    secnav, h('div', { style: 'height:8px' }), body);
+    secnav, h('div', { style: 'height:8px' }), body, glossaryCard(mo));
 }
 
 /* ============================== graphe : périmètre ============================== */
@@ -1395,14 +1437,15 @@ function viewAtelier(c) {
   const ta = h('textarea', { id: 'tr', class: 'transcript', dir: 'auto', placeholder: 'La transcription apparaît ici en direct. Tu peux aussi coller un texte, ou corriger à la main.', oninput: e => { tx.set(c.id, e.target.value); c.words = countWords(e.target.value); dirty.add(c.id); patchTranscriptSoon(c.id); updateCount(); } });
   ta.value = tx.get(c.id) || '';
   const busy = mine || (imp && imp.id === c.id), canListen = !busy && savedRecs(c).length && parsePassages(tx.get(c.id)).some(p => p.t != null);
-  const reading = canListen && listenFor === c.id;
+  const reading = canListen && listenFor === c.id, fixes = busy ? [] : findFixes(tx.get(c.id), moduleOf(c.moduleId)?.terms);
   return h('div', {}, hero, stepper(c), statusBanner(c), busy ? null : savedRecs(c).filter(isPartial).map(r => resumeBanner(c, r)),
     h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'),
         canListen ? h('button', { class: 'btn sm', onclick: () => { listenFor = reading ? '' : c.id; renderMain(); } }, icon(reading ? 'book' : 'play', 15), reading ? 'Modifier le texte' : 'Réécouter') : null,
         h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), reading ? listenView(c) : ta,
       h('div', { class: 'row', style: 'margin-top:14px' },
         h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || busy, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
-        h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'))));
+        h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
+        fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null)));
 }
 let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }
 
