@@ -1,8 +1,8 @@
-/* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
+/* Rihla — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes, correct, dirOf } from './terms.js';
-import { NAME, WORDMARK, LOGO } from './brand.js';
+import { NAME, NAME_AR, LOGO, ICON } from './brand.js';
 import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
 import { families } from './graph.js';
@@ -57,8 +57,7 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>',
-  logo: LOGO
+  x: '<path d="M6 6l12 12M18 6L6 18"/>'
 };
 function icon(name, size) {
   const s = document.createElementNS(SVGNS, 'svg');
@@ -237,7 +236,7 @@ async function showLogin() {
     e.preventDefault();
     try { await api('/api/login', { method: 'POST', body: { email: mail?.value, password: inp.value } }); box.hidden = true; box.replaceChildren(); init(); }
     catch (er) { err.textContent = er.message; inp.select(); }
-  } }, h('div', { class: 'logo' }, icon('logo', 30)), h('h1', {}, NAME), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), mail, inp, err, h('button', { class: 'btn pri', style: 'width:100%' }, 'Entrer'));
+  } }, h('h1', {}, h('img', { src: LOGO, alt: NAME, width: 320, height: 250 })), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), mail, inp, err, h('button', { class: 'btn pri', style: 'width:100%' }, 'Entrer'));
   box.replaceChildren(form);
   setTimeout(() => (mail || inp).focus(), 50);
 }
@@ -683,7 +682,7 @@ function renderSide() {
   const due = todayList().length;
   const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
   put($('#side'),
-    h('div', { class: 'brand' }, h('div', { class: 'logo' }, icon('logo', 22)), h('div', {}, h('b', {}, WORDMARK[0], h('span', {}, WORDMARK[1])), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
+    h('div', { class: 'brand' }, h('img', { src: ICON, alt: '', width: 40, height: 40 }), h('div', {}, h('b', {}, NAME, h('span', { lang: 'ar', dir: 'rtl' }, NAME_AR)), h('small', {}, 'Apprendre · Comprendre · Retenir'))),
     h('button', { class: 'btn pri newbtn', onclick: () => newCourse('audio') }, icon('mic', 18), 'Enregistrer un cours'),
     h('nav', { class: 'nav', 'aria-label': 'Menu' }, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/courses', 'list', 'Mes matières', IN_SUBJECTS.includes(route.name)),
       nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), nb('#/ask', 'spark', 'Demander', route.name === 'ask'), nb('#/graph', 'graph', 'Graphe', route.name === 'graph')));
@@ -1249,7 +1248,7 @@ function viewAccount() {
     backupCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Réglages de cet appareil'), h('label', { class: 'field' }, h('span', {}, 'Modèle de transcription'), modelSelect()),
       h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: toggleTheme }, icon('sun', 17), 'Thème clair ou sombre'),
-        hasApk ? h('a', { class: 'btn', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk' }, icon('down', 17), 'Application Android') : null,
+        hasApk ? h('a', { class: 'btn', href: '/downloads/cours-studio.apk', download: 'Rihla.apk' }, icon('down', 17), 'Application Android') : null,
         h('button', { class: 'btn ghost danger', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17), 'Se déconnecter'))));
 }
 

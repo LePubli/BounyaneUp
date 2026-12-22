@@ -1,6 +1,6 @@
 name: APK Android
 
-# Construit un APK installable de Cours Studio (coque Android qui ouvre ton serveur).
+# Construit un APK installable de Rihla (coque Android qui ouvre ton serveur).
 # Déclenchement : à chaque changement du dossier mobile/, ou à la main (onglet Actions > APK Android > Run workflow).
 on:
   push:
@@ -33,6 +33,13 @@ jobs:
           npm install
           npx cap add android
           npx cap sync android
+
+      - name: Mettre l'icône et l'écran de démarrage de Rihla
+        working-directory: mobile
+        run: |
+          cd android/app/src/main/res
+          rm -f drawable*/splash.png mipmap-*/ic_launcher*
+          cp -r ../../../../../res/. .
 
       - name: Autoriser le micro (capture de cours en direct)
         working-directory: mobile/android/app/src/main
