@@ -182,6 +182,37 @@ async function makeExam(mo, list, old) {
   return exam;
 }
 
+/* ------------------------------ préparation du prochain cours ------------------------------ */
+const pP = (mo, last, weak, doubts) => `Tu aides un élève à préparer son prochain cours (module : ${mo.name}). Appuie-toi uniquement sur les éléments ci-dessous, sans rien ajouter. N'exprime aucun avis religieux : pour toute question de fond, propose plutôt une question à poser au professeur. Écris en français, tutoie l'élève et garde les termes arabes.
+
+Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
+{"recap":"rappel du dernier cours en 5 à 8 phrases, réparties en 2 paragraphes séparés par une ligne vide (\\n\\n)","weak":[{"point":"notion fragile","help":"rappel en une ou deux phrases"}],"questions":["question précise à poser au professeur"]}
+Contraintes : "weak" ne contient que des points tirés des erreurs et des passages pas compris, 6 au maximum, liste vide s'il n'y en a pas ; 3 à 6 questions, d'abord sur les passages pas compris, puis sur ce que le cours laisse ouvert.
+
+DERNIER COURS : ${last.title}
+Résumé : ${last.analysis.summary}
+Points clés :
+${last.analysis.keyPoints.map(k => '- ' + k).join('\n')}
+
+ERREURS DE L'ÉLÈVE (fiches et examen) :
+${weak.join('\n') || 'aucune'}
+
+PASSAGES MARQUÉS « PAS COMPRIS » :
+${doubts.join('\n') || 'aucun'}`;
+async function prepare(mo, last, weak, doubts) {
+  const R = parseJSON(await runClaude(pP(mo, last, weak, doubts)));
+  const out = { recap: S(R.recap), weak: L(R.weak).map(w => ({ point: clip(S(w && w.point), 120), help: S(w && w.help) })).filter(w => w.point).slice(0, 8), questions: L(R.questions).map(S).filter(Boolean).slice(0, 8) };
+  if (!out.recap) throw new ClaudeError('Préparation vide, réessaie.');
+  return out;
+}
+
+/** Passages marqués pendant le cours, avec ce qui était dit à ce moment-là. */
+async function markedPassages(course, kind) {
+  const { readable, around, stamp } = await import('../public/passages.js');
+  const list = readable(course.transcript);
+  return L(course.marks).filter(k => k.kind === kind).map(k => ({ at: stamp(k.t), text: around(list, k.t) })).filter(k => k.text).map(k => `- [${k.at}] ${clip(k.text, 700)}`);
+}
+
 /* ------------------------------ nettoyage ------------------------------ */
 const S = x => typeof x === 'string' ? x.trim() : (x == null ? '' : String(x).trim());
 // Transcription sans ses repères de temps « [12:34] » (posés par public/passages.js).
@@ -212,6 +243,9 @@ async function analyze(course, knownNames, progress, notes = []) {
   const blocks = [];
   if (hasT) blocks.push('TRANSCRIPTION DU COURS (reconnaissance vocale) :\n' + await reduceLong(text, course, 'du cours', progress));
   for (const n of notes) blocks.push(`NOTES DE ${n.author.toUpperCase()} (fichier « ${n.name} ») :\n` + await reduceLong(n.text, course, 'des notes de ' + n.author, progress));
+  const key = await markedPassages(course, 'key'), doubt = await markedPassages(course, 'doubt');
+  if (key.length) blocks.push('PASSAGES MARQUÉS IMPORTANTS PAR L’ÉLÈVE (ils doivent figurer dans les points clés et les fiches) :\n' + key.join('\n'));
+  if (doubt.length) blocks.push('PASSAGES QUE L’ÉLÈVE N’A PAS COMPRIS (explique-les plus clairement dans le résumé, sans rien inventer, et fais-en des fiches) :\n' + doubt.join('\n'));
   const fusion = notes.length > 0;
   const src = blocks.join('\n\n=====\n\n');
   progress('Résumé, points clés, fiches et quiz…');
@@ -229,4 +263,4 @@ async function analyze(course, knownNames, progress, notes = []) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, explore, makeExam, extractNote, summarizeModule, plain, testClaude, ClaudeError };
+module.exports = { analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain, testClaude, ClaudeError };

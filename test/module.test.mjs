@@ -1,4 +1,4 @@
-// Tests de l'examen d'un module et des chapitres, de l'analyse à la note, pour un cours sans audio. Lancement : npm test
+// Tests des travaux d’un module : chapitres, examen, marqueurs et préparation, avec un faux Claude. Lancement : npm test
 import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -46,4 +46,30 @@ test('chapitres depuis des notes, puis examen noté', async () => {
 
   assert.equal((await req('/api/courses/' + c.id + '/quiz', 'POST', { score: 99 })).status, 400);
   assert.equal((await req('/api/courses/' + c.id + '/quiz', 'POST', { score: 1 })).body.length, 1);
+});
+
+test('marqueurs, fiches ratées et préparation du prochain cours', async () => {
+  const mo = (await req('/api/meta/modules', 'POST', { name: 'Suite' })).body, url = '/api/meta/modules/' + mo.id;
+  const module = async () => (await req('/api/meta')).body.modules.find(x => x.id === mo.id);
+  assert.deepEqual((await req(url, 'PATCH', { days: [4, 1, 4, 9, 'x'] })).body.days, [1, 4]);
+  const c = (await req('/api/courses', 'POST', { moduleId: mo.id })).body, cu = '/api/courses/' + c.id;
+  await req(cu, 'PATCH', { transcript: '[0:05] Le cheikh pose le sujet et donne plusieurs exemples très utiles.\n\n[0:40] Ce passage difficile parle du détachement.' });
+
+  const mark = { id: 'abcdef0123', t: 55.4, kind: 'doubt' };
+  for (let i = 0; i < 2; i++) assert.equal((await req(cu + '/marks', 'POST', mark)).status, 201);
+  for (const bad of [{ id: 'x' }, { t: -1 }, { t: null }, { kind: 'autre' }]) assert.equal((await req(cu + '/marks', 'POST', { ...mark, ...bad })).status, 400);
+  assert.deepEqual((await req(cu)).body.marks, [{ ...mark, t: 55 }], 'un envoi répété ne crée pas de doublon');
+
+  const analyse = async () => { await req(cu + '/analyze', 'POST'); return until(async () => (await req(cu)).body, x => x.status.stage === 'done'); };
+  await analyse();
+  assert.equal((await req(cu + '/cards/0/review', 'POST', { ok: false })).body.card.miss, 1);
+  assert.equal((await analyse()).cards[0].miss, 1, 'une nouvelle analyse garde la progression des fiches inchangées');
+
+  await req(url + '/prep', 'POST');
+  const { prep } = await until(module, x => x.prepStatus?.stage === 'done');
+  assert.equal(prep.course, c.id); assert.equal(prep.weak.length, 1, 'la fiche ratée est transmise');
+  assert.ok(prep.questions.some(q => q.includes('passage difficile')), 'le passage pas compris est transmis');
+
+  await req(cu + '/marks/' + mark.id, 'DELETE');
+  assert.deepEqual((await req(cu)).body.marks, []);
 });

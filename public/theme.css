@@ -439,3 +439,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 .scores { display: grid; gap: 8px; margin: 16px 0; } .scorerow { display: grid; grid-template-columns: 90px 1fr 60px; gap: 12px; align-items: center; text-align: left; }
 
 .wrap.still { animation: none; }
+
+/* révision, préparation et moments marqués */
+.chipbtn.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+.marks { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; } .marks .btn { flex: 1 1 160px; justify-content: center; min-height: 52px; } .marks b { font-size: 19px; color: var(--acc); }
+.markrow { display: flex; align-items: center; gap: 6px; border-top: 1px solid var(--line); } .markrow:first-child { border-top: 0; } .markrow .chap { flex: 1; min-width: 0; border-top: 0; }
+#sec-prep .eyebrow { margin-top: 16px; }

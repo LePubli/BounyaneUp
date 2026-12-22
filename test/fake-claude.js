@@ -5,6 +5,9 @@ process.stdin.on('data', d => p += d).on('end', () => {
     if (process.env.FAKE_LOG) require('fs').appendFileSync(process.env.FAKE_LOG, '--- ' + process.argv.slice(2).join(' ') + '\n' + p.slice(0, 1500) + '\n');
     if (p.includes('"terms"')) {
       console.log(JSON.stringify({ chapters: [{ at: 1, title: 'Introduction', gist: 'Le sujet est posé.' }, { at: Math.max(2, (p.match(/^\[#\d+\]/gm) || []).length), title: 'Conclusion', gist: 'La fin du cours.' }, { at: 9999, title: 'Hors texte' }], terms: [{ fr: 'qanâ’a', ar: 'قناعة', def: 'Se contenter de ce que l’on a.', heard: ['canaa', 'la cana'], sure: true }, { fr: 'zuhd', ar: 'زهد', def: 'Détachement.', heard: ['zoude'], sure: false }] }));
+    } else if (p.includes('"recap"')) {
+      const part = (a, b) => p.split(a)[1].split(b)[0].trim().split('\n').filter(x => x.startsWith('- '));
+      console.log(JSON.stringify({ recap: 'Rappel du dernier cours.\n\nSuite du rappel.', weak: part("examen) :", 'PASSAGES').map(x => ({ point: x.slice(2, 40), help: 'À revoir.' })), questions: part('PAS COMPRIS » :', '§').map(x => 'Peux-tu réexpliquer ce passage ? ' + x.slice(2, 60)).concat(['Quelle est la suite ?']) }));
     } else if (p.includes('"exam"')) {
       const n = (p.match(/^COURS \d+ — /gm) || []).length;
       console.log(JSON.stringify({ exam: Array.from({ length: 4 }, (_, i) => ({ q: 'Question d’examen ' + (i + 1) + ' ?', choices: ['Faux 1', 'Juste', 'Faux 2', 'Faux 3'], answer: 1, explain: 'Expliqué dans le cours.', course: i % n + 1, chapter: 2 })).concat([{ q: 'Réponse hors choix', choices: ['a', 'b'], answer: 7 }]) }));

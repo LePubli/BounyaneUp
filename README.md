@@ -51,6 +51,13 @@ Le glossaire et les chapitres ajoutent une seule demande à Claude par analyse. 
 
 **Choix technique** : un chapitre garde le repère de temps et le début de son passage, pas sa position. Il reste donc valable quand tu corriges le texte.
 
+## Révision et préparation
+
+- **Dose du jour** : 20 fiches par jour au départ, réglable dans « Réviser ». Les fiches ratées passent en premier, puis celles en retard, puis les nouvelles. Relancer une analyse garde la progression des fiches dont la question n'a pas changé.
+- **Jours de cours** : choisis-les dans la page du module. La veille et le jour même, l'accueil te le rappelle et les fiches de ce module passent devant. Le rappel s'affiche dans l'appli : il n'y a pas de notification sur le téléphone ni d'e-mail.
+- **Prochain cours** : « Préparer le prochain cours » demande à Claude un rappel du dernier cours, tes points fragiles (fiches ratées, erreurs d'examen, passages pas compris) et des questions à poser au professeur.
+- **Marqueurs** : pendant l'écoute, « Important » et « Pas compris » notent l'instant exact. Tu retrouves ces moments dans l'atelier, avec le son, et Claude en tient compte dans l'analyse.
+
 ## Graphe des notions
 
 Chaque couleur est une **famille** : des notions très reliées entre elles. La famille porte le nom de sa notion la plus reliée, et un clic sur ce nom dans la légende la met en avant. Un anneau signale une notion présente dans plusieurs cours. Le fond suit le thème clair ou sombre.

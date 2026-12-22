@@ -1,8 +1,9 @@
 /* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
-import { stamp, readable, locate, addPassage, plain } from './passages.js';
+import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes } from './terms.js';
 import { families } from './graph.js';
+import { pickCards, nextClass, inDays } from './review.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
@@ -389,10 +390,34 @@ function addText(id, t, text) {
   }
   updateCount();
 }
+/* ---------- moments marqués pendant le cours ---------- */
+const MARKS = { key: 'Important', doubt: 'Pas compris' };
+let markQ = [];                            // marqueurs pas encore reçus par le serveur : { cid, id, t, kind }
+function addMark(kind) {
+  if (!rec.active) return;
+  const t = rec.audio && !rec.audio.error ? rec.audio.base + rec.audio.samples / SR : (Date.now() - rec.t0) / 1000;
+  markQ.push({ cid: rec.courseId, id: [...crypto.getRandomValues(new Uint8Array(5))].map(x => x.toString(16).padStart(2, '0')).join(''), t: Math.round(t), kind });
+  flash('« ' + MARKS[kind] + ' » marqué à ' + stamp(t) + '.'); saveAll();
+}
+async function sendMarks() {
+  for (const k of [...markQ]) {
+    try { await api('/api/courses/' + k.cid + '/marks', { method: 'POST', body: { id: k.id, t: k.t, kind: k.kind } }); const c = courses.get(k.cid); if (c) c.marks = [...arr(c.marks).filter(x => x.id !== k.id), { id: k.id, t: k.t, kind: k.kind }].sort((a, b) => a.t - b.t); }
+    catch (e) { if (![400, 404].includes(e.status)) return; } // réseau coupé : nouvel essai au prochain envoi
+    markQ = markQ.filter(x => x !== k);
+  }
+}
+function marksCard(c) {
+  const list = arr(c.marks); if (!list.length) return null;
+  const text = readable(tx.get(c.id));
+  return h('div', { class: 'card' }, h('h2', {}, 'Moments marqués'), h('div', { class: 'chaps' }, list.map(k => h('div', { class: 'markrow' },
+    h('button', { class: 'chap', onclick: () => openAt(c, { t: Math.max(0, k.t - 8) }) }, h('span', { class: 'n' }, k.kind === 'doubt' ? '?' : '!'), h('span', { class: 't', dir: 'auto' }, h('b', {}, MARKS[k.kind]), h('small', {}, clip(around(text, k.t) || 'Pas de texte à ce moment.', 160))), h('span', { class: 'chip' }, stamp(k.t))),
+    h('button', { class: 'xbtn', 'aria-label': 'Retirer ce marqueur', onclick: async () => { try { await api('/api/courses/' + c.id + '/marks/' + k.id, { method: 'DELETE' }); c.marks = c.marks.filter(x => x !== k); renderMain(); } catch (e) { flash(e.message); } } }, icon('x', 14))))));
+}
 // Un seul envoi à la fois : le texte et l'avancement arrivent toujours dans l'ordre.
 let saving = Promise.resolve();
 function saveAll() {
   saving = saving.then(async () => {
+    await sendMarks();
     for (const id of [...dirty]) {
       if (!tx.has(id)) { dirty.delete(id); continue; }
       dirty.delete(id);
@@ -477,10 +502,10 @@ async function refreshList() {
 }
 const isBusy = c => ['queued', 'analyzing'].includes(c.status?.stage);
 let hasApk = false;
-const prevMod = new Map(), prevExam = new Map();
+const prevMod = new Map(), prevExam = new Map(), prevPrep = new Map();
 function startPolling() {
   setInterval(async () => {
-    const busy = [...courses.values()].some(isBusy), mw = meta.modules.some(mo => modWorking(mo) || jobBusy(mo.examStatus));
+    const busy = [...courses.values()].some(isBusy), mw = meta.modules.some(mo => modWorking(mo) || jobBusy(mo.examStatus) || jobBusy(mo.prepStatus));
     if (!busy && !mw) return;
     try {
       await refreshList(); await loadMeta();
@@ -496,6 +521,8 @@ function startPolling() {
           if (route.name === 'module' && route.id === mo.id) redraw = true;
         }
         prevExam.set(mo.id, mo.examStatus);
+        if (jobBusy(prevPrep.get(mo.id)) && !jobBusy(mo.prepStatus) && route.name === 'module' && route.id === mo.id) redraw = true;
+        prevPrep.set(mo.id, mo.prepStatus);
       }
       renderSide(); updateAnalysisUI(); updateModuleUI(); if (paintLib) paintLib();
       if (redraw) renderMain();
@@ -521,7 +548,7 @@ function newCourse(source, moduleId) {
   const modSel = h('select', { class: 'sel' },
     [...meta.subjects, { id: '', name: 'Sans matière' }].map(sj => { const l = open.filter(m => (m.subjectId || '') === sj.id); return l.length ? h('optgroup', { label: sj.name }, l.map(m => h('option', { value: m.id }, m.name))) : null; }),
     h('option', { value: '' }, 'Sans module'), h('option', { value: '__new' }, '+ Nouveau module'));
-  modSel.value = moduleId || recent?.moduleId || (open.length ? '' : '__new');
+  modSel.value = moduleId || recent?.moduleId || (open.length === 1 ? open[0].id : open.length ? '' : '__new');
   const newName = h('input', { class: 'sub-in', dir: 'auto', placeholder: 'ex. Qana’a' });
   const subSel = h('select', { class: 'sel' }, meta.subjects.map(x => h('option', { value: x.id }, x.name)), h('option', { value: '__new' }, '+ Nouvelle matière'));
   const newSubj = h('input', { class: 'sub-in', dir: 'auto', placeholder: 'ex. Spiritualité' });
@@ -629,7 +656,7 @@ function openMore() {
 }
 function renderBottom() {
   const nav = $('#bnav'); if (!nav) return;
-  const due = dueList().length;
+  const due = todayList().length;
   const b = (label, ic, on, fn, badge) => h('button', { class: 'bn' + (on ? ' on' : ''), 'aria-label': label, onclick: fn }, icon(ic, 22), h('span', {}, label), badge ? h('i', { class: 'bnb' }, badge) : null);
   nav.replaceChildren(
     b('Accueil', 'home', route.name === 'home', () => go('#/')),
@@ -642,6 +669,14 @@ function renderBottom() {
 /* ============================== rendu : coque ============================== */
 function render() { renderSide(); renderMain(); renderBottom(); paintTop(); }
 function dueList(scope) { const out = [], now = Date.now(); courses.forEach(c => { if (scope && c.id !== scope) return; arr(c.cards).forEach((card, i) => { if (!card.due || card.due <= now) out.push({ c, card, i }); }); }); return out; }
+// fiches du jour : une dose limitée, les plus utiles d'abord ; « extra » ajoute une dose quand on veut continuer
+const DOSES = [10, 20, 40, 100];
+let extra = 0;
+const dose = () => { let n = 0; try { n = +localStorage.getItem('cs-dose'); } catch {} return DOSES.includes(n) ? n : 20; };
+const doneToday = () => (meta.activity || {})[ymd(new Date())] || 0;
+const classOf = mo => mo.closed ? null : nextClass(mo.days);
+const soonModules = () => meta.modules.filter(mo => { const n = classOf(mo); return n && n.wait <= 1; });
+const todayList = () => pickCards(dueList(), { now: Date.now(), left: Math.max(0, dose() + extra - doneToday()), soon: new Set(soonModules().map(mo => mo.id)) });
 const recents = n => [...courses.values()].sort((a, b) => (b.updated || b.created) - (a.updated || a.created)).slice(0, n);
 const placeLabel = c => [c.subject || 'Sans matière', moduleOf(c.moduleId)?.name].filter(Boolean).join(' › ');
 const put = (box, ...kids) => box.replaceChildren(...kids.flat(9).filter(k => k != null && k !== false));
@@ -664,7 +699,7 @@ function paintRec() {
   put(box, rec.active ? h('button', { class: 'recpill', onclick: () => go('#/c/' + rec.courseId + '/atelier') }, h('span', { class: 'dot busy', style: 'background:var(--bad)' }), rec.stopping ? 'Fin de la transcription…' : 'Écoute en cours') : null);
 }
 function paintNav() {
-  const box = $('#navbox'); if (!box) return; const due = dueList().length;
+  const box = $('#navbox'); if (!box) return; const due = todayList().length;
   const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
   const grp = label => h('div', { class: 'navgrp' }, label);
   put(box, nb('#/', 'home', 'Accueil', route.name === 'home'),
@@ -757,7 +792,7 @@ function rhythmChart(days) {
 
 function viewHome() {
   if (!courses.size && !meta.modules.length) return viewWelcome();
-  const due = dueList(), last = recents(1)[0];
+  const due = todayList(), last = recents(1)[0];
   const open = meta.modules.filter(m => !m.closed), shut = meta.modules.filter(m => m.closed);
   const wk = weekStats();
   const allCards = [...courses.values()].flatMap(c => arr(c.cards));
@@ -804,7 +839,8 @@ function viewHome() {
       : h('p', { class: 'mute small', style: 'padding:6px 4px 14px' }, 'Rien à revoir pour l’instant. Les fiches reviennent selon tes réponses.'),
     h('button', { class: 'btn pri wide', disabled: !due.length, onclick: () => go('#/review') }, 'Commencer la session', icon('chev', 16)));
 
-  return h('div', { class: 'dash' },
+  const reminders = soonModules().map(mo => h('div', { class: 'status' }, icon('book', 18), h('span', { style: 'flex:1', dir: 'auto' }, 'Cours ' + inDays(classOf(mo).wait) + ' : ' + mo.name + '. Ses fiches passent en premier dans la révision.'), h('button', { class: 'btn sm pri', onclick: () => { go('#/m/' + mo.id); setTimeout(() => $('#sec-prep')?.scrollIntoView({ block: 'start' }), 300); } }, 'Préparer')));
+  return h('div', { class: 'dash' }, reminders,
     h('div', { class: 'homegrid' }, h('div', { class: 'hg-main' }, hero, week, chart), h('aside', { class: 'hg-side' }, review,
       h('section', { class: 'panel addp' }, h('h3', {}, 'Ajouter un cours'),
         h('button', { class: 'btn pri wide', onclick: () => newCourse('audio') }, icon('mic', 16), 'Avec audio ou vidéo'), h('button', { class: 'btn wide', onclick: () => newCourse('notes') }, icon('book', 16), 'À partir de notes')))),
@@ -1261,6 +1297,25 @@ function viewAccount() {
         h('button', { class: 'btn ghost danger', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17), 'Se déconnecter'))));
 }
 
+/* ============================== préparation du prochain cours ============================== */
+function prepCard(mo, done) {
+  if (mo.closed) return null;
+  const st = mo.prepStatus?.stage, busy = jobBusy(mo.prepStatus), pr = mo.prep, next = classOf(mo), last = done[done.length - 1], days = arr(mo.days);
+  const setDay = async d => {
+    try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { days: days.includes(d) ? days.filter(x => x !== d) : [...days, d] } })); render(); } catch (e) { flash(e.message); }
+  };
+  return h('div', { class: 'card', id: 'sec-prep' }, h('h2', {}, 'Prochain cours' + (next ? ' : ' + inDays(next.wait) : '')),
+    h('div', { class: 'row', style: 'gap:6px;margin-bottom:14px' }, h('span', { class: 'mute small' }, 'Jours de cours :'), [1, 2, 3, 4, 5, 6, 0].map(d => h('button', { class: 'chipbtn' + (days.includes(d) ? ' on' : ''), 'aria-pressed': String(days.includes(d)), onclick: () => setDay(d) }, DAYS[d]))),
+    busy ? h('div', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, mo.prepStatus.msg)) : st === 'error' ? h('div', { class: 'status err' }, mo.prepStatus.msg) : null,
+    pr ? h('div', { dir: 'auto' }, last && pr.course !== last.id ? h('p', { class: 'mute small' }, 'Un cours s’est ajouté depuis cette préparation.') : null,
+      h('div', { class: 'eyebrow' }, 'Rappel du dernier cours'), h('div', { class: 'summary' }, rich(pr.recap)),
+      pr.weak.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'Tes points fragiles'), h('ul', { class: 'kp' }, pr.weak.map(w => h('li', {}, h('span', {}, h('b', {}, w.point), w.help ? ' : ' + w.help : ''))))) : null,
+      pr.questions.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'Questions à poser'), h('ul', { class: 'kp' }, pr.questions.map(q => h('li', {}, h('span', {}, q))))) : null)
+      : h('p', { class: 'mute' }, 'Claude rappelle le dernier cours, reprend tes erreurs et les passages pas compris, puis te propose des questions à poser.'),
+    h('button', { class: 'btn' + (pr ? '' : ' pri'), disabled: busy || !done.length, onclick: async () => {
+      try { Object.assign(mo, await api('/api/meta/modules/' + mo.id + '/prep', { method: 'POST' })); prevPrep.set(mo.id, mo.prepStatus); renderMain(); } catch (e) { flash(e.message); } } }, icon('spark', 17), pr ? 'Refaire la préparation' : 'Préparer le prochain cours'));
+}
+
 /* ============================== examen du module ============================== */
 let ex = null;                             // examen en cours : { mid, at, i, answers, result }
 const scoreText = s => s.score + ' / ' + s.total;
@@ -1400,7 +1455,7 @@ function viewModule(mo) {
   }
   const rest = list.filter(c => !c.analysis);
   if (rest.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours pas encore analysés'), h('p', { class: 'mute small', style: 'margin:-4px 0 12px' }, 'Ils entreront dans la synthèse une fois analysés.'), h('div', { class: 'prog' }, rest.map(c => h('button', { class: 'prow', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'pn' }, c.number || '·'), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c.title), h('small', {}, isBusy(c) ? 'Analyse en cours…' : fmtDate(c.created))))))));
-  const secs = [['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next], ['sec-exam', 'Examen', done.length], ['sec-terms', 'Glossaire', arr(mo.terms).length]].filter(x => x[2]);
+  const secs = [['sec-prep', 'Prochain cours', !mo.closed], ['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next], ['sec-exam', 'Examen', done.length], ['sec-terms', 'Glossaire', arr(mo.terms).length]].filter(x => x[2]);
   const secnav = secs.length ? h('div', { class: 'secnav' }, secs.map(([id, l]) => h('button', { class: 'chipbtn', onclick: () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, l))) : null;
   const hero = h('div', { class: 'card livehero' + (closedFinal ? ' finalcard' : '') },
     h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (working ? ' busy' : '') }), closedFinal ? 'Point final · bilan du module' : mo.closed ? 'Module clôturé' : 'Synthèse vivante'),
@@ -1408,7 +1463,7 @@ function viewModule(mo) {
     banner, sy ? h('div', { class: 'summary', dir: 'auto' }, rich(closedFinal ? sy.conclusion : sy.overview, modNames)) : null, acts);
   return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, h('div', { class: 'metarow' }, subjSel, mo.closed ? h('span', { class: 'chip ok' }, 'Module clôturé') : null),
     hero, h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
-    secnav, h('div', { style: 'height:8px' }), body, examCard(mo, done), glossaryCard(mo));
+    secnav, h('div', { style: 'height:8px' }), prepCard(mo, done), body, examCard(mo, done), glossaryCard(mo));
 }
 
 /* ============================== graphe : périmètre ============================== */
@@ -1477,6 +1532,7 @@ function viewAtelier(c) {
         h('div', { class: 'chips' }, h('span', { class: 'chip', id: 'modelchip' }), h('span', { class: 'chip ok', id: 'lagchip' }, 'Transcription à jour'), h('span', { class: 'chip', id: 'audchip' }))),
       h('button', { class: 'btn pri', onclick: stopListening, disabled: rec.stopping }, icon('spark'), 'Terminer et analyser')),
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })),
+      rec.stopping ? null : h('div', { class: 'marks' }, h('button', { class: 'btn', onclick: () => addMark('key') }, h('b', {}, '!'), MARKS.key), h('button', { class: 'btn', onclick: () => addMark('doubt') }, h('b', {}, '?'), MARKS.doubt)),
       h('p', { class: 'mute small', style: 'margin:14px 0 0' }, rec.stopping ? 'Je termine la transcription. Si c’est long, tu peux fermer la page dès que « Audio sauvegardé » s’affiche et cliquer sur « Reprendre » plus tard.' : 'Profite du cours : tu peux changer d’onglet, mais garde cette page ouverte. Le son part sur ton serveur toutes les 5 secondes. Le texte apparaît ci-dessous et se sauvegarde tout seul.'));
   } else {
     hero = h('div', { class: 'hero', id: 'hero' }, h('div', { class: 'eyebrow' }, 'Atelier'), h('h2', {}, 'Profite du cours, je m’occupe du reste.'),
@@ -1506,7 +1562,7 @@ function viewAtelier(c) {
       h('div', { class: 'row', style: 'margin-top:14px' },
         h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || busy, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
         h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
-        fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null)));
+        fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null)), busy ? null : marksCard(c));
 }
 let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }
 
@@ -1722,23 +1778,25 @@ function tabMindmap(c) {
 
 /* ============================== révision ============================== */
 function startReview(scope, force) {
-  let q = dueList(scope);
+  let q = scope ? pickCards(dueList(scope), { now: Date.now() }) : todayList();
   if (!q.length && force && scope) { const c = courses.get(scope); q = arr(c.cards).map((card, i) => ({ c, card, i })); }
-  for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
   rv = { queue: q, shown: false, done: 0, total: q.length };
 }
 function viewReview() {
   if (!rv) startReview(null);
+  const doseSel = h('label', { class: 'row small mute' }, 'Fiches par jour ', h('select', { class: 'sel', onchange: e => { try { localStorage.setItem('cs-dose', e.target.value); } catch {} startReview(null); render(); } }, DOSES.map(n => h('option', { value: n, selected: n === dose() }, n))));
+  if (!rv.queue.length && dueList().length) return h('div', { class: 'card empty' }, h('h2', {}, 'Dose du jour terminée'), h('p', {}, dueList().length + ' fiches peuvent attendre demain. Les fiches ratées reviendront en premier.'),
+    h('div', { class: 'row', style: 'justify-content:center' }, h('button', { class: 'btn', onclick: () => { extra = doneToday() - dose() + 10; startReview(null); render(); } }, 'Encore 10 fiches'), doseSel));
   if (!rv.queue.length) return h('div', { class: 'card empty' }, h('h2', {}, rv.total ? 'Bravo, c’est fini !' : 'Rien à réviser pour l’instant'), h('p', {}, rv.total ? rv.total + ' fiches passées en revue. Les fiches ratées reviennent demain, les réussies plus tard.' : 'Les fiches arrivent dès qu’un cours est analysé, puis reviennent selon tes réponses.'));
   const it = rv.queue[0];
   const answer = async ok => {
     const r = rv.queue[0]; rv.shown = false;
     if (ok) { rv.queue.shift(); rv.done++; } else rv.queue.push(rv.queue.shift());
-    try { const res = await api('/api/courses/' + r.c.id + '/cards/' + r.i + '/review', { method: 'POST', body: { ok } }); r.c.cards[r.i] = res.card; } catch (e) { flash(e.message); }
+    try { const res = await api('/api/courses/' + r.c.id + '/cards/' + r.i + '/review', { method: 'POST', body: { ok } }); r.c.cards[r.i] = res.card; meta.activity[ymd(new Date())] = doneToday() + 1; } catch (e) { flash(e.message); }
     renderSide(); renderMain();
   };
   window.__rvKey = e => { if (route.name !== 'review' || !rv?.queue.length) return; if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); rv.shown = true; renderMain(); } else if (rv.shown && e.key === '1') answer(false); else if (rv.shown && e.key === '2') answer(true); };
-  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Révision espacée'), h('h1', { class: 'page' }, rv.done + ' / ' + rv.total))), h('div', { class: 'bar', style: 'margin:0 0 18px' }, h('i', { style: 'width:' + Math.round(rv.done / rv.total * 100) + '%' })),
+  return h('div', {}, h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Révision espacée'), h('h1', { class: 'page' }, rv.done + ' / ' + rv.total)), doseSel), h('div', { class: 'bar', style: 'margin:0 0 18px' }, h('i', { style: 'width:' + Math.round(rv.done / rv.total * 100) + '%' })),
     h('div', { class: 'card bigcard' + (rv.shown ? ' ans' : ''), dir: 'auto', onclick: () => { rv.shown = true; renderMain(); } },
       h('span', { class: 'flabel' }, (rv.shown ? 'Réponse' : 'Question') + ' · ' + (it.c.subject || it.c.title)), h('span', { class: 'ftext' }, rv.shown ? it.card.a : it.card.q)),
     rv.shown ? h('div', { class: 'row', style: 'justify-content:center' }, h('button', { class: 'btn', onclick: () => answer(false) }, 'À revoir ', h('kbd', {}, '1')), h('button', { class: 'btn pri', onclick: () => answer(true) }, 'Je savais ', h('kbd', {}, '2')))
