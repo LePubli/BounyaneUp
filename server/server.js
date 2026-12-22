@@ -286,7 +286,7 @@ function serveStatic(req, res, pathname) {
         res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' }); res.end(d);
       });
     }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ...(file.endsWith('.apk') ? { 'Content-Disposition': 'attachment; filename="cours-studio.apk"' } : {}) });
+    res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache', ...(file.endsWith('.apk') ? { 'Content-Disposition': 'attachment; filename="Rihla.apk"' } : {}) });
     res.end(data);
   });
 }
@@ -630,5 +630,5 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) send(res, /Trop volumineux|JSON/.test(e.message) ? 400 : 500, { error: e.message });
   }
 });
-server.listen(PORT, '0.0.0.0', () => console.log('Cours Studio prêt sur le port ' + PORT));
+server.listen(PORT, '0.0.0.0', () => console.log('Rihla prêt sur le port ' + PORT));
 for (const s of ['SIGTERM', 'SIGINT']) process.on(s, () => server.close(() => process.exit(0)));

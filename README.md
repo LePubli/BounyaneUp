@@ -1,4 +1,6 @@
-# Cours Studio
+# Rihla (رحلة)
+
+Anciennement « Cours Studio ». Seul le nom affiché a changé : le dépôt, le conteneur, le dossier `cours-studio`, les sauvegardes `cours-studio-…`, les variables d'environnement et l'identifiant Android gardent l'ancien nom, pour ne perdre ni données, ni réglages, ni déploiement.
 
 Écoute un cours (Zoom ou replay) → transcription en direct → Claude fait résumé, points clés, fiches, quiz, mindmap et graphe de connaissances.
 
@@ -119,7 +121,7 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 
 **Choix technique** : les pages A4 sont composées dans le navigateur (`public/print.js`, `public/print.css`) au lieu de laisser Chrome découper le texte. Chrome peut supprimer les marges selon le dernier réglage de sa fenêtre et couper une carte en deux. Une bibliothèque PDF aurait ajouté une dépendance et gère mal l'arabe. Seul un bloc plus haut qu'une page entière déborde sur la suivante.
 
-**Nom et logo** : ils sont dans `public/brand.js`, pour le site et les PDF. Le titre de `public/index.html` et l'appli Android (`mobile/`) se changent à part. La police arabe (Noto Naskh Arabic, licence OFL) est dans `public/fonts/`.
+**Nom et logo** : `public/brand.js` pour l'interface et les PDF. À changer avec lui : `public/index.html` (titre), `public/manifest.webmanifest` (site installé sur un téléphone ou un PC), `public/icons/` (les PNG sont des exports des SVG), `mobile/capacitor.config.json`, `mobile/www/index.html` et `mobile/res/` (icône et écran de démarrage Android). L'icône de l'onglet montre le livre seul : à 16 pixels, la calligraphie est illisible. La police arabe (Noto Naskh Arabic, licence OFL) est dans `public/fonts/`.
 
 ## Mon compte
 

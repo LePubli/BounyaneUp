@@ -1,5 +1,5 @@
 /* ===========================================================================
-   Cours Studio — charte « Lumineux » (d'après la maquette MAQUETTES-COURS-STUDIO)
+   Rihla — charte « Lumineux » (d'après la maquette MAQUETTES-COURS-STUDIO)
    Chargé après style.css : redéfinit les variables, puis les composants.
    =========================================================================== */
 @font-face { font-family: Inter; font-style: normal; font-weight: 100 900; font-display: swap; src: url(/fonts/inter-latin.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212; }
@@ -89,8 +89,8 @@ mark.q { background: #ffe27a; color: #3a2f00; border-radius: 3px; padding: 0 1px
 /* ------------------------------ barre latérale ------------------------------ */
 aside#side { background: var(--panel); border-right: 1px solid var(--line); padding: 20px 14px 12px; backdrop-filter: none; }
 .brand { gap: 11px; padding: 0 8px 16px; }
-.logo { width: 36px; height: 36px; border-radius: 11px; background: var(--grad); color: #fff; box-shadow: 0 10px 22px -10px #8064f8; }
-.brand b { font: 800 17px/1.1 var(--sans); letter-spacing: -.01em; } .brand b span { color: var(--acc); }
+.brand img { flex: none; border-radius: 10px; box-shadow: 0 10px 22px -10px #8064f8; }
+.brand b { font: 800 17px/1.1 var(--sans); letter-spacing: -.01em; } .brand b { display: flex; align-items: baseline; gap: 8px; } .brand b span { color: var(--acc); font-size: 18px; }
 .brand small { display: block; font: 600 8.5px/1.4 var(--sans); letter-spacing: .06em; white-space: nowrap; text-transform: uppercase; color: var(--mute); margin-top: 2px; }
 .nav { gap: 2px; }
 .navbtn { position: relative; padding: 9px 12px; border-radius: 10px; font: 600 13px var(--sans); color: var(--soft); background: none; border: 0; }
@@ -109,9 +109,9 @@ aside#side { background: var(--panel); border-right: 1px solid var(--line); padd
 .btn.ghost { background: none; border-color: transparent; color: var(--mute); box-shadow: none; }
 .btn.ghost:hover { background: var(--glass2); color: var(--ink); }
 .btn.wide { width: 100%; }
-.logo, .source .ic, .dzico, .bn.plus, .step.done .n { color: #fff; }
+.source .ic, .dzico, .bn.plus, .step.done .n { color: #fff; }
 .eyebrow { color: var(--acc); letter-spacing: .14em; font-weight: 700; font-size: 11px; }
-h1.page, .title-in, .card h2, .hero h2, .loginbox h1, .bigcard .ftext { font-family: var(--sans); }
+h1.page, .title-in, .card h2, .hero h2, .bigcard .ftext { font-family: var(--sans); }
 h1.page, .title-in { font-weight: 800; letter-spacing: -.02em; }
 .card, .hero, .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow); backdrop-filter: none; }
 .hero::after { display: none; }
@@ -229,8 +229,7 @@ mark.hl { background: color-mix(in srgb, var(--h) 15%, transparent); color: colo
 /* ------------------------------ connexion ------------------------------ */
 #login { background: linear-gradient(135deg, #ff28a8 0%, #7455f5 38%, #19c7d7 72%, #ffd166 100%); }
 .loginbox { background: var(--panel); border: 0; border-radius: 26px; padding: 44px 36px 36px; box-shadow: 0 40px 100px -30px rgba(30, 20, 90, .6); }
-.loginbox .logo { width: 62px; height: 62px; border-radius: 19px; box-shadow: 0 16px 34px -12px #8064f8; }
-.loginbox h1 { font-weight: 800; letter-spacing: -.02em; }
+.loginbox h1 { margin: 0 0 16px; } .loginbox h1 img { display: block; width: 224px; height: auto; margin: 0 auto; border-radius: 20px; box-shadow: 0 16px 34px -12px #8064f8; }
 .loginbox input { background: var(--panel2); border-color: var(--line2); }
 
 /* ------------------------------ téléphone ------------------------------ */

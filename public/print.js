@@ -1,10 +1,10 @@
 /* Livrets et fiches en PDF. Les pages A4 sont composées ici, bloc par bloc, puis imprimées telles quelles : les marges, les en-têtes et les
    numéros de page ne dépendent donc pas des réglages de la fenêtre d'impression, et aucun bloc n'est coupé entre deux pages (styles : print.css).
    Le navigateur propose « Enregistrer au format PDF » dans cette fenêtre. */
-import { NAME, WORDMARK, LOGO } from './brand.js';
+import { NAME, ICON, MARK } from './brand.js';
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null)); return e; };
-const logo = () => { const e = el('span', 'p-logo'); e.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + LOGO + '</svg>'; return e; };
+const logo = src => { const e = el('img', 'p-logo'); e.src = src; e.alt = ''; return e; };
 /* Espaces insécables du français : pas de « ? » ni de guillemet seul en début ou en fin de ligne. */
 function glue(root) {
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n;
@@ -45,9 +45,9 @@ function compose(box, { title, kind, meta, stats, sections, dirOf }) {
   let main;
   const page = first => {
     main = el('div', 'p-main');
-    const cover = first && el('header', 'p-cover', el('div', 'p-brand', logo(), el('b', '', WORDMARK[0], el('span', '', WORDMARK[1])), el('i', '', kind)), named('h1', '', title),
+    const cover = first && el('header', 'p-cover', el('div', 'p-brand', logo(MARK), el('b', '', NAME), el('i', '', kind)), named('h1', '', title),
       el('div', 'p-meta', ...meta.map(x => named('span', '', x))), stats.length ? el('div', 'p-stats', ...stats.map(([n, l]) => el('span', '', el('b', '', String(n)), l))) : null);
-    box.append(el('div', 'p-page', cover || el('header', 'p-head', logo(), named('b', '', title), el('span', '', kind)), main, el('footer', 'p-foot', el('span', '', NAME + ' · ' + new Date().toLocaleDateString('fr-FR')), el('b'))));
+    box.append(el('div', 'p-page', cover || el('header', 'p-head', logo(ICON), named('b', '', title), el('span', '', kind)), main, el('footer', 'p-foot', el('span', '', NAME + ' · ' + new Date().toLocaleDateString('fr-FR')), el('b'))));
   };
   const fits = () => main.scrollHeight <= main.clientHeight;
   page(true);
@@ -92,6 +92,7 @@ export async function printDoc(doc) {
     box.className = 'p-tight'; compose(box, doc);
     if (box.children.length === count) { box.className = ''; compose(box, doc); }   // rien de gagné : on garde la version aérée
   }
+  await Promise.all([...box.querySelectorAll('img')].map(x => x.decode().catch(() => {})));
   const old = document.title; document.title = (doc.title + ' - ' + doc.kind).replace(/[\\/:*?"<>|]+/g, ' '); // nom proposé pour le fichier PDF
   addEventListener('afterprint', () => { document.title = old; box.remove(); }, { once: true });
   print();
