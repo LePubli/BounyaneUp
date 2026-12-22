@@ -289,16 +289,21 @@ function cleanText(t) {
   if (!t || t.length < 2 || HALLU.test(t.replace(/[!?.]+$/, '').trim())) return '';
   return t;
 }
-async function startListening(kind) {
-  const c = cur(); if (!c || rec.active) return;
+// À appeler directement au clic : le navigateur refuse le partage d'écran si le clic est trop ancien. Renvoie null en cas d'échec.
+async function openStream(kind) {
   let stream;
   try {
     stream = kind === 'tab'
       ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false }, systemAudio: 'include', selfBrowserSurface: 'exclude' })
       : await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: true, autoGainControl: true } });
-  } catch (e) { flash(e.name === 'NotAllowedError' ? 'Partage annulé ou refusé.' : 'Impossible de démarrer : ' + e.message); return; }
+  } catch (e) { flash(e.name === 'NotAllowedError' ? 'Partage annulé ou refusé.' : 'Impossible de démarrer : ' + e.message); return null; }
+  if (!stream.getAudioTracks().length) { stream.getTracks().forEach(t => t.stop()); flash('Aucun son partagé. Recommence en cochant « Partager l’audio de l’onglet » (ou du système).'); return null; }
+  return stream;
+}
+async function startListening(kind, stream) {
+  const c = cur(); if (!c || rec.active) { stream?.getTracks().forEach(t => t.stop()); return; }
+  stream = stream || await openStream(kind); if (!stream) return;
   const at = stream.getAudioTracks()[0];
-  if (!at) { stream.getTracks().forEach(t => t.stop()); flash('Aucun son partagé. Recommence en cochant « Partager l’audio de l’onglet » (ou du système).'); return; }
   try {
     // la capture démarre même si le son ne peut pas être sauvegardé : l'interface le signale
     let audio = null, audioErr = '';
@@ -523,8 +528,11 @@ function newCourse(source, moduleId) {
     const it = await api('/api/meta/' + kind, { method: 'POST', body: { name, ...extra } }); meta[kind].push(it); return it;
   };
   let busy = false;
-  const start = async (src, then) => {
+  const start = async (src, { kind, then } = {}) => {
     if (busy) return; busy = true;
+    // le son est demandé avant de créer le cours : un partage annulé ne laisse pas de cours vide
+    const stream = kind ? await openStream(kind) : null;
+    if (kind && !stream) { busy = false; return; }
     try {
       const body = { moduleId: modSel.value, number: num.value, period: last?.period || '' };
       if (modSel.value === '__new') {
@@ -534,8 +542,8 @@ function newCourse(source, moduleId) {
       const mo = moduleOf(body.moduleId); if (mo?.subjectId) body.subjectId = mo.subjectId;
       body.teacherId = teachSel.value === '__new' ? (await add('teachers', newTeach.value.trim(), null)).id : teachSel.value;
       if (date.value && date.value !== ymd(new Date())) body.date = date.value;
-      await createCourse(src, body); renderSide(); if (then) await then();
-    } catch (e) { flash(e.message); }
+      await createCourse(src, body); renderSide(); if (kind) await startListening(kind, stream); else if (then) await then();
+    } catch (e) { stream?.getTracks().forEach(t => t.stop()); flash(e.message); }
     busy = false;
   };
   const step1 = h('form', { class: 'guide', onsubmit: e => {
@@ -545,11 +553,11 @@ function newCourse(source, moduleId) {
     if (source === 'notes') start('notes'); else show(2);
   } }, field('Module', modSel), newBox, h('div', { class: 'grow2' }, field('Professeur', teachSel), fNewTeach, field('Date du cours', date), field('Numéro du cours', num)),
     h('button', { class: 'btn pri wide' }, 'Continuer', icon('chev', 16)));
-  const file = h('input', { type: 'file', accept: MEDIA, hidden: true, onchange: e => { const f = e.target.files[0]; if (f) start('audio', () => importAudio(f)); } });
+  const file = h('input', { type: 'file', accept: MEDIA, hidden: true, onchange: e => { const f = e.target.files[0]; if (f) start('audio', { then: () => importAudio(f) }); } });
   const src = (ic, title, sub, fn) => h('button', { class: 'mvopt', style: '--sc:var(--acc)', onclick: fn }, icon(ic, 20), h('span', { class: 'mvt' }, h('b', {}, title), h('small', {}, sub)), icon('chev', 16));
   const step2 = h('div', { class: 'guide' }, file,
-    canTab ? src('monitor', 'Zoom, onglet ou ordinateur', 'Capte le son que tu entends', () => start('audio', () => startListening('tab'))) : null,
-    src('mic', 'Micro', 'Cours en salle ou dictée', () => start('audio', () => startListening('mic'))),
+    canTab ? src('monitor', 'Zoom, onglet ou ordinateur', 'Capte le son que tu entends', () => start('audio', { kind: 'tab' })) : null,
+    src('mic', 'Micro', 'Cours en salle ou dictée', () => start('audio', { kind: 'mic' })),
     src('upload', 'Fichier audio ou vidéo', 'Un cours déjà enregistré', () => file.click()),
     src('book', 'Notes seulement', 'PDF, photos ou texte collé', () => start('notes')),
     h('button', { class: 'btn ghost', onclick: () => show(1) }, 'Retour'));
