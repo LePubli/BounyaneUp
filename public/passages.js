@@ -49,5 +49,11 @@ export function locate(list, { t = null, quote = '' }) {
   return at;
 }
 
+/** Texte dit autour d'un instant : le passage en cours, et le précédent s'il vient juste de finir. */
+export function around(list, t) {
+  const i = locate(list, { t }); if (i < 0) return '';
+  return (i && t - list[i].t < 10 ? list[i - 1].text + ' ' : '') + list[i].text;
+}
+
 /** Texte sans les repères. */
 export const plain = text => String(text || '').replace(new RegExp(MARK.source, 'gm'), '');

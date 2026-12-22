@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, explore, makeExam, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
+const { analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
 const createAccount = require('./account');
 const createAudio = require('./audio');
 const glossary = require('./glossary');
@@ -113,7 +113,7 @@ function enqueue(id, only = false) {
   pump();
 }
 // Travaux d'un module : la clé dans la file est « type:module », l'avancement est gardé dans le champ indiqué.
-const JOBS = { mod: { field: 'status', run: runModule }, exam: { field: 'examStatus', run: runExam } };
+const JOBS = { mod: { field: 'status', run: runModule }, exam: { field: 'examStatus', run: runExam }, prep: { field: 'prepStatus', run: runPrep } };
 function enqueueModule(mid, job = 'mod') {
   const mo = moduleOf(mid); if (!mo) return;
   const key = job + ':' + mid;
@@ -163,6 +163,25 @@ async function runExam(mid) {
   }
   running = false; pump();
 }
+async function runPrep(mid) {
+  const mo = moduleOf(mid); if (!mo) return pump();
+  running = 'prep:' + mid;
+  const set = (stage, msg) => { mo.prepStatus = { stage, msg }; saveMeta(); };
+  try {
+    const list = moduleCourses(mo).filter(c => c.analysis), last = list[list.length - 1];
+    if (!last) throw new ClaudeError('Il faut au moins un cours analysé dans ce module.');
+    set('analyzing', 'Claude prépare ton prochain cours…');
+    const missed = list.flatMap(c => (c.cards || []).filter(k => k.miss)).sort((a, b) => (a.box || 0) - (b.box || 0) || b.miss - a.miss).slice(0, 12).map(k => `- ${k.q} (réponse : ${k.a})`);
+    const exam = (mo.scores || []).slice(-1).flatMap(s => s.wrong).slice(0, 8).map(w => '- ' + w.q);
+    const doubts = (await Promise.all(list.slice(-2).map(c => markedPassages(c, 'doubt')))).flat();
+    mo.prep = { ...await prepare(mo, last, [...missed, ...exam], doubts), at: Date.now(), course: last.id };
+    set('done', '');
+  } catch (e) {
+    console.error('Préparation échouée :', e.message);
+    set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant la préparation : ' + e.message);
+  }
+  running = false; pump();
+}
 async function pump() {
   if (running) return;
   const id = queue.shift(); if (!id) return;
@@ -192,7 +211,9 @@ async function pump() {
     if (c.only) { set('done', 'Chapitres prêts'); running = false; return pump(); }
     const r = await analyze({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, [...new Set(names)], m => set('analyzing', m), notes);
     r.analysis.notesUsed = notes.map(n => n.id);
-    c.analysis = r.analysis; c.cards = r.cards;
+    // une fiche dont la question n'a pas changé garde sa progression
+    const known = new Map((c.cards || []).map(k => [k.q, k]));
+    c.analysis = r.analysis; c.cards = r.cards.map(k => { const o = known.get(k.q); return o ? { ...k, box: o.box, due: o.due, miss: o.miss } : k; });
     if (c.autoTitle && r.title) c.title = r.title;
     set('done', 'Analyse terminée');
     if (c.moduleId) touchModule(c.moduleId);
@@ -355,7 +376,7 @@ async function api(req, res, url) {
 
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || ''));
   if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
-  const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score))?)?$/);
+  const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score|prep))?)?$/);
   if (mdm) {
     const id = mdm[1], act = mdm[2];
     const sameName = (name, sid, except) => meta.modules.some(x => x !== except && (x.subjectId || '') === (sid || '') && x.name.toLowerCase() === name.toLowerCase());
@@ -374,6 +395,7 @@ async function api(req, res, url) {
         const name = typeof b.name === 'string' && b.name.trim() ? b.name.trim().slice(0, 80) : mo.name;
         const sid = 'subjectId' in b ? (meta.subjects.some(x => x.id === b.subjectId) ? b.subjectId : '') : mo.subjectId;
         if (sameName(name, sid, mo)) return send(res, 409, { error: 'Ce module existe déjà dans cette matière.' });
+        if (Array.isArray(b.days)) mo.days = [...new Set(b.days)].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort();
         const moved = sid !== mo.subjectId;
         mo.name = name; mo.subjectId = sid;
         if (moved) { const s = meta.subjects.find(x => x.id === sid); for (const c of moduleCourses(mo)) { c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; persist(c); } }
@@ -393,6 +415,7 @@ async function api(req, res, url) {
       saveMeta(); return send(res, 200, mo);
     }
     if (!list.some(c => c.analysis)) return send(res, 400, { error: 'Il faut au moins un cours analysé dans ce module.' });
+    if (act === 'prep') { enqueueModule(mo.id, 'prep'); return send(res, 202, mo); }
     if (act === 'exam') { enqueueModule(mo.id, 'exam'); return send(res, 202, mo); }
     if (act === 'score') {
       const b = await readBody(req, 8192), qs = (mo.exam && mo.exam.questions) || [];
@@ -500,6 +523,17 @@ async function api(req, res, url) {
     return send(res, 405, { error: 'Méthode non permise' });
   }
   if (await audio.handle(req, res, url, p)) return;
+  const mk = p.match(/^\/api\/courses\/([a-f0-9]{12})\/marks(?:\/([a-f0-9]{10}))?$/);
+  if (mk) { // moments marqués pendant le cours : l'identifiant vient du navigateur, un envoi répété ne crée pas de doublon
+    const c = courses.get(mk[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
+    c.marks = c.marks || [];
+    if (m === 'DELETE' && mk[2]) { c.marks = c.marks.filter(k => k.id !== mk[2]); persist(c); return send(res, 200, { ok: true }); }
+    if (m !== 'POST' || mk[2]) return send(res, 405, { error: 'Méthode non permise' });
+    const b = await readBody(req, 1024);
+    if (!/^[a-f0-9]{10}$/.test(b.id) || !['key', 'doubt'].includes(b.kind) || !Number.isFinite(b.t) || b.t < 0) return send(res, 400, { error: 'Marqueur invalide.' });
+    if (!c.marks.some(k => k.id === b.id) && c.marks.length < 300) { c.marks.push({ id: b.id, t: Math.round(b.t), kind: b.kind }); c.marks.sort((x, y) => x.t - y.t); persist(c); }
+    return send(res, 201, { ok: true });
+  }
   const mm = p.match(/^\/api\/courses\/([a-f0-9]{12})(?:\/(analyze|chapters|quiz|cards\/(\d+)\/review))?$/);
   if (!mm) return send(res, 404, { error: 'Introuvable' });
   const c = courses.get(mm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
@@ -534,7 +568,7 @@ async function api(req, res, url) {
     const b = await readBody(req, 1024);
     { const d = new Date(), k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); meta.activity[k] = (meta.activity[k] || 0) + 1; const keys = Object.keys(meta.activity).sort(); while (keys.length > 120) delete meta.activity[keys.shift()]; saveMeta(); }
     if (b.ok) { card.box = Math.min(5, (card.box || 0) + 1); card.due = Date.now() + STEP[card.box] * 864e5; }
-    else { card.box = 0; card.due = Date.now() + 864e5; }
+    else { card.box = 0; card.miss = (card.miss || 0) + 1; card.due = Date.now() + 864e5; }
     persist(c); return send(res, 200, { ok: true, card });
   }
   return send(res, 405, { error: 'Méthode non permise' });
