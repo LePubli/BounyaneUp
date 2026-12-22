@@ -42,6 +42,29 @@ test('question : extraits du son et des notes, sources qui rouvrent le passage',
   assert.equal((await askIt({ q: 'zuhd', moduleId: vide.id })).status, 'error', 'module sans cours');
 });
 
+test('correction partout : textes, fiches, renvois et cours suivants', async () => {
+  const c = (await req('/api/courses/' + course.id)).body, url = '/api/courses/' + c.id;
+  assert.deepEqual((await req('/api/fixes?from=ZOUDE')).body, [{ id: c.id, title: 'Avec son', count: 1 }]);
+  assert.equal((await req('/api/fixes', 'POST', { from: 'z', to: 'zuhd' })).status, 400);
+  assert.equal((await req('/api/fixes', 'POST', { from: 'zuhd', to: 'zuhd' })).status, 400);
+  const r = (await req('/api/fixes', 'POST', { from: 'zoude', to: 'zuhd' })).body;
+  assert.equal(r.changed, 1); assert.equal(r.fixes.length, 1);
+  assert.match((await req(url)).body.transcript, /\[1:10\] Le zuhd, le détachement/);
+  const spot = (await req('/api/asks')).body.flatMap(a => a.sources || []).find(s => s.course === c.id && s.spot?.t === 70).spot;
+  assert.equal(spot.quote, 'Le zuhd, le détachement, concerne le coeur.', 'le renvoi suit la correction');
+  assert.deepEqual((await req('/api/meta')).body.modules[0].terms[0].heard, ['zoude'], 'le glossaire garde la forme entendue');
+
+  const next = (await req('/api/courses', 'POST', { source: 'notes', title: 'Suivant' })).body, nu = '/api/courses/' + next.id;
+  await req(nu + '/notes/text', 'POST', { text: 'Zoude et phase claire : plusieurs phrases de notes pour lancer une analyse complète du cours suivant.' });
+  await req('/api/fixes', 'POST', { from: 'phase claire', to: 'phase lumineuse' });
+  await req(nu + '/analyze', 'POST');
+  const done = await until(async () => (await req(nu)).body, x => x.status.stage === 'done');
+  assert.match(done.notes[0].text, /^Zuhd et phase lumineuse/); assert.match(done.analysis.summary, /phase lumineuse/); assert.ok(done.cards.some(k => /phase lumineuse/.test(k.q)));
+  const all = (await req('/api/fixes', 'POST', { from: 'zuhd', to: 'zouhd' })).body.fixes;
+  assert.deepEqual(all.map(x => [x.from, x.to]), [['zoude', 'zouhd'], ['phase claire', 'phase lumineuse'], ['zuhd', 'zouhd']], 'les corrections ne se contredisent pas');
+  assert.equal((await req('/api/fixes/' + all[0].id, 'DELETE')).body.length, 2);
+});
+
 test('question vide, simultanée, supprimée', async () => {
   assert.equal((await req('/api/asks', 'POST', { q: ' ' })).status, 400);
   const first = (await req('/api/asks', 'POST', { q: 'contentement' })).body;

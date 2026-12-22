@@ -43,6 +43,12 @@ La transcription est réglée sur le français : les termes arabes y sont souven
 
 Le glossaire et les chapitres ajoutent une seule demande à Claude par analyse. Un cours sans module n'a pas de glossaire. Code : `server/glossary.js`, `public/terms.js`.
 
+## Corriger un mot partout
+
+Dans l'atelier d'un cours, sélectionne un mot mal transcrit puis « Corriger un mot partout ». La correction s'applique aux transcriptions, notes importées, résumés, fiches, examens et synthèses de tous les cours, puis à chaque nouveau passage transcrit. L'aperçu dit combien de fois le mot apparaît : vérifie qu'il n'est jamais juste ailleurs. La liste se gère dans « Organiser », et retirer une ligne ne remet pas l'ancien texte.
+
+**Différence avec le glossaire** : le glossaire propose des corrections, cours par cours et dans un module ; ici, la correction est immédiate et générale.
+
 ## Chapitres et examen
 
 - **Chapitres** : l'analyse découpe chaque cours. Dans « Résumé », un clic lance le son au bon moment. Sans audio, il ouvre le passage de la transcription ou de la note importée. Pour un cours analysé avant cette version, clique sur « Créer les chapitres » : le résumé et les fiches ne changent pas.
@@ -79,6 +85,10 @@ Pose une question en français dans « Demander », sur tous tes cours ou sur un
 
 **Sauvegarde complète** : dans « Mon compte », télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe et le jeton Claude n'y sont jamais.
 
+**Copie automatique sur ton PC** : dans « Mon compte », choisis un dossier une seule fois (Chrome ou Edge). Chaque jour où tu ouvres l'appli sur ce PC, la sauvegarde y est copiée (7 gardées), avec les enregistrements terminés qui manquent. Si le navigateur redemande l'accès au dossier, choisis « Autoriser à chaque visite » ; sinon, l'accueil affiche un bouton « Copier ». Supprimer un enregistrement dans l'appli ne le supprime pas du PC.
+
+**Choix technique** : le navigateur écrit dans le dossier (`public/pcbackup.js`), plutôt qu'un script Windows planifié. Rien à installer et aucun mot de passe sur le PC, mais il n'y a pas de copie les jours où l'appli n'est pas ouverte.
+
 **Restaurer** : l'archive remplace les fichiers du même nom et laisse les autres. Dans un terminal sur le serveur, avec le nom de ton conteneur à la place de `cours-studio` :
 
 ```bash
@@ -88,6 +98,8 @@ docker restart cours-studio
 ```
 
 Pour une copie automatique, seule la deuxième commande change : `tar -xzf /data/backups/cours-studio-2026-12-22.tar.gz -C /data`, sans la première.
+
+Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur dossier `audio` dans `/data/audio` (`docker cp audio/. cours-studio:/data/audio/`). L'écoute remarche ; une transcription interrompue ne peut plus reprendre là où elle s'était arrêtée.
 
 **PDF** : « Livret du cours », « Fiches en PDF » et « Livret du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF ». L'impression ne marche pas dans l'appli Android : utilise le navigateur.
 

@@ -463,3 +463,4 @@ body.resizing { cursor: col-resize; user-select: none; }
   #print th, #print td { border: 1px solid #bbb; padding: 2mm 3mm; text-align: start; vertical-align: top; } #print th { font-size: 9pt; color: #555; } #print .par { font-size: 15pt; }
 }
 @media (max-width: 640px) { .askitem .chap { grid-template-columns: auto 1fr; } .askitem .chap .chip { grid-column: 2; justify-self: start; } }
+.pcbox { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; } .pcbox h3 { margin: 0 0 6px; font-size: 15px; }

@@ -104,5 +104,11 @@ ${parts.map((p, i) => `[${i + 1}] ${p.course.title} (${p.label}) : ${p.text}`).j
     list = [...list, item].slice(-KEEP); save(); answer(item);
     return [202, item];
   }
-  return { handle };
+  /** Un cours a été corrigé : les renvois vers ses passages suivent. */
+  function moveSpots(courseId, move) {
+    let changed = false;
+    for (const a of list) for (const s of a.sources || []) if (s.course === courseId && s.spot) { const next = move(s.spot); if (next !== s.spot) { s.spot = next; changed = true; } }
+    if (changed) save();
+  }
+  return { handle, moveSpots };
 };

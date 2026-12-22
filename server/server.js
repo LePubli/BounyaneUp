@@ -10,6 +10,8 @@ const createAudio = require('./audio');
 const glossary = require('./glossary');
 const createAsk = require('./ask');
 const createBackup = require('./backup');
+const createFixes = require('./fixes');
+const { fixCourse, fixModule } = createFixes;
 
 const PORT = +process.env.PORT || 8000;
 const DATA = process.env.DATA_DIR || '/data';
@@ -39,8 +41,8 @@ function persist(c) {
 const META_FILE = path.join(DATA, 'meta.json');
 const PALETTE = ['#7164ef', '#ff668c', '#22bfae', '#f4b740', '#36a6e8', '#ef7956', '#af67df', '#43a9ee', '#7fb83a', '#e0558f'];
 const OLD_PALETTE = ['#3ee0b4', '#56b6ff', '#ffb454', '#ff7a93', '#b69bff', '#9be564', '#ff9f6b', '#5fd0e8', '#e58bff', '#f2d15a'];
-let meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };
-try { const m = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); meta = { subjects: m.subjects || [], teachers: m.teachers || [], students: m.students || [], modules: m.modules || [], activity: m.activity || {} }; } catch {}
+let meta = { subjects: [], teachers: [], students: [], modules: [], activity: {}, fixes: [] };
+try { const m = JSON.parse(fs.readFileSync(META_FILE, 'utf8')); meta = { subjects: m.subjects || [], teachers: m.teachers || [], students: m.students || [], modules: m.modules || [], activity: m.activity || {}, fixes: m.fixes || [] }; } catch {}
 // anciennes couleurs néon -> palette claire (même rang)
 for (const sj of meta.subjects) { const i = OLD_PALETTE.indexOf((sj.color || '').toLowerCase()); if (i >= 0) sj.color = PALETTE[i]; }
 const newId = () => crypto.randomBytes(5).toString('hex');
@@ -137,6 +139,7 @@ async function runModule(mid) {
       const s = await summarizeModule(mo, (meta.subjects.find(x => x.id === mo.subjectId) || {}).name || '', list, final);
       if (s.progression.length === list.length) s.progression.forEach((p, i) => { p.id = list[i].id; });
       mo.synth = { ...s, final, at: Date.now(), count: list.length, courses: list.map(c => ({ id: c.id, title: c.title, number: c.number || null })) };
+      await fixModule(mo, meta.fixes);
       mo.stale = (mo.rev || 0) !== rev0;
       set('done', final ? 'Module clôturé' : 'Synthèse à jour');
     }
@@ -157,6 +160,7 @@ async function runExam(mid) {
     set('analyzing', 'Claude prépare les questions…');
     const old = (mo.asked || []).slice(-60);
     mo.exam = { at: Date.now(), questions: await makeExam(mo, list, old) };
+    await fixModule(mo, meta.fixes);
     mo.asked = [...old, ...mo.exam.questions.map(q => q.q)].slice(-60);
     set('done', '');
   } catch (e) {
@@ -177,6 +181,7 @@ async function runPrep(mid) {
     const exam = (mo.scores || []).slice(-1).flatMap(s => s.wrong).slice(0, 8).map(w => '- ' + w.q);
     const doubts = (await Promise.all(list.slice(-2).map(c => markedPassages(c, 'doubt')))).flat();
     mo.prep = { ...await prepare(mo, last, [...missed, ...exam], doubts), at: Date.now(), course: last.id };
+    await fixModule(mo, meta.fixes);
     set('done', '');
   } catch (e) {
     console.error('Préparation échouée :', e.message);
@@ -194,7 +199,6 @@ async function pump() {
   try {
     set('analyzing', 'Préparation…');
     const names = []; courses.forEach(o => { if (o.id !== id && o.analysis) o.analysis.concepts.forEach(k => names.push(k.name)); });
-    const notes = [];
     for (const n of (c.notes || [])) {
       if (!n.text) {
         set('analyzing', 'Lecture des notes de ' + authorOf(n) + ' (' + n.name + ')…');
@@ -202,17 +206,20 @@ async function pump() {
         catch (e) { if (e instanceof ClaudeError && /connecté|Limite/.test(e.message)) throw e; n.error = (e.message || 'Lecture impossible').slice(0, 200); }
         persist(c);
       }
-      if (n.text) notes.push({ id: n.id, author: authorOf(n), name: n.name, text: n.text });
     }
+    await fixCourse(c, meta.fixes);
+    const notes = (c.notes || []).filter(n => n.text).map(n => ({ id: n.id, author: authorOf(n), name: n.name, text: n.text }));
     set('analyzing', 'Chapitres et termes arabes…');
     try {
       const found = await explore({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, notes), mo = moduleOf(c.moduleId);
       if (found.chapters.length) c.chapters = found.chapters;
       if (mo) { glossary.merge(mo, found.terms, c.id, newId); saveMeta(); }
     } catch (e) { if (c.only || !(e instanceof ClaudeError) || /connecté|Limite/.test(e.message)) throw e; console.error('Chapitres et glossaire non mis à jour :', e.message); }
+    await fixCourse(c, meta.fixes);
     if (c.only) { set('done', 'Chapitres prêts'); running = false; return pump(); }
     const r = await analyze({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, [...new Set(names)], m => set('analyzing', m), notes);
     r.analysis.notesUsed = notes.map(n => n.id);
+    await fixCourse(r, meta.fixes); // { title, analysis, cards }
     // une fiche dont la question n'a pas changé garde sa progression
     const known = new Map((c.cards || []).map(k => [k.q, k]));
     c.analysis = r.analysis; c.cards = r.cards.map(k => { const o = known.get(k.q); return o ? { ...k, box: o.box, due: o.due, miss: o.miss } : k; });
@@ -334,6 +341,7 @@ function search(q) {
 
 const ask = createAsk({ dataDir: DATA, courses, getMeta: () => meta, fold, newId });
 const backup = createBackup({ dataDir: DATA });
+const fixes = createFixes({ courses, getMeta: () => meta, persist, saveMeta, newId, ask });
 
 /* ------------------------------ API ------------------------------ */
 const STEP = [1, 2, 4, 8, 16, 32];
@@ -381,6 +389,8 @@ async function api(req, res, url) {
 
   const am = p.match(/^\/api\/asks(?:\/([a-f0-9]{10}))?$/);
   if (am) return send(res, ...ask.handle(m, am[1], m === 'POST' ? await readBody(req, 4096) : {}));
+  const fm = p.match(/^\/api\/fixes(?:\/([a-f0-9]{10}))?$/);
+  if (fm) return send(res, ...await fixes.handle(m, fm[1], url.searchParams, m === 'POST' ? await readBody(req, 4096) : {}));
   const bm = p.match(/^\/api\/backups(?:\/([a-z0-9.-]+))?$/);
   if (bm && m === 'GET') return backup.handle(res, bm[1], url.searchParams.get('audio') === '1', send);
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || ''));
