@@ -4,7 +4,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, extractTerms, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
+const { analyze, explore, makeExam, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
 const createAccount = require('./account');
 const createAudio = require('./audio');
 const glossary = require('./glossary');
@@ -104,17 +104,21 @@ const authorOf = n => (meta.students.find(x => x.id === n.studentId) || {}).name
 /* ------------------------------ file d'analyse ------------------------------ */
 const queue = [];
 let running = false;
-function enqueue(id) {
+// « only » : ne refait que les chapitres et le glossaire, sans toucher au résumé ni aux fiches.
+function enqueue(id, only = false) {
   const c = courses.get(id); if (!c) return;
+  c.only = only;
   if (!queue.includes(id) && !(running === id)) queue.push(id);
   c.status = { stage: 'queued', msg: "En attente d'analyse…" }; persist(c);
   pump();
 }
-function enqueueModule(mid) {
+// Travaux d'un module : la clé dans la file est « type:module », l'avancement est gardé dans le champ indiqué.
+const JOBS = { mod: { field: 'status', run: runModule }, exam: { field: 'examStatus', run: runExam } };
+function enqueueModule(mid, job = 'mod') {
   const mo = moduleOf(mid); if (!mo) return;
-  const key = 'mod:' + mid;
+  const key = job + ':' + mid;
   if (!queue.includes(key) && running !== key) queue.push(key);
-  mo.status = { stage: 'queued', msg: 'En attente…' }; saveMeta();
+  mo[JOBS[job].field] = { stage: 'queued', msg: 'En attente…' }; saveMeta();
   pump();
 }
 async function runModule(mid) {
@@ -141,10 +145,28 @@ async function runModule(mid) {
   running = false;
   if (mo.stale && !mo.closed && mo.status.stage === 'done') enqueueModule(mid); else pump();
 }
+async function runExam(mid) {
+  const mo = moduleOf(mid); if (!mo) return pump();
+  running = 'exam:' + mid;
+  const set = (stage, msg) => { mo.examStatus = { stage, msg }; saveMeta(); };
+  try {
+    const list = moduleCourses(mo).filter(c => c.analysis);
+    if (!list.length) throw new ClaudeError('Il faut au moins un cours analysé dans ce module.');
+    set('analyzing', 'Claude prépare les questions…');
+    const old = (mo.asked || []).slice(-60);
+    mo.exam = { at: Date.now(), questions: await makeExam(mo, list, old) };
+    mo.asked = [...old, ...mo.exam.questions.map(q => q.q)].slice(-60);
+    set('done', '');
+  } catch (e) {
+    console.error('Examen échoué :', e.message);
+    set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant la préparation : ' + e.message);
+  }
+  running = false; pump();
+}
 async function pump() {
   if (running) return;
   const id = queue.shift(); if (!id) return;
-  if (id.startsWith('mod:')) return runModule(id.slice(4));
+  const [job, mid] = id.split(':'); if (mid) return JOBS[job].run(mid);
   const c = courses.get(id); if (!c) return pump();
   running = id;
   const set = (stage, msg) => { c.status = { stage, msg }; persist(c); };
@@ -161,13 +183,13 @@ async function pump() {
       }
       if (n.text) notes.push({ id: n.id, author: authorOf(n), name: n.name, text: n.text });
     }
-    if (moduleOf(c.moduleId)) {
-      set('analyzing', 'Repérage des termes arabes…');
-      try {
-        const found = await extractTerms({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, notes), mo = moduleOf(c.moduleId);
-        if (mo) { glossary.merge(mo, found, c.id, newId); saveMeta(); }
-      } catch (e) { if (!(e instanceof ClaudeError) || /connecté|Limite/.test(e.message)) throw e; console.error('Glossaire non mis à jour :', e.message); }
-    }
+    set('analyzing', 'Chapitres et termes arabes…');
+    try {
+      const found = await explore({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, notes), mo = moduleOf(c.moduleId);
+      if (found.chapters.length) c.chapters = found.chapters;
+      if (mo) { glossary.merge(mo, found.terms, c.id, newId); saveMeta(); }
+    } catch (e) { if (c.only || !(e instanceof ClaudeError) || /connecté|Limite/.test(e.message)) throw e; console.error('Chapitres et glossaire non mis à jour :', e.message); }
+    if (c.only) { set('done', 'Chapitres prêts'); running = false; return pump(); }
     const r = await analyze({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, [...new Set(names)], m => set('analyzing', m), notes);
     r.analysis.notesUsed = notes.map(n => n.id);
     c.analysis = r.analysis; c.cards = r.cards;
@@ -180,8 +202,8 @@ async function pump() {
   }
   running = false; pump();
 }
-for (const c of courses.values()) if (c.status && ['queued', 'analyzing'].includes(c.status.stage)) enqueue(c.id);
-for (const mo of meta.modules) if (mo.status && ['queued', 'analyzing'].includes(mo.status.stage)) enqueueModule(mo.id);
+for (const c of courses.values()) if (c.status && ['queued', 'analyzing'].includes(c.status.stage)) enqueue(c.id, c.only);
+for (const mo of meta.modules) for (const job in JOBS) if (['queued', 'analyzing'].includes((mo[JOBS[job].field] || {}).stage)) enqueueModule(mo.id, job);
 
 /* ------------------------------ authentification ------------------------------ */
 const sign = v => crypto.createHmac('sha256', account.secret()).update(v).digest('hex');
@@ -260,6 +282,7 @@ function search(q) {
     if (a) {
       hit(a.summary, 6, base('summary', 'resume'));
       (a.keyPoints || []).forEach(k => hit(k, 6, base('keypoint', 'resume')));
+      (c.chapters || []).forEach(k => hit(k.title + ' — ' + k.gist, 6, base('chapter', 'resume')));
       (a.concepts || []).forEach(k => { hit(k.name, 9, { ...base('concept', 'resume'), concept: k.name, show: k.def || '' }); hit(k.def, 5, { ...base('concept', 'resume'), concept: k.name }); });
     }
     (c.cards || []).forEach(k => hit(k.q + ' — ' + k.a, 4, base('card', 'fiches')));
@@ -332,7 +355,7 @@ async function api(req, res, url) {
 
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || ''));
   if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
-  const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen))?)?$/);
+  const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score))?)?$/);
   if (mdm) {
     const id = mdm[1], act = mdm[2];
     const sameName = (name, sid, except) => meta.modules.some(x => x !== except && (x.subjectId || '') === (sid || '') && x.name.toLowerCase() === name.toLowerCase());
@@ -358,7 +381,7 @@ async function api(req, res, url) {
       }
       if (m === 'DELETE') {
         for (const c of moduleCourses(mo)) { c.moduleId = ''; persist(c); }
-        meta.modules = meta.modules.filter(x => x !== mo); queue.splice(0, queue.length, ...queue.filter(k => k !== 'mod:' + mo.id)); saveMeta(); return send(res, 200, { ok: true });
+        meta.modules = meta.modules.filter(x => x !== mo); queue.splice(0, queue.length, ...queue.filter(k => !k.endsWith(':' + mo.id))); saveMeta(); return send(res, 200, { ok: true });
       }
       return send(res, 405, { error: 'Méthode non permise' });
     }
@@ -370,6 +393,14 @@ async function api(req, res, url) {
       saveMeta(); return send(res, 200, mo);
     }
     if (!list.some(c => c.analysis)) return send(res, 400, { error: 'Il faut au moins un cours analysé dans ce module.' });
+    if (act === 'exam') { enqueueModule(mo.id, 'exam'); return send(res, 202, mo); }
+    if (act === 'score') {
+      const b = await readBody(req, 8192), qs = (mo.exam && mo.exam.questions) || [];
+      if (b.at !== (mo.exam && mo.exam.at) || !Array.isArray(b.answers) || b.answers.length !== qs.length) return send(res, 409, { error: 'Cet examen a été remplacé par un autre : recommence.' });
+      const wrong = qs.filter((q, i) => q.answer !== b.answers[i]);
+      const entry = { at: Date.now(), score: qs.length - wrong.length, total: qs.length, wrong: wrong.map(q => ({ q: q.q, course: q.course })) };
+      mo.scores = [...(mo.scores || []), entry].slice(-50); saveMeta(); return send(res, 201, entry);
+    }
     if (act === 'close') {
       if (list.some(c => ['queued', 'analyzing'].includes(c.status && c.status.stage))) return send(res, 400, { error: 'Attends la fin de l’analyse des cours du module avant de le clôturer.' });
       mo.closed = true; mo.closedAt = Date.now(); saveMeta(); enqueueModule(mo.id); return send(res, 202, mo);
@@ -436,7 +467,7 @@ async function api(req, res, url) {
     const n = { id: newId(), name: String(b.name || '').trim().slice(0, 120) || 'Notes collées', ext: 'txt', kind: 'text', studentId: meta.students.some(x => x.id === b.studentId) ? b.studentId : ((meta.students.find(x => x.me) || {}).id || ''), size: Buffer.byteLength(text), added: Date.now(), text: text.slice(0, 90000), error: '' };
     c.notes.push(n); persist(c); const { text: _t, ...out } = n; return send(res, 201, { ...out, chars: n.text.length });
   }
-  const nm = p.match(/^\/api\/courses\/([a-f0-9]{12})\/notes(?:\/([a-f0-9]{10})(?:\/(file))?)?$/);
+  const nm = p.match(/^\/api\/courses\/([a-f0-9]{12})\/notes(?:\/([a-f0-9]{10})(?:\/(file|text))?)?$/);
   if (nm) {
     const c = courses.get(nm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
     c.notes = c.notes || [];
@@ -450,6 +481,7 @@ async function api(req, res, url) {
       c.notes.push(n); persist(c); const { text, ...out } = n; return send(res, 201, out);
     }
     const n = c.notes.find(x => x.id === nm[2]); if (!n) return send(res, 404, { error: 'Fichier introuvable' });
+    if (nm[3] === 'text' && m === 'GET') return send(res, 200, { text: n.text || '' });
     if (nm[3] && m === 'GET' && n.kind === 'text') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(n.text || ''); }
     if (nm[3] && m === 'GET') {
       let data; try { data = fs.readFileSync(noteFile(c, n)); } catch { return send(res, 404, { error: 'Fichier introuvable' }); }
@@ -468,7 +500,7 @@ async function api(req, res, url) {
     return send(res, 405, { error: 'Méthode non permise' });
   }
   if (await audio.handle(req, res, url, p)) return;
-  const mm = p.match(/^\/api\/courses\/([a-f0-9]{12})(?:\/(analyze|cards\/(\d+)\/review))?$/);
+  const mm = p.match(/^\/api\/courses\/([a-f0-9]{12})(?:\/(analyze|chapters|quiz|cards\/(\d+)\/review))?$/);
   if (!mm) return send(res, 404, { error: 'Introuvable' });
   const c = courses.get(mm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
 
@@ -486,6 +518,16 @@ async function api(req, res, url) {
   if (mm[2] === 'analyze' && m === 'POST') {
     if (plain(c.transcript).trim().length < 80 && !(c.notes || []).length) return send(res, 400, { error: 'Ajoute une transcription (au moins quelques phrases) ou des notes (PDF, photos) pour lancer l’analyse.' });
     enqueue(c.id); return send(res, 202, { ok: true });
+  }
+  if (mm[2] === 'chapters' && m === 'POST') {
+    if (!c.analysis) return send(res, 400, { error: 'Analyse d’abord ce cours.' });
+    enqueue(c.id, true); return send(res, 202, { ok: true });
+  }
+  if (mm[2] === 'quiz' && m === 'POST') {
+    const b = await readBody(req, 1024), total = ((c.analysis && c.analysis.quiz) || []).length, score = b.score;
+    if (!total || !Number.isInteger(score) || score < 0 || score > total) return send(res, 400, { error: 'Score invalide.' });
+    c.quizScores = [...(c.quizScores || []), { at: Date.now(), score, total }].slice(-50);
+    persist(c); return send(res, 201, c.quizScores);
   }
   if (mm[3] !== undefined && m === 'POST') {
     const card = (c.cards || [])[+mm[3]]; if (!card) return send(res, 404, { error: 'Fiche introuvable' });

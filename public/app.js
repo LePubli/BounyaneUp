@@ -1,6 +1,6 @@
 /* Cours Studio — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
-import { stamp, parsePassages, addPassage, plain } from './passages.js';
+import { stamp, readable, locate, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes } from './terms.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
@@ -159,7 +159,14 @@ const prevStage = new Map();
 
 const meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };   // matières, modules, professeurs, élèves
 const account = { name: '', email: '', account: false };
-async function loadMeta() { try { Object.assign(meta, await api('/api/meta')); } catch (e) { if (e.message === 'auth') throw e; } }
+async function loadMeta() {
+  try {
+    const next = await api('/api/meta'), old = new Map(meta.modules.map(m => [m.id, m]));
+    // les modules gardent leur objet : les pages déjà affichées continuent de modifier le bon
+    next.modules = next.modules.map(m => { const o = old.get(m.id); if (!o) return m; for (const k in o) if (!(k in m)) delete o[k]; return Object.assign(o, m); });
+    Object.assign(meta, next);
+  } catch (e) { if (e.message === 'auth') throw e; }
+}
 const subjects = () => meta.subjects.map(s => s.name);
 const GPAL = ['#7164ef', '#ff668c', '#22bfae', '#f4b740', '#36a6e8', '#ef7956'];
 const subjColor = s => { if (!s) return '#8990a4'; const m = meta.subjects.find(x => x.name === s); return m ? m.color : GPAL[Math.abs([...s].reduce((a, ch) => a * 31 + ch.charCodeAt(0), 7)) % GPAL.length]; };
@@ -168,7 +175,8 @@ const moduleOf = id => meta.modules.find(m => m.id === id);
 const subjectOf = id => meta.subjects.find(s => s.id === id);
 const modCourses = mo => [...courses.values()].filter(c => c.moduleId === mo.id).sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created);
 const modColor = mo => (subjectOf(mo.subjectId) || {}).color || '#8990a4';
-const modWorking = mo => ['queued', 'analyzing'].includes(mo.status?.stage);
+const jobBusy = st => ['queued', 'analyzing'].includes(st?.stage);
+const modWorking = mo => jobBusy(mo.status);
 const PERIODS = { '': 'Périodicité', quotidien: 'Quotidien', hebdo: 'Hebdomadaire', bimensuel: 'Toutes les 2 semaines', mensuel: 'Mensuel', ponctuel: 'Ponctuel' };
 const courseLabel = c => [c.subject || 'Cours', moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : '', teacherOf(c)?.name, PERIODS[c.period] && c.period ? PERIODS[c.period].toLowerCase() : '', fmtDate(c.created)].filter(Boolean).join(' · ');
 const sorted = () => [...courses.values()].sort((a, b) => b.created - a.created);
@@ -179,6 +187,7 @@ function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/');
   if (p[0] === 'c' && p[1]) { route = { name: 'course', id: p[1] }; const cc = courses.get(p[1]); tab = p[2] || (cc?.analysis ? 'resume' : cc?.source === 'notes' ? 'notes' : 'atelier'); }
   else if (p[0] === 'm' && p[1]) route = { name: 'module', id: p[1] };
+  else if (p[0] === 'exam' && p[1]) route = { name: 'exam', id: p[1] };
   else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
   else if (p[0] === 'review') route = { name: 'review' };
   else if (p[0] === 'manage') route = { name: 'manage' };
@@ -195,7 +204,7 @@ async function onRoute() {
     if (!courses.has(route.id)) return go('#/');
     if (!tx.has(route.id)) { render(); try { const f = await api('/api/courses/' + route.id); tx.set(route.id, f.transcript || ''); } catch {} }
   }
-  if (route.name === 'module' && !moduleOf(route.id)) return go('#/');
+  if (['module', 'exam'].includes(route.name) && !moduleOf(route.id)) return go('#/');
   if (route.name === 'review') startReview(null);
   if (route.name === 'recordings') await refreshList().catch(() => {});
   if (route.name === 'search') { sr.q = route.q || ''; sr.filter = ''; sr.data = null; sr.busy = sr.q.trim().length >= 2; render(); if (sr.busy) { const q = sr.q, d = await fetchSearch(q); if (route.name === 'search' && sr.q === q) { sr.data = d; sr.busy = false; } } }
@@ -467,10 +476,10 @@ async function refreshList() {
 }
 const isBusy = c => ['queued', 'analyzing'].includes(c.status?.stage);
 let hasApk = false;
-const prevMod = new Map();
+const prevMod = new Map(), prevExam = new Map();
 function startPolling() {
   setInterval(async () => {
-    const busy = [...courses.values()].some(isBusy), mw = meta.modules.some(modWorking);
+    const busy = [...courses.values()].some(isBusy), mw = meta.modules.some(mo => modWorking(mo) || jobBusy(mo.examStatus));
     if (!busy && !mw) return;
     try {
       await refreshList(); await loadMeta();
@@ -481,6 +490,11 @@ function startPolling() {
           if (st === 'done') flash(mo.closed ? '✓ Module « ' + mo.name + ' » clôturé : le bilan final est prêt.' : '✓ Synthèse du module « ' + mo.name + ' » mise à jour.');
           if (route.name === 'module' && route.id === mo.id) redraw = true;
         }
+        if (jobBusy(prevExam.get(mo.id)) && !jobBusy(mo.examStatus)) {
+          if (mo.examStatus.stage === 'done') flash('✓ L’examen du module « ' + mo.name + ' » est prêt.');
+          if (route.name === 'module' && route.id === mo.id) redraw = true;
+        }
+        prevExam.set(mo.id, mo.examStatus);
       }
       renderSide(); updateAnalysisUI(); updateModuleUI(); if (paintLib) paintLib();
       if (redraw) renderMain();
@@ -679,6 +693,7 @@ function renderMain() {
   else if (route.name === 'manage') body = viewManage();
   else if (route.name === 'account') body = viewAccount();
   else if (route.name === 'module') body = viewModule(moduleOf(route.id));
+  else if (route.name === 'exam') body = viewExam(moduleOf(route.id));
   else if (route.name === 'search') body = viewSearch();
   else if (route.name === 'courses') body = viewCourses();
   else { const c = cur(); body = c ? viewCourse(c) : viewHome(); }
@@ -797,7 +812,7 @@ function viewHome() {
 }
 
 /* ============================== barre du haut + moteur de recherche ============================== */
-const KIND = { course: ['Cours', 'Cours', '#7164ef'], module: ['Module', 'Modules', '#ff668c'], concept: ['Notion', 'Notions', '#22bfae'], summary: ['Résumé', 'Résumés', '#36a6e8'], keypoint: ['Point clé', 'Points clés', '#f4b740'], card: ['Fiche', 'Fiches', '#ef7956'], note: ['Notes', 'Notes importées', '#af67df'], transcript: ['Transcription', 'Transcriptions', '#8990a4'] };
+const KIND = { course: ['Cours', 'Cours', '#7164ef'], module: ['Module', 'Modules', '#ff668c'], concept: ['Notion', 'Notions', '#22bfae'], summary: ['Résumé', 'Résumés', '#36a6e8'], chapter: ['Chapitre', 'Chapitres', '#7fb83a'], keypoint: ['Point clé', 'Points clés', '#f4b740'], card: ['Fiche', 'Fiches', '#ef7956'], note: ['Notes', 'Notes importées', '#af67df'], transcript: ['Transcription', 'Transcriptions', '#8990a4'] };
 const sr = { q: '', data: null, filter: '', busy: false };
 let srSeq = 0, srTimer = 0, dropIdx = -1;
 const hitUrl = r => r.kind === 'module' ? '#/m/' + r.id : '#/c/' + r.id + '/' + (r.tab || 'resume');
@@ -858,7 +873,7 @@ function paintTop() {
     const hr = new Date().getHours(), ds = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1) + ' · votre espace d’apprentissage';
   } else if (route.name === 'course') { const c = cur(); a = c ? (c.subject || 'Cours') : 'Cours'; b = (c && [moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : ''].filter(Boolean).join(' · ')) || 'Fiche du cours'; }
-  else if (route.name === 'module') { a = 'Module'; b = (moduleOf(route.id) || {}).name || ''; }
+  else if (['module', 'exam'].includes(route.name)) { a = route.name === 'exam' ? 'Examen' : 'Module'; b = (moduleOf(route.id) || {}).name || ''; }
   else { a = { account: 'Mon compte', courses: 'Mes modules', review: 'Révision espacée', graph: 'Graphe de connaissances', recordings: 'Mes enregistrements', manage: 'Organiser', search: 'Recherche' }[route.name] || ''; b = { account: 'Ton identité, la connexion à Claude et tes réglages', courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', recordings: 'Le son de tes cours, en privé sur ton serveur', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
   put(t, h('b', {}, a), h('small', {}, b));
   const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
@@ -1244,6 +1259,50 @@ function viewAccount() {
         h('button', { class: 'btn ghost danger', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17), 'Se déconnecter'))));
 }
 
+/* ============================== examen du module ============================== */
+let ex = null;                             // examen en cours : { mid, at, i, answers, result }
+const scoreText = s => s.score + ' / ' + s.total;
+function scoreList(list) {
+  const last = arr(list).slice(-6); if (!last.length) return null;
+  return h('div', { class: 'scores' }, last.map(s => h('div', { class: 'scorerow' }, h('span', { class: 'mute small' }, fmtDate(s.at)), h('div', { class: 'bar' }, h('i', { style: 'width:' + Math.round(s.score / s.total * 100) + '%' })), h('b', {}, scoreText(s)))));
+}
+async function askExam(mo) {
+  try { Object.assign(mo, await api('/api/meta/modules/' + mo.id + '/exam', { method: 'POST' })); ex = null; prevExam.set(mo.id, mo.examStatus); renderMain(); } catch (e) { flash(e.message); }
+}
+function examCard(mo, done) {
+  if (!done.length) return null;
+  const st = mo.examStatus?.stage, busy = jobBusy(mo.examStatus), n = mo.exam ? mo.exam.questions.length : 0;
+  return h('div', { class: 'card', id: 'sec-exam' }, h('h2', {}, 'Examen du module'),
+    h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Des questions sur tous les cours analysés du module, avec ou sans audio.'),
+    busy ? h('div', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, mo.examStatus.msg)) : st === 'error' ? h('div', { class: 'status err' }, mo.examStatus.msg) : null,
+    h('div', { class: 'row' }, n && !busy ? h('button', { class: 'btn pri', onclick: () => { ex = null; go('#/exam/' + mo.id); } }, 'Passer l’examen (' + n + ' questions)') : null,
+      h('button', { class: 'btn' + (n ? '' : ' pri'), disabled: busy, onclick: () => askExam(mo) }, icon('spark', 17), n ? 'Nouvelles questions' : 'Préparer un examen')),
+    scoreList(mo.scores));
+}
+function viewExam(mo) {
+  const qs = mo.exam?.questions;
+  if (!qs) return h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’examen'), h('button', { class: 'btn pri', onclick: () => go('#/m/' + mo.id) }, 'Ouvrir le module'));
+  if (!ex || ex.at !== mo.exam.at) ex = { at: mo.exam.at, i: 0, answers: qs.map(() => null), result: null };
+  const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, 'Examen · ' + mo.name), h('h1', { class: 'page' }, ex.result ? scoreText(ex.result) : 'Question ' + (ex.i + 1) + ' / ' + qs.length)), h('button', { class: 'btn sm ghost', onclick: () => go('#/m/' + mo.id) }, 'Quitter'));
+  if (ex.result) return h('div', {}, head, h('div', { class: 'card' }, scoreList(mo.scores), h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn pri', onclick: () => { ex = null; renderMain(); } }, 'Recommencer'), h('button', { class: 'btn', onclick: () => { askExam(mo); go('#/m/' + mo.id); } }, icon('spark', 17), 'Nouvelles questions'))),
+    qs.map((q, i) => {
+      const ok = ex.answers[i] === q.answer, c = courses.get(q.course), k = c && arr(c.chapters).find(x => x.title === q.chapter);
+      return h('div', { class: 'card', dir: 'auto' }, h('div', { class: 'row' }, h('span', { class: 'chip ' + (ok ? 'ok' : 'warn') }, ok ? 'Juste' : 'À revoir'), h('b', { style: 'flex:1' }, q.q)),
+        ok ? null : h('p', { class: 'mute' }, 'Ta réponse : ' + (ex.answers[i] == null ? 'aucune' : q.choices[ex.answers[i]])), h('p', {}, 'Bonne réponse : ', h('b', {}, q.choices[q.answer])), q.explain ? h('p', { class: 'mute' }, q.explain) : null,
+        c ? h('button', { class: 'btn sm', onclick: () => k ? openAt(c, k) : go('#/c/' + c.id + '/resume') }, icon('book', 15), 'Revoir : ' + clip(k ? k.title : c.title, 60)) : null);
+    }));
+  const q = qs[ex.i], last = ex.i === qs.length - 1, left = ex.answers.filter(a => a == null).length;
+  const finish = async () => {
+    if (left && !confirm(left + (left > 1 ? ' questions sont' : ' question est') + ' sans réponse. Terminer quand même ?')) return;
+    try { const r = await api('/api/meta/modules/' + mo.id + '/score', { method: 'POST', body: { at: ex.at, answers: ex.answers } }); mo.scores = [...arr(mo.scores), r]; ex.result = r; renderMain(); $('#main').scrollTop = 0; } catch (e) { flash(e.message); }
+  };
+  return h('div', {}, head, h('div', { class: 'bar', style: 'margin:0 0 18px' }, h('i', { style: 'width:' + Math.round((qs.length - left) / qs.length * 100) + '%' })),
+    h('div', { class: 'card' }, h('h2', { dir: 'auto', style: 'font-size:22px;margin:0 0 14px' }, q.q),
+      q.choices.map((ch, i) => h('button', { class: 'choice' + (ex.answers[ex.i] === i ? ' sel' : ''), 'aria-pressed': String(ex.answers[ex.i] === i), dir: 'auto', onclick: () => { ex.answers[ex.i] = i; renderMain(); } }, ch)),
+      h('div', { class: 'row', style: 'margin-top:16px;justify-content:space-between' }, h('button', { class: 'btn', disabled: !ex.i, onclick: () => { ex.i--; renderMain(); } }, 'Précédente'),
+        last ? h('button', { class: 'btn pri', onclick: finish }, 'Terminer') : h('button', { class: 'btn pri', onclick: () => { ex.i++; renderMain(); } }, 'Suivante'))));
+}
+
 /* ============================== glossaire du module ============================== */
 function editTerm(mo, t) {
   const inp = (label, value, props) => { const i = h('input', { class: 'sub-in', value: value || '', ...props }); return [i, h('label', { class: 'field' }, h('span', {}, label), i)]; };
@@ -1339,7 +1398,7 @@ function viewModule(mo) {
   }
   const rest = list.filter(c => !c.analysis);
   if (rest.length) body.push(h('div', { class: 'card' }, h('h2', {}, 'Cours pas encore analysés'), h('p', { class: 'mute small', style: 'margin:-4px 0 12px' }, 'Ils entreront dans la synthèse une fois analysés.'), h('div', { class: 'prog' }, rest.map(c => h('button', { class: 'prow', onclick: () => go('#/c/' + c.id) }, h('span', { class: 'pn' }, c.number || '·'), h('span', { class: 'pt' }, h('b', { dir: 'auto' }, c.title), h('small', {}, isBusy(c) ? 'Analyse en cours…' : fmtDate(c.created))))))));
-  const secs = [['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next], ['sec-terms', 'Glossaire', arr(mo.terms).length]].filter(x => x[2]);
+  const secs = [['sec-prog', 'Cours après cours', sy && sy.progression.length], ['sec-kp', 'Points essentiels', sy && sy.keyPoints.length], ['sec-themes', 'Fils rouges', sy && sy.themes.length], ['sec-retain', 'À retenir', sy && sy.retain.length], ['sec-next', 'Pour la suite', sy && !mo.closed && sy.next], ['sec-exam', 'Examen', done.length], ['sec-terms', 'Glossaire', arr(mo.terms).length]].filter(x => x[2]);
   const secnav = secs.length ? h('div', { class: 'secnav' }, secs.map(([id, l]) => h('button', { class: 'chipbtn', onclick: () => { const el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' }); } }, l))) : null;
   const hero = h('div', { class: 'card livehero' + (closedFinal ? ' finalcard' : '') },
     h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (working ? ' busy' : '') }), closedFinal ? 'Point final · bilan du module' : mo.closed ? 'Module clôturé' : 'Synthèse vivante'),
@@ -1347,7 +1406,7 @@ function viewModule(mo) {
     banner, sy ? h('div', { class: 'summary', dir: 'auto' }, rich(closedFinal ? sy.conclusion : sy.overview, modNames)) : null, acts);
   return h('div', { class: 'cv mv', style: '--sc:' + modColor(mo) }, head, h('div', { class: 'metarow' }, subjSel, mo.closed ? h('span', { class: 'chip ok' }, 'Module clôturé') : null),
     hero, h('div', { class: 'stats' }, t(list.length, 'cours dans le module', 'var(--acc2)'), t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')),
-    secnav, h('div', { style: 'height:8px' }), body, glossaryCard(mo));
+    secnav, h('div', { style: 'height:8px' }), body, examCard(mo, done), glossaryCard(mo));
 }
 
 /* ============================== graphe : périmètre ============================== */
@@ -1436,11 +1495,11 @@ function viewAtelier(c) {
   }
   const ta = h('textarea', { id: 'tr', class: 'transcript', dir: 'auto', placeholder: 'La transcription apparaît ici en direct. Tu peux aussi coller un texte, ou corriger à la main.', oninput: e => { tx.set(c.id, e.target.value); c.words = countWords(e.target.value); dirty.add(c.id); patchTranscriptSoon(c.id); updateCount(); } });
   ta.value = tx.get(c.id) || '';
-  const busy = mine || (imp && imp.id === c.id), canListen = !busy && savedRecs(c).length && parsePassages(tx.get(c.id)).some(p => p.t != null);
-  const reading = canListen && listenFor === c.id, fixes = busy ? [] : findFixes(tx.get(c.id), moduleOf(c.moduleId)?.terms);
+  const busy = mine || (imp && imp.id === c.id), canRead = !busy && !!str(tx.get(c.id)), hasSound = savedRecs(c).length > 0;
+  const reading = canRead && listenFor === c.id, fixes = busy ? [] : findFixes(tx.get(c.id), moduleOf(c.moduleId)?.terms);
   return h('div', {}, hero, stepper(c), statusBanner(c), busy ? null : savedRecs(c).filter(isPartial).map(r => resumeBanner(c, r)),
     h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Transcription'),
-        canListen ? h('button', { class: 'btn sm', onclick: () => { listenFor = reading ? '' : c.id; renderMain(); } }, icon(reading ? 'book' : 'play', 15), reading ? 'Modifier le texte' : 'Réécouter') : null,
+        canRead ? h('button', { class: 'btn sm', onclick: () => { listenFor = reading ? '' : c.id; renderMain(); } }, icon(reading || !hasSound ? 'book' : 'play', 15), reading ? 'Modifier le texte' : hasSound ? 'Réécouter' : 'Lire par passages') : null,
         h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), reading ? listenView(c) : ta,
       h('div', { class: 'row', style: 'margin-top:14px' },
         h('button', { id: 'anabtn', class: 'btn pri', disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || busy, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
@@ -1460,20 +1519,40 @@ function resumeBanner(c, r) {
   if (isLive(r)) return h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Un enregistrement de ce cours est en cours dans un autre onglet ou sur un autre appareil, ou vient d’être coupé. Tu pourras reprendre dans une minute.'), h('button', { class: 'btn sm', onclick: () => refreshList().then(render).catch(e => flash(e.message)) }, 'Actualiser'));
   return h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Transcription incomplète : ' + stamp(r.tr) + ' sur ' + stamp(r.dur) + '. Le son est sauvegardé.'), h('button', { class: 'btn sm pri', disabled: rec.active || !!imp, onclick: () => resumeRec(c, r) }, 'Reprendre'));
 }
+let jumpTo = null;                         // passage à ouvrir dès l'affichage du texte : { t, quote }
+/* Ouvre un cours au passage voulu : le son démarre s'il existe, sinon le texte (transcription ou note importée) s'affiche au bon endroit. */
+function openAt(c, spot) {
+  if (spot.note) return openNoteText(c, spot);
+  listenFor = c.id; jumpTo = spot; go('#/c/' + c.id + '/atelier');
+}
+async function openNoteText(c, spot) {
+  const n = arr(c.notes).find(x => x.id === spot.note); if (!n) { flash('Cette note a été retirée du cours.'); return; }
+  try {
+    const list = readable((await api('/api/courses/' + c.id + '/notes/' + n.id + '/text')).text), at = locate(list, spot);
+    const rows = list.map((p, i) => h('p', { dir: 'auto', class: i === at ? 'here' : '' }, p.text));
+    showModal(n.name, c.title, h('div', { class: 'notetext' }, rows)); rows[at]?.scrollIntoView({ block: 'center' });
+  } catch (e) { flash(e.message); }
+}
 function listenView(c) {
-  const player = h('audio', { controls: true, preload: 'none' }), recs = savedRecs(c);
-  const rows = parsePassages(tx.get(c.id)).map(p => {
-    const r = p.t != null && recs.find(x => p.t >= x.base && p.t < x.base + x.dur);
-    const btn = r ? h('button', { class: 'btn sm', 'aria-label': 'Réécouter à ' + stamp(p.t), onclick: () => {
+  const player = h('audio', { controls: true, preload: 'none' }), recs = savedRecs(c), list = readable(tx.get(c.id));
+  const plays = list.map(p => {
+    const r = p.t != null && recs.find(x => p.t >= x.base && p.t < x.base + x.dur); if (!r) return null;
+    return () => {
       const at = p.t - r.base, seek = () => { player.currentTime = at; };
       if (player.dataset.rec !== r.id) { player.dataset.rec = r.id; player.src = recUrl(c, r); player.addEventListener('loadedmetadata', seek, { once: true }); player.load(); } else seek();
       player.play().catch(e => { if (e.name !== 'AbortError') flash('Lecture impossible : ' + e.message); });
-      rows.forEach(x => x.classList.toggle('on', x === row));
-    } }, icon('play', 13), stamp(p.t)) : h('span', { class: 'mute small' }, p.t != null ? stamp(p.t) : '');
-    const row = h('div', { class: 'passage' }, btn, h('p', { dir: 'auto' }, p.text));
-    return row;
+    };
   });
-  return h('div', { class: 'listen' }, player, h('div', { class: 'passages' }, rows));
+  const select = i => rows.forEach((x, k) => x.classList.toggle('on', k === i));
+  const rows = list.map((p, i) => h('div', { class: 'passage' },
+    plays[i] ? h('button', { class: 'btn sm', 'aria-label': 'Réécouter à ' + stamp(p.t), onclick: () => { select(i); plays[i](); } }, icon('play', 13), stamp(p.t)) : h('span', { class: 'mute small' }, p.t != null ? stamp(p.t) : ''),
+    h('p', { dir: 'auto' }, p.text)));
+  if (jumpTo) {
+    const i = locate(list, jumpTo); jumpTo = null;
+    if (i >= 0) requestAnimationFrame(() => { select(i); rows[i].scrollIntoView({ block: 'center' }); plays[i]?.(); });
+    else flash('Ce passage a changé depuis l’analyse.');
+  }
+  return h('div', { class: 'listen' }, plays.some(Boolean) ? player : null, h('div', { class: 'passages' }, rows));
 }
 function viewRecordings() {
   const all = sorted().flatMap(c => savedRecs(c).map(r => ({ c, r }))).sort((a, b) => b.r.created - a.r.created);
@@ -1566,12 +1645,21 @@ addEventListener('drop', e => { if (route.name === 'course' && tab === 'atelier'
 const wl = s => str(s).replace(/[\[\]#^|\\/:]/g, ' ').replace(/\s+/g, ' ').trim();
 function mdOf(c) {
   const a = c.analysis, tree = (n, d) => '  '.repeat(d) + '- ' + n.t + '\n' + n.c.map(k => tree(k, d + 1)).join('');
-  return `# ${c.title}\n\n${c.subject ? "Matière : " + c.subject + "\n" : ""}${moduleOf(c.moduleId) ? "Module : " + moduleOf(c.moduleId).name + "\n" : ""}${c.number ? "Cours n°" + c.number + "\n" : ""}${teacherOf(c) ? "Professeur : " + teacherOf(c).name + "\n" : ""}Date : ${fmtDate(c.created)}\n\n## Résumé\n\n${a.summary}\n\n## Points clés\n\n${a.keyPoints.map(k => '- ' + k).join('\n')}\n\n## Notions\n\n${a.concepts.map(k => `- [[${wl(k.name)}]] : ${k.def}${k.links.length ? '\n' + k.links.map(l => `  - ${l.rel || 'lié à'} [[${wl(l.to)}]]`).join('') : ''}`).join('\n')}\n\n## Mindmap\n\n${tree(a.mindmap, 0)}\n## Fiches\n\n${arr(c.cards).map(f => f.q.replace(/\n/g, ' ') + ' :: ' + f.a.replace(/\n/g, ' ')).join('\n')}\n`;
+  return `# ${c.title}\n\n${c.subject ? "Matière : " + c.subject + "\n" : ""}${moduleOf(c.moduleId) ? "Module : " + moduleOf(c.moduleId).name + "\n" : ""}${c.number ? "Cours n°" + c.number + "\n" : ""}${teacherOf(c) ? "Professeur : " + teacherOf(c).name + "\n" : ""}Date : ${fmtDate(c.created)}\n\n## Résumé\n\n${a.summary}${arr(c.chapters).length ? '\n\n## Chapitres\n\n' + c.chapters.map((k, i) => (i + 1) + '. ' + (k.t != null ? stamp(k.t) + ' ' : '') + k.title + ' : ' + k.gist).join('\n') : ''}\n\n## Points clés\n\n${a.keyPoints.map(k => '- ' + k).join('\n')}\n\n## Notions\n\n${a.concepts.map(k => `- [[${wl(k.name)}]] : ${k.def}${k.links.length ? '\n' + k.links.map(l => `  - ${l.rel || 'lié à'} [[${wl(l.to)}]]`).join('') : ''}`).join('\n')}\n\n## Mindmap\n\n${tree(a.mindmap, 0)}\n## Fiches\n\n${arr(c.cards).map(f => f.q.replace(/\n/g, ' ') + ' :: ' + f.a.replace(/\n/g, ' ')).join('\n')}\n`;
 }
 const ankiOf = c => arr(c.cards).map(f => f.q.replace(/[\t\n]+/g, ' ') + '\t' + f.a.replace(/[\t\n]+/g, ' ')).join('\n');
+function chaptersCard(c) {
+  const list = arr(c.chapters);
+  if (!list.length) return isBusy(c) ? null : h('div', { class: 'status' }, h('span', { style: 'flex:1' }, 'Ce cours n’est pas encore découpé en chapitres.'), h('button', { class: 'btn sm', onclick: async () => {
+    try { await api('/api/courses/' + c.id + '/chapters', { method: 'POST' }); await refreshList(); render(); } catch (e) { flash(e.message); } } }, 'Créer les chapitres'));
+  const recs = savedRecs(c), sound = k => !k.note && k.t != null && recs.some(r => k.t >= r.base && k.t < r.base + r.dur);
+  return h('div', { class: 'card' }, h('h2', {}, 'Chapitres'), h('div', { class: 'chaps' }, list.map((k, i) => h('button', { class: 'chap', onclick: () => openAt(c, k) },
+    h('span', { class: 'n' }, i + 1), h('span', { class: 't', dir: 'auto' }, h('b', {}, k.title), h('small', {}, k.gist)),
+    h('span', { class: 'chip' }, icon(sound(k) ? 'play' : 'book', 13), sound(k) ? stamp(k.t) : k.note ? 'Notes' : 'Texte')))));
+}
 function tabResume(c) {
   const a = c.analysis;
-  return h('div', {}, isBusy(c) ? statusBanner(c) : null,
+  return h('div', {}, isBusy(c) ? statusBanner(c) : null, chaptersCard(c),
     h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, rich(a.summary, richNames(a)))),
     h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(a), 2)))))),
     h('div', { class: 'card ccard' }, h('h2', {}, 'Notions du cours'), a.concepts.length ? a.concepts.map(k => h('div', { class: 'concept', dir: 'auto' }, h('b', {}, k.name), k.def ? ' — ' + k.def : '', k.links.length ? h('div', {}, k.links.map(l => h('span', { class: 'tag' }, (l.rel ? l.rel + ' → ' : '→ ') + l.to))) : null)) : h('span', { class: 'mute' }, 'Aucune notion extraite.')),
@@ -1589,12 +1677,16 @@ function tabQuiz(c) {
   const qs = c.analysis.quiz;
   if (!qs.length) return h('div', { class: 'card empty' }, 'Pas de quiz pour ce cours.');
   if (!quiz || quiz.id !== c.id) quiz = { id: c.id, i: 0, score: 0, picked: null };
-  if (quiz.i >= qs.length) return h('div', { class: 'card empty' }, h('h2', {}, 'Score : ' + quiz.score + ' / ' + qs.length), h('button', { class: 'btn pri', onclick: () => { quiz = null; renderMain(); } }, 'Recommencer'));
+  if (quiz.i >= qs.length) return h('div', { class: 'card empty' }, h('h2', {}, 'Score : ' + quiz.score + ' / ' + qs.length), scoreList(c.quizScores), h('button', { class: 'btn pri', onclick: () => { quiz = null; renderMain(); } }, 'Recommencer'));
   const q = qs[quiz.i], ans = Math.min(q.answer, q.choices.length - 1);
   return h('div', { class: 'card' }, h('div', { class: 'eyebrow' }, 'Question ' + (quiz.i + 1) + ' sur ' + qs.length),
     h('h2', { dir: 'auto', style: 'font-size:22px;margin:8px 0 14px' }, q.q),
     q.choices.map((ch, i) => h('button', { class: 'choice' + (quiz.picked != null ? (i === ans ? ' ok' : i === quiz.picked ? ' no' : '') : ''), dir: 'auto', disabled: quiz.picked != null, onclick: () => { quiz.picked = i; if (i === ans) quiz.score++; renderMain(); } }, ch)),
-    quiz.picked != null ? h('div', { style: 'margin-top:12px' }, q.explain ? h('p', { dir: 'auto', class: 'soft', style: 'color:var(--soft)' }, q.explain) : null, h('button', { class: 'btn pri', onclick: () => { quiz.i++; quiz.picked = null; renderMain(); } }, quiz.i + 1 >= qs.length ? 'Voir le score' : 'Question suivante')) : null);
+    quiz.picked != null ? h('div', { style: 'margin-top:12px' }, q.explain ? h('p', { dir: 'auto', class: 'soft', style: 'color:var(--soft)' }, q.explain) : null, h('button', { class: 'btn pri', onclick: async () => {
+      quiz.i++; quiz.picked = null;
+      if (quiz.i >= qs.length) try { c.quizScores = await api('/api/courses/' + c.id + '/quiz', { method: 'POST', body: { score: quiz.score } }); } catch (e) { flash('Score non enregistré : ' + e.message); }
+      renderMain();
+    } }, quiz.i + 1 >= qs.length ? 'Voir le score' : 'Question suivante')) : null);
 }
 
 /* ---------- mindmap ---------- */
