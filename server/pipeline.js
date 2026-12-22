@@ -263,4 +263,4 @@ async function analyze(course, knownNames, progress, notes = []) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain, testClaude, ClaudeError };
+module.exports = { runClaude, parseJSON, analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain, testClaude, ClaudeError };

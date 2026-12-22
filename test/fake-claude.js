@@ -3,7 +3,10 @@ let p = '';
 process.stdin.on('data', d => p += d).on('end', () => {
   setTimeout(() => {
     if (process.env.FAKE_LOG) require('fs').appendFileSync(process.env.FAKE_LOG, '--- ' + process.argv.slice(2).join(' ') + '\n' + p.slice(0, 1500) + '\n');
-    if (p.includes('"terms"')) {
+    if (p.includes('"sources"')) {
+      const parts = p.split('EXTRAITS :')[1].trim().split(/\n\n(?=\[\d+\])/), found = !p.includes('QUESTION : Introuvable');
+      console.log(JSON.stringify({ found, answer: found ? 'D’après le cours, voici **la réponse**.\n\nDétail.' : 'Tes cours n’en parlent pas.', sources: found ? [parts.findIndex(x => x.includes('détachement')) + 1, 1, 1, 999] : [] }));
+    } else if (p.includes('"terms"')) {
       console.log(JSON.stringify({ chapters: [{ at: 1, title: 'Introduction', gist: 'Le sujet est posé.' }, { at: Math.max(2, (p.match(/^\[#\d+\]/gm) || []).length), title: 'Conclusion', gist: 'La fin du cours.' }, { at: 9999, title: 'Hors texte' }], terms: [{ fr: 'qanâ’a', ar: 'قناعة', def: 'Se contenter de ce que l’on a.', heard: ['canaa', 'la cana'], sure: true }, { fr: 'zuhd', ar: 'زهد', def: 'Détachement.', heard: ['zoude'], sure: false }] }));
     } else if (p.includes('"recap"')) {
       const part = (a, b) => p.split(a)[1].split(b)[0].trim().split('\n').filter(x => x.startsWith('- '));

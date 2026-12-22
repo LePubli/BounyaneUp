@@ -8,6 +8,8 @@ const { analyze, explore, makeExam, prepare, markedPassages, extractNote, summar
 const createAccount = require('./account');
 const createAudio = require('./audio');
 const glossary = require('./glossary');
+const createAsk = require('./ask');
+const createBackup = require('./backup');
 
 const PORT = +process.env.PORT || 8000;
 const DATA = process.env.DATA_DIR || '/data';
@@ -330,6 +332,9 @@ function search(q) {
   return { q, terms, total: out.length, counts, results: out.slice(0, 80) };
 }
 
+const ask = createAsk({ dataDir: DATA, courses, getMeta: () => meta, fold, newId });
+const backup = createBackup({ dataDir: DATA });
+
 /* ------------------------------ API ------------------------------ */
 const STEP = [1, 2, 4, 8, 16, 32];
 async function api(req, res, url) {
@@ -374,6 +379,10 @@ async function api(req, res, url) {
     catch (e) { if (!(e instanceof ClaudeError)) throw e; return send(res, 200, { ok: false, error: e.message }); }
   }
 
+  const am = p.match(/^\/api\/asks(?:\/([a-f0-9]{10}))?$/);
+  if (am) return send(res, ...ask.handle(m, am[1], m === 'POST' ? await readBody(req, 4096) : {}));
+  const bm = p.match(/^\/api\/backups(?:\/([a-z0-9.-]+))?$/);
+  if (bm && m === 'GET') return backup.handle(res, bm[1], url.searchParams.get('audio') === '1', send);
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || ''));
   if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
   const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score|prep))?)?$/);
