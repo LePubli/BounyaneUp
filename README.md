@@ -64,6 +64,33 @@ Chaque couleur est une **famille** : des notions très reliées entre elles. La 
 
 Les familles sont calculées dans le navigateur à partir des liens (`public/graph.js`), sans demande à Claude. Elles peuvent donc changer quand un cours s'ajoute.
 
+## Demander à mes cours
+
+Pose une question en français dans « Demander », sur tous tes cours ou sur un seul module. Le serveur choisit les extraits les plus proches (transcriptions, notes importées, résumés, notions), puis Claude répond avec ces extraits seulement. Sous la réponse, chaque passage utilisé s'ouvre d'un clic : le son s'il existe, sinon le texte.
+
+- Si tes cours n'en parlent pas, la réponse le dit. Claude ne donne pas d'avis religieux et renvoie vers ton professeur.
+- Chaque question est indépendante : Claude ne se souvient pas de la précédente. Les 100 dernières sont gardées.
+
+**Choix technique** : une recherche par mots (`server/ask.js`), aidée par le glossaire du module, plutôt qu'une base de vecteurs. Elle ne coûte rien et reste légère, mais une question formulée avec d'autres mots que ceux du cours peut manquer un passage.
+
+## Sauvegardes et PDF
+
+**Copie automatique** : une par jour dans `/data/backups`, les 7 dernières sont gardées (cours, transcriptions, texte des notes, fiches, réglages, questions). Elle protège d'une erreur, pas d'une panne du serveur, car elle est sur le même disque.
+
+**Sauvegarde complète** : dans « Mon compte », télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe et le jeton Claude n'y sont jamais.
+
+**Restaurer** : l'archive remplace les fichiers du même nom et laisse les autres. Dans un terminal sur le serveur, avec le nom de ton conteneur à la place de `cours-studio` :
+
+```bash
+docker cp cours-studio-2026-12-22-complet.tar.gz cours-studio:/tmp/copie.tar.gz
+docker exec cours-studio tar -xzf /tmp/copie.tar.gz -C /data
+docker restart cours-studio
+```
+
+Pour une copie automatique, seule la deuxième commande change : `tar -xzf /data/backups/cours-studio-2026-12-22.tar.gz -C /data`, sans la première.
+
+**PDF** : « Livret du cours », « Fiches en PDF » et « Livret du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF ». L'impression ne marche pas dans l'appli Android : utilise le navigateur.
+
 ## Mon compte
 
 - **Créer le compte** : entre avec `APP_PASSWORD`, ouvre « Mon compte », puis choisis ton nom, ton e-mail et un mot de passe. Ensuite, `APP_PASSWORD` ne permet plus d'entrer.
@@ -108,5 +135,5 @@ npm test                                                                        
 ## Notes
 
 - Le premier lancement télécharge le modèle Whisper (≈250 Mo, mis en cache ensuite).
-- Données : volume Docker `data` (cours, audio et connexion Claude). Sauvegarde-le.
+- Données : volume Docker `data` (cours, audio et connexion Claude). Voir « Sauvegardes et PDF ».
 - Si l'analyse dit « Claude n'est pas connecté » : vérifie `CLAUDE_CODE_OAUTH_TOKEN`.

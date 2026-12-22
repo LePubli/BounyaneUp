@@ -3,6 +3,7 @@ import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes } from './terms.js';
 import { families } from './graph.js';
+import { printDoc } from './print.js';
 import { pickCards, nextClass, inDays } from './review.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
@@ -192,6 +193,7 @@ function parseHash() {
   else if (p[0] === 'exam' && p[1]) route = { name: 'exam', id: p[1] };
   else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
   else if (p[0] === 'review') route = { name: 'review' };
+  else if (p[0] === 'ask') route = { name: 'ask' };
   else if (p[0] === 'manage') route = { name: 'manage' };
   else if (p[0] === 'account') route = { name: 'account' };
   else if (p[0] === 'recordings') route = { name: 'recordings' };
@@ -209,6 +211,7 @@ async function onRoute() {
   if (['module', 'exam'].includes(route.name) && !moduleOf(route.id)) return go('#/');
   if (route.name === 'review') startReview(null);
   if (route.name === 'recordings') await refreshList().catch(() => {});
+  if (route.name === 'ask' && !asks) loadAsks().catch(e => flash(e.message));
   if (route.name === 'search') { sr.q = route.q || ''; sr.filter = ''; sr.data = null; sr.busy = sr.q.trim().length >= 2; render(); if (sr.busy) { const q = sr.q, d = await fetchSearch(q); if (route.name === 'search' && sr.q === q) { sr.data = d; sr.busy = false; } } }
   render();
 }
@@ -649,6 +652,7 @@ function openMore() {
   const opt = (ic, title, sub, fn) => h('button', { class: 'sheetopt', onclick: () => { closeSheet(); fn(); } }, h('span', { class: 'ic' }, icon(ic, 24)), h('span', {}, h('b', {}, title), sub ? h('small', {}, sub) : null));
   sh.replaceChildren(h('div', { class: 'sheetbg', onclick: closeSheet }), h('div', { class: 'sheetbox' }, h('div', { class: 'grab' }), h('h3', {}, 'Plus'),
     opt('graph', 'Graphe de connaissances', 'Les notions reliées entre tes cours', () => go('#/graph')),
+    opt('spark', 'Demander à mes cours', 'Une réponse tirée de tes cours et de tes notes', () => go('#/ask')),
     opt('mic', 'Mes enregistrements', 'Réécouter, télécharger ou supprimer le son', () => go('#/recordings')),
     opt('folder', 'Organiser', 'Matières, modules, professeurs, élèves', () => go('#/manage')),
     opt('user', 'Mon compte', 'Nom, mot de passe, connexion Claude, thème', () => go('#/account')),
@@ -663,7 +667,7 @@ function renderBottom() {
     b('Modules', 'list', ['courses', 'course', 'module'].includes(route.name), () => go('#/courses')),
     h('button', { class: 'bn plus', 'aria-label': 'Nouveau cours', onclick: () => newCourse('audio') }, icon('plus', 26)),
     b('Réviser', 'cards', route.name === 'review', () => go('#/review'), due || null),
-    b('Plus', 'dots', ['graph', 'recordings', 'manage', 'account', 'search'].includes(route.name), openMore));
+    b('Plus', 'dots', ['graph', 'ask', 'recordings', 'manage', 'account', 'search'].includes(route.name), openMore));
 }
 
 /* ============================== rendu : coque ============================== */
@@ -703,7 +707,7 @@ function paintNav() {
   const nb = (hash, ic, label, on, badge) => h('button', { class: 'navbtn' + (on ? ' on' : ''), onclick: () => go(hash) }, icon(ic), label, badge ? h('span', { class: 'badge' }, badge) : null);
   const grp = label => h('div', { class: 'navgrp' }, label);
   put(box, nb('#/', 'home', 'Accueil', route.name === 'home'),
-    grp('Apprendre'), nb('#/courses', 'list', 'Mes modules', ['courses', 'course', 'module'].includes(route.name)), nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), nb('#/graph', 'graph', 'Graphe', route.name === 'graph'),
+    grp('Apprendre'), nb('#/courses', 'list', 'Mes modules', ['courses', 'course', 'module'].includes(route.name)), nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), nb('#/ask', 'spark', 'Demander', route.name === 'ask'), nb('#/graph', 'graph', 'Graphe', route.name === 'graph'),
     grp('Créer'), h('button', { class: 'navbtn new', onclick: () => newCourse('audio') }, icon('plus'), 'Enregistrer un cours'), nb('#/recordings', 'mic', 'Mes enregistrements', route.name === 'recordings'),
     grp('Gérer'), nb('#/manage', 'folder', 'Organiser', route.name === 'manage'), nb('#/account', 'user', 'Mon compte', route.name === 'account'));
 }
@@ -727,6 +731,7 @@ function renderMain() {
   else if (route.name === 'review') body = viewReview();
   else if (route.name === 'recordings') body = viewRecordings();
   else if (route.name === 'manage') body = viewManage();
+  else if (route.name === 'ask') body = viewAsk();
   else if (route.name === 'account') body = viewAccount();
   else if (route.name === 'module') body = viewModule(moduleOf(route.id));
   else if (route.name === 'exam') body = viewExam(moduleOf(route.id));
@@ -912,7 +917,7 @@ function paintTop() {
     a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1) + ' · votre espace d’apprentissage';
   } else if (route.name === 'course') { const c = cur(); a = c ? (c.subject || 'Cours') : 'Cours'; b = (c && [moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : ''].filter(Boolean).join(' · ')) || 'Fiche du cours'; }
   else if (['module', 'exam'].includes(route.name)) { a = route.name === 'exam' ? 'Examen' : 'Module'; b = (moduleOf(route.id) || {}).name || ''; }
-  else { a = { account: 'Mon compte', courses: 'Mes modules', review: 'Révision espacée', graph: 'Graphe de connaissances', recordings: 'Mes enregistrements', manage: 'Organiser', search: 'Recherche' }[route.name] || ''; b = { account: 'Ton identité, la connexion à Claude et tes réglages', courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', recordings: 'Le son de tes cours, en privé sur ton serveur', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
+  else { a = { account: 'Mon compte', courses: 'Mes modules', review: 'Révision espacée', graph: 'Graphe de connaissances', recordings: 'Mes enregistrements', manage: 'Organiser', search: 'Recherche', ask: 'Demander à mes cours' }[route.name] || ''; b = { account: 'Ton identité, la connexion à Claude et tes réglages', courses: 'Tes matières, modules et cours', review: 'Les fiches à revoir aujourd’hui', graph: 'Les notions reliées entre tous tes cours', ask: 'Une réponse tirée de tes cours et de tes notes', recordings: 'Le son de tes cours, en privé sur ton serveur', manage: 'Matières, modules, professeurs, élèves', search: 'Cours, notions, notes, transcriptions' }[route.name] || ''; }
   put(t, h('b', {}, a), h('small', {}, b));
   const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
 }
@@ -1291,10 +1296,65 @@ function viewAccount() {
     h('div', { class: 'card' }, h('h2', {}, 'Connexion à Claude'), h('p', { class: 'mute' }, 'Les analyses utilisent ton abonnement Claude, grâce au jeton enregistré sur ton serveur.'), h('div', { class: 'row' }, test, state),
       h('details', { class: 'how2' }, h('summary', {}, 'Ajouter ou changer le jeton'), h('ol', {}, h('li', {}, 'Sur ton PC, lance ', h('code', {}, 'claude setup-token'), ' et connecte-toi à Claude.'), h('li', {}, 'Dans DockPanel, colle le jeton dans la variable ', h('code', {}, 'CLAUDE_CODE_OAUTH_TOKEN'), '.'), h('li', {}, 'Redéploie, puis reviens tester ici.')), h('p', { class: 'mute small' }, 'Le jeton reste sur ton serveur : il ne passe jamais par cette page.'))),
     h('div', { class: 'card' }, h('h2', {}, 'Mes modules en cours'), mods.length ? h('div', { class: 'row' }, mods.map(m => h('button', { class: 'chipbtn', style: '--sc:' + modColor(m), onclick: () => go('#/m/' + m.id) }, m.name + ' · ' + modCourses(m).length + ' cours'))) : h('p', { class: 'mute' }, 'Aucun module en cours. Tu peux en créer un en enregistrant un cours.')),
+    backupCard(),
     h('div', { class: 'card' }, h('h2', {}, 'Réglages de cet appareil'), h('label', { class: 'field' }, h('span', {}, 'Modèle de transcription'), modelSelect()),
       h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: toggleTheme }, icon('sun', 17), 'Thème clair ou sombre'),
         hasApk ? h('a', { class: 'btn', href: '/downloads/cours-studio.apk', download: 'cours-studio.apk' }, icon('down', 17), 'Application Android') : null,
         h('button', { class: 'btn ghost danger', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17), 'Se déconnecter'))));
+}
+
+/* ============================== questions sur les cours ============================== */
+let asks = null, askMod = '', askText = '';
+async function loadAsks() {
+  const old = JSON.stringify(asks); asks = await api('/api/asks'); if (route.name === 'ask' && JSON.stringify(asks) !== old) renderMain();
+  if (asks.some(a => a.status === 'busy')) setTimeout(() => loadAsks().catch(() => setTimeout(() => loadAsks().catch(e => flash(e.message)), 5000)), 2000);
+}
+function viewAsk() {
+  const busy = arr(asks).some(a => a.status === 'busy');
+  const input = h('textarea', { class: 'sub-in', rows: 2, maxlength: 500, dir: 'auto', 'aria-label': 'Ta question', placeholder: 'Exemple : quelle différence le cheikh fait-il entre le contentement et la patience ?', oninput: e => { askText = e.target.value; } });
+  input.value = askText;
+  const form = h('form', { class: 'guide', onsubmit: async e => {
+    e.preventDefault();
+    try { const a = await api('/api/asks', { method: 'POST', body: { q: askText, moduleId: askMod } }); askText = ''; asks = [...arr(asks), a]; renderMain(); setTimeout(() => loadAsks().catch(er => flash(er.message)), 1500); } catch (er) { flash(er.message); }
+  } }, input, h('div', { class: 'row' },
+    h('select', { class: 'sel', 'aria-label': 'Où chercher', onchange: e => { askMod = e.target.value; } }, h('option', { value: '' }, 'Dans tous mes cours'), meta.modules.map(m => h('option', { value: m.id, selected: m.id === askMod }, m.name))),
+    h('button', { class: 'btn pri', disabled: busy }, icon('spark', 17), 'Demander')));
+  const source = (s, i) => { const c = courses.get(s.course); return h('button', { class: 'chap', disabled: !c, onclick: () => s.spot ? openAt(c, s.spot) : go('#/c/' + c.id + '/resume') }, h('span', { class: 'n' }, i + 1), h('span', { class: 't', dir: 'auto' }, h('b', {}, c ? c.title : s.title + ' (supprimé)'), h('small', {}, clip(s.text, 160))), h('span', { class: 'chip' }, clip(s.label, 40))); };
+  return h('div', { class: 'narrow' },
+    h('div', { class: 'card' }, h('h2', {}, 'Pose une question à tes cours'), form, h('p', { class: 'mute small', style: 'margin:12px 0 0' }, 'Claude répond seulement avec ce qui est dit dans tes cours et tes notes. Pour un avis religieux, demande à ton cheikh.')),
+    asks == null ? h('div', { class: 'card empty' }, h('span', { class: 'spin' })) : [...asks].reverse().map(a => h('div', { class: 'card askitem' },
+      h('div', { class: 'head', style: 'margin:0 0 10px' }, h('h2', { dir: 'auto', style: 'margin:0;flex:1' }, a.q), a.status === 'busy' ? null : h('button', { class: 'xbtn', 'aria-label': 'Supprimer cette question', onclick: async () => { try { await api('/api/asks/' + a.id, { method: 'DELETE' }); asks = asks.filter(x => x.id !== a.id); renderMain(); } catch (e) { flash(e.message); } } }, icon('x', 14))),
+      a.status === 'busy' ? h('div', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, 'Claude relit tes cours…')) : a.status === 'error' ? h('div', { class: 'status err' }, a.error) : [
+        a.found ? null : h('span', { class: 'chip warn' }, 'Pas trouvé dans tes cours'),
+        h('div', { class: 'summary', dir: 'auto' }, rich(a.answer)),
+        a.sources.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'Passages utilisés'), h('div', { class: 'chaps' }, a.sources.map(source))) : null],
+      h('p', { class: 'mute small', style: 'margin:10px 0 0' }, fmtDate(a.at) + (a.moduleId ? ' · ' + (moduleOf(a.moduleId)?.name || 'module supprimé') : '')))));
+}
+
+/* ============================== PDF ============================== */
+const ptable = (heads, rows) => h('table', {}, h('thead', {}, h('tr', {}, heads.map(x => h('th', {}, x)))), h('tbody', {}, rows.map(r => h('tr', {}, r.map(x => h('td', { dir: 'auto' }, x))))));
+const psec = (title, ...kids) => h('section', {}, h('h2', {}, title), kids);
+const pcards = list => ptable(['Question', 'Réponse'], list.map(k => [k.q, k.a]));
+const pterms = mo => { const t = arr(mo?.terms).filter(x => x.ok).sort((a, b) => a.fr.localeCompare(b.fr, 'fr')); return t.length ? psec('Glossaire', ptable(['Terme', 'Arabe', 'Sens'], t.map(x => [x.fr, h('span', { lang: 'ar', dir: 'rtl', class: 'par' }, x.ar), x.def]))) : null; };
+const plist = list => h('ul', {}, list.map(k => h('li', { dir: 'auto' }, inline(k, null, 0))));
+function printCourse(c) {
+  const a = c.analysis;
+  printDoc(c.title, courseLabel(c), [psec('Résumé', rich(a.summary)), psec('Points clés', plist(a.keyPoints)), arr(c.cards).length ? psec('Fiches de révision', pcards(c.cards)) : null, pterms(moduleOf(c.moduleId))]);
+}
+const printCards = c => printDoc(c.title + ' - fiches', courseLabel(c), [pcards(c.cards)]);
+function printModule(mo) {
+  const s = mo.synth, list = modCourses(mo).filter(c => arr(c.cards).length);
+  printDoc(mo.name, 'Livret du module · ' + fmtDate(Date.now()), [s ? psec('Synthèse', rich(s.overview)) : null, s ? psec('Points essentiels', plist(s.keyPoints)) : null, s?.conclusion ? psec('Bilan', rich(s.conclusion)) : null, pterms(mo), ...list.map(c => psec('Fiches : ' + c.title, pcards(c.cards)))]);
+}
+
+/* ============================== sauvegardes ============================== */
+function backupCard() {
+  const box = h('div', {}, h('span', { class: 'spin' })), size = n => n < 1e6 ? Math.max(1, Math.round(n / 1e3)) + ' Ko' : (n / 1e6).toFixed(1).replace('.', ',') + ' Mo';
+  const link = (href, label, cls = '') => h('a', { class: 'btn ' + cls, href, download: '' }, icon('down', 17), label);
+  api('/api/backups').then(b => put(box, b.error ? h('div', { class: 'status err' }, 'La dernière copie automatique a échoué : ' + b.error) : null,
+    b.list.length ? h('details', { class: 'how2' }, h('summary', {}, 'Copies automatiques (' + b.list.length + ')'), h('div', { class: 'row', style: 'margin-top:10px' }, b.list.map(x => link('/api/backups/' + x.name, fmtDate(x.at) + ' · ' + size(x.size), 'sm')))) : h('p', { class: 'mute' }, 'La première copie automatique arrive dans un instant.')), e => put(box, h('p', { class: 'mute' }, e.message)));
+  return h('div', { class: 'card' }, h('h2', {}, 'Sauvegardes'), h('p', { class: 'mute' }, 'Une copie de tes cours est faite chaque jour, et les 7 dernières sont gardées. Elles restent sur ton serveur : télécharge de temps en temps une sauvegarde complète sur ton PC.'),
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, link('/api/backups/full', 'Sauvegarde complète', 'pri'), link('/api/backups/full?audio=1', 'Avec les enregistrements')), box);
 }
 
 /* ============================== préparation du prochain cours ============================== */
@@ -1436,7 +1496,8 @@ function viewModule(mo) {
     mo.closed ? null : h('button', { class: 'btn pri', onclick: () => newCourse('audio', mo.id) }, icon('plus'), 'Nouveau cours dans ce module'),
     h('button', { class: 'btn', disabled: working || !done.length, onclick: () => call('synthesize') }, icon('spark', 18), sy ? 'Mettre à jour la synthèse' : 'Générer la synthèse'),
     mo.closed ? h('button', { class: 'btn', onclick: () => call('reopen') }, icon('folder', 18), 'Rouvrir le module') : h('button', { class: 'btn closebtn', disabled: working || !done.length, onclick: closeIt }, icon('lock', 18), 'Clôturer le module'),
-    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 18), 'Graphe du module'));
+    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 18), 'Graphe du module'),
+    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => printModule(mo) }, icon('down', 18), 'Livret du module (PDF)'));
   const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, h('div', { class: 'eyebrow' }, (sj ? sj.name : 'Sans matière') + ' · Module · ' + (mo.closed ? 'clôturé le ' + fmtDate(mo.closedAt) : 'en cours')), title), delBtn);
   const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
   const body = [];
@@ -1722,13 +1783,14 @@ function tabResume(c) {
     h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(a), 2)))))),
     h('div', { class: 'card ccard' }, h('h2', {}, 'Notions du cours'), a.concepts.length ? a.concepts.map(k => h('div', { class: 'concept', dir: 'auto' }, h('b', {}, k.name), k.def ? ' — ' + k.def : '', k.links.length ? h('div', {}, k.links.map(l => h('span', { class: 'tag' }, (l.rel ? l.rel + ' → ' : '→ ') + l.to))) : null)) : h('span', { class: 'mute' }, 'Aucune notion extraite.')),
     h('div', { class: 'row' },
+      h('button', { class: 'btn', onclick: () => printCourse(c) }, icon('down'), 'Livret du cours (PDF)'),
       h('button', { class: 'btn', onclick: () => download(c.title + '.md', mdOf(c), 'text/markdown') }, icon('down'), 'Notes Obsidian (.md)'),
       h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)'),
       h('button', { class: 'btn ghost', onclick: () => { location.hash = '#/c/' + c.id + '/atelier'; } }, 'Voir la transcription')));
 }
 function tabFiches(c) {
   const due = dueList(c.id).length;
-  return h('div', {}, h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + c.cards.length + ')'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
+  return h('div', {}, h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + c.cards.length + ')'), h('button', { class: 'btn', onclick: () => printCards(c) }, icon('down'), 'Fiches en PDF'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
     h('div', { class: 'fcs' }, c.cards.map(f => { const el = h('button', { class: 'fc', onclick: () => el.classList.toggle('flip') }, h('div', {}, h('div', { class: 'f', dir: 'auto' }, f.q), h('div', { class: 'b', dir: 'auto' }, f.a))); return el; })));
 }
 function tabQuiz(c) {
