@@ -41,7 +41,15 @@ La transcription est réglée sur le français : les termes arabes y sont souven
 - Les termes validés sont transmis à Claude lors des analyses suivantes, et ce que tu as écrit n'est jamais remplacé.
 - **Corriger les termes** : dans l'atelier d'un cours, ce bouton remplace les formes mal entendues par le bon terme. Tu choisis lesquelles.
 
-Le glossaire ajoute une demande à Claude par analyse. Un cours sans module n'a pas de glossaire. Code : `server/glossary.js`, `public/terms.js`.
+Le glossaire et les chapitres ajoutent une seule demande à Claude par analyse. Un cours sans module n'a pas de glossaire. Code : `server/glossary.js`, `public/terms.js`.
+
+## Chapitres et examen
+
+- **Chapitres** : l'analyse découpe chaque cours. Dans « Résumé », un clic lance le son au bon moment. Sans audio, il ouvre le passage de la transcription ou de la note importée. Pour un cours analysé avant cette version, clique sur « Créer les chapitres » : le résumé et les fiches ne changent pas.
+- **Examen** : dans la page d'un module, « Préparer un examen » demande à Claude 10 à 30 questions sur tous les cours analysés, y compris ceux faits seulement de notes. Chaque erreur renvoie au chapitre à revoir.
+- **Scores** : ceux des examens et des quiz sont conservés.
+
+**Choix technique** : un chapitre garde le repère de temps et le début de son passage, pas sa position. Il reste donc valable quand tu corriges le texte.
 
 ## Mon compte
 

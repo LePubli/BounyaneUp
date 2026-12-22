@@ -4,7 +4,10 @@ process.stdin.on('data', d => p += d).on('end', () => {
   setTimeout(() => {
     if (process.env.FAKE_LOG) require('fs').appendFileSync(process.env.FAKE_LOG, '--- ' + process.argv.slice(2).join(' ') + '\n' + p.slice(0, 1500) + '\n');
     if (p.includes('"terms"')) {
-      console.log(JSON.stringify({ terms: [{ fr: 'qanâ’a', ar: 'قناعة', def: 'Se contenter de ce que l’on a.', heard: ['canaa', 'la cana'], sure: true }, { fr: 'zuhd', ar: 'زهد', def: 'Détachement.', heard: ['zoude'], sure: false }] }));
+      console.log(JSON.stringify({ chapters: [{ at: 1, title: 'Introduction', gist: 'Le sujet est posé.' }, { at: Math.max(2, (p.match(/^\[#\d+\]/gm) || []).length), title: 'Conclusion', gist: 'La fin du cours.' }, { at: 9999, title: 'Hors texte' }], terms: [{ fr: 'qanâ’a', ar: 'قناعة', def: 'Se contenter de ce que l’on a.', heard: ['canaa', 'la cana'], sure: true }, { fr: 'zuhd', ar: 'زهد', def: 'Détachement.', heard: ['zoude'], sure: false }] }));
+    } else if (p.includes('"exam"')) {
+      const n = (p.match(/^COURS \d+ — /gm) || []).length;
+      console.log(JSON.stringify({ exam: Array.from({ length: 4 }, (_, i) => ({ q: 'Question d’examen ' + (i + 1) + ' ?', choices: ['Faux 1', 'Juste', 'Faux 2', 'Faux 3'], answer: 1, explain: 'Expliqué dans le cours.', course: i % n + 1, chapter: 2 })).concat([{ q: 'Réponse hors choix', choices: ['a', 'b'], answer: 7 }]) }));
     } else if (p.includes('Retranscris tout le contenu')) {
       const f = require('fs').readdirSync('.').find(x => x.startsWith('note.'));
       console.log(f ? 'Notes retranscrites depuis ' + f + ' (' + require('fs').statSync(f).size + ' octets) : la membrane plasmique est une bicouche lipidique ; les protéines assurent le transport.' : 'FICHIER ABSENT');

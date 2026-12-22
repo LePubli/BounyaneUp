@@ -426,3 +426,12 @@ body.resizing { cursor: col-resize; user-select: none; }
 .term .td small { display: block; margin-top: 3px; }
 .fix { display: flex; align-items: center; gap: 10px; cursor: pointer; } .fix small { margin-left: auto; }
 @media (max-width: 700px) { .term { grid-template-columns: 1fr; gap: 6px; } }
+
+/* chapitres, passages et examen */
+.chap { display: grid; grid-template-columns: 30px 1fr auto; gap: 12px; align-items: center; width: 100%; padding: 11px 6px; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); color: var(--ink); font: inherit; cursor: pointer; }
+.chap:first-child { border-top: 0; } .chap:hover { background: var(--glass2); }
+.chap .n { font-weight: 700; color: var(--acc); text-align: center; } .chap .t { min-width: 0; } .chap small { display: block; color: var(--mute); margin-top: 2px; }
+.chap .chip { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.notetext p { margin: 0 0 10px; padding: 6px 10px; border-radius: 10px; white-space: pre-wrap; } .notetext .here { background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
+.choice.sel { border-color: var(--acc); background: color-mix(in srgb, var(--acc) 12%, var(--panel)); }
+.scores { display: grid; gap: 8px; margin: 16px 0; } .scorerow { display: grid; grid-template-columns: 90px 1fr 60px; gap: 12px; align-items: center; text-align: left; }

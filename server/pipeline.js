@@ -85,19 +85,35 @@ Contraintes : mindmap sur 3 niveaux au maximum, 4 à 7 branches, chaque texte de
 COURS :
 ${src}`;
 
-const pT = (src, c) => `Voici la transcription brute d'un cours (${ctx(c)}), faite par une reconnaissance vocale réglée sur le français : les termes arabes y sont souvent mal écrits. Relève les termes arabes ou techniques importants, y compris ceux que tu reconnais sous une forme déformée. N'invente aucun terme absent du cours.
+const pT = (src, c) => `Voici un cours (${ctx(c)}), découpé en passages numérotés [#1], [#2]… S'il vient d'une reconnaissance vocale réglée sur le français, les termes arabes y sont souvent mal écrits.
+1. Découpe le cours en chapitres, dans l'ordre : chaque chapitre commence au passage où le sujet change.
+2. Relève les termes arabes ou techniques importants, y compris ceux que tu reconnais sous une forme déformée.
+N'invente rien qui soit absent du cours.
 ${gloss(c)}
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
-{"terms":[{"fr":"translittération simple et lisible en lettres latines","ar":"écriture arabe, vide si le terme n'est pas arabe","def":"sens donné dans le cours, en une phrase courte","heard":["formes déformées, copiées EXACTEMENT de la transcription"],"sure":true}]}
-Contraintes : 40 termes au maximum ; "sure" vaut false dès que tu hésites sur le mot, son écriture arabe ou son sens ; "heard" ne contient jamais un mot français courant, car il servira à corriger le texte ; pour un terme déjà dans le glossaire, reprends exactement sa translittération.
+{"chapters":[{"at":1,"title":"titre court","gist":"ce qui y est expliqué, en une phrase"}],"terms":[{"fr":"translittération simple et lisible en lettres latines","ar":"écriture arabe, vide si le terme n'est pas arabe","def":"sens donné dans le cours, en une phrase courte","heard":["formes déformées, copiées EXACTEMENT du texte"],"sure":true}]}
+Contraintes : 3 à 12 chapitres (un seul si le cours est très court), "at" = numéro d'un passage existant, le premier chapitre commence au passage 1 ; 40 termes au maximum ; "sure" vaut false dès que tu hésites sur le mot, son écriture arabe ou son sens ; "heard" ne contient jamais un mot français courant, car il servira à corriger le texte ; pour un terme déjà dans le glossaire, reprends exactement sa translittération.
 
 COURS :
 ${src}`;
 
-/** Termes arabes ou techniques d'un cours, avec les formes sous lesquelles ils ont été transcrits. */
-async function extractTerms(course, notes = []) {
-  const src = [plain(course.transcript), ...notes.map(n => n.text)].filter(Boolean).join('\n\n').slice(0, 200000);
-  return L(parseJSON(await runClaude(pT(src, course))).terms);
+/**
+ * Chapitres et termes d'un cours. Un chapitre renvoie au texte : { title, gist, note, t, quote }.
+ * « note » est vide pour la transcription, sinon l'identifiant de la note ; « t » n'existe que si le passage a un repère de temps.
+ */
+async function explore(course, notes = []) {
+  const { readable, quoteOf } = await import('../public/passages.js');
+  const spoken = readable(course.transcript).map(p => ({ ...p, note: '' }));
+  // sans vraie transcription, les chapitres suivent les notes importées
+  const main = spoken.reduce((n, p) => n + p.text.length, 0) >= 80 ? spoken : notes.flatMap(n => readable(n.text).map(p => ({ ...p, t: null, note: n.id })));
+  const extra = main === spoken ? notes.map(n => n.text).join('\n\n') : '';
+  const src = main.map((p, i) => `[#${i + 1}] ${p.text}`).join('\n') + (extra ? '\n\nNOTES COMPLÉMENTAIRES (pour les termes seulement) :\n' + extra : '');
+  const R = parseJSON(await runClaude(pT(src.slice(0, 250000), course)));
+  const seen = new Set();
+  const chapters = L(R.chapters).map(k => ({ at: parseInt(k && k.at, 10), title: clip(S(k && k.title), 90), gist: clip(S(k && k.gist), 300) }))
+    .filter(k => k.title && main[k.at - 1] && !seen.has(k.at) && seen.add(k.at)).sort((x, y) => x.at - y.at).slice(0, 15)
+    .map(({ at, title, gist }) => ({ title, gist, note: main[at - 1].note, t: main[at - 1].t, quote: quoteOf(main[at - 1].text) }));
+  return { chapters, terms: L(R.terms) };
 }
 
 /* ------------------------------ lecture des notes (PDF / photos) ------------------------------ */
@@ -145,11 +161,37 @@ async function summarizeModule(mo, subjectName, list, final) {
   return out;
 }
 
+/* ------------------------------ examen d'un module ------------------------------ */
+const pE = (mo, blocks, old, n) => `Tu es un assistant pédagogique. Voici les cours d'un module de formation (${mo.name}). Prépare un examen de ${n} questions à choix multiples qui vérifie la compréhension de TOUT le module : chaque cours est représenté, avec des questions faciles, moyennes et difficiles, et quelques questions qui relient plusieurs cours.
+Appuie-toi uniquement sur ces cours, sans rien ajouter. Écris en français et garde les termes arabes ou techniques d'origine. Les mauvaises réponses doivent être plausibles, et la bonne réponse ne doit pas se reconnaître à sa longueur ni à sa place.
+${old.length ? '\nQuestions déjà posées, à ne pas répéter :\n' + old.map(q => '- ' + q).join('\n') + '\n' : ''}
+Réponds UNIQUEMENT par un objet JSON valide, sans texte autour :
+{"exam":[{"q":"question","choices":["A","B","C","D"],"answer":0,"explain":"pourquoi, en une ou deux phrases","course":1,"chapter":2}]}
+"answer" = index (0 à 3) de la bonne réponse ; "course" = numéro du cours ci-dessous ; "chapter" = numéro du chapitre de ce cours qui contient la réponse, 0 si tu ne sais pas.
+
+COURS DU MODULE :
+${blocks}`;
+async function makeExam(mo, list, old) {
+  const blocks = list.map((c, i) => clip(`COURS ${i + 1} — ${c.title}\nRésumé : ${c.analysis.summary}\nPoints clés :\n${c.analysis.keyPoints.map(k => '- ' + k).join('\n')}\nNotions :\n${c.analysis.concepts.map(k => '- ' + k.name + ' : ' + k.def).join('\n')}\nChapitres :\n${L(c.chapters).map((k, j) => `${j + 1}. ${k.title} : ${k.gist}`).join('\n')}`, 9000)).join('\n\n---\n\n');
+  const R = parseJSON(await runClaude(pE(mo, blocks, old, Math.min(30, Math.max(10, list.length * 4)))));
+  const exam = quizOf(R.exam).map(({ raw, ...q }) => {
+    const c = list[parseInt(raw.course, 10) - 1], k = c && L(c.chapters)[parseInt(raw.chapter, 10) - 1];
+    return { ...q, course: c ? c.id : '', chapter: k ? k.title : '' };
+  });
+  if (exam.length < 3) throw new ClaudeError('Examen vide, réessaie.');
+  return exam;
+}
+
 /* ------------------------------ nettoyage ------------------------------ */
 const S = x => typeof x === 'string' ? x.trim() : (x == null ? '' : String(x).trim());
 // Transcription sans ses repères de temps « [12:34] » (posés par public/passages.js).
 const plain = t => String(t || '').replace(/^\[(?:\d+:)?\d{1,2}:\d{2}\][ \t]*/gm, '');
 const L = x => Array.isArray(x) ? x : [];
+// Questions à choix multiples valides ; « raw » garde la réponse de Claude pour les champs propres à chaque usage.
+const quizOf = list => L(list).map(q => {
+  q = q || {}; const choices = L(q.choices).map(S).slice(0, 6), answer = parseInt(q.answer, 10);
+  return { q: S(q.q), choices, answer, explain: S(q.explain), raw: q };
+}).filter(q => q.q && q.choices.length >= 2 && q.answer >= 0 && q.answer < q.choices.length);
 const clip = (s, n) => s.length > n ? s.slice(0, n - 1) + '…' : s;
 function tree(n, d = 0) {
   n = n && typeof n === 'object' ? n : {};
@@ -176,10 +218,7 @@ async function analyze(course, knownNames, progress, notes = []) {
   const A = parseJSON(await runClaude(pA(src, course, fusion)));
   progress('Mindmap et liens entre les notions…');
   const B = parseJSON(await runClaude(pB(src, course, knownNames.slice(0, 250), fusion)));
-  const quiz = L(A.quiz).map(q => {
-    q = q || {}; const choices = L(q.choices).map(S).slice(0, 6);
-    return { q: S(q.q), choices, answer: Math.min(Math.max(0, parseInt(q.answer, 10) || 0), Math.max(0, choices.length - 1)), explain: S(q.explain) };
-  }).filter(q => q.q && q.choices.length >= 2);
+  const quiz = quizOf(A.quiz).map(({ raw, ...q }) => q);
   const concepts = L(B.concepts).map(k => {
     k = k || {};
     return { name: clip(S(k.name), 60), def: S(k.def), links: L(k.links).map(l => ({ to: clip(S(l && l.to), 60), rel: clip(S(l && l.rel), 30) })).filter(l => l.to) };
@@ -190,4 +229,4 @@ async function analyze(course, knownNames, progress, notes = []) {
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { analyze, extractTerms, extractNote, summarizeModule, plain, testClaude, ClaudeError };
+module.exports = { analyze, explore, makeExam, extractNote, summarizeModule, plain, testClaude, ClaudeError };
