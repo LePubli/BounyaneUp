@@ -139,10 +139,14 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 
 ## Élèves
 
-1. Dans « Élèves », clique sur « Créer un lien » à côté d'un module, puis envoie ce lien à ta classe. Il marche 30 jours, pour plusieurs élèves. « Nouveau lien » annule l'ancien, « Arrêter » le ferme.
-2. L'élève ouvre le lien, choisit son nom, son e-mail et son mot de passe, et arrive dans le module. S'il a déjà un compte, il se connecte et le module s'ajoute.
-3. Dans la même page, touche un module pour l'ouvrir ou le fermer à un élève, ou supprime son compte (sa progression est effacée).
+1. Dans « Élèves », choisis la durée d'accès de chaque module : sans limite, de 1 semaine à 1 an, ou jusqu'à une date.
+2. Clique sur « Créer un lien » et envoie ce lien à ta classe. Il marche 30 jours, pour plusieurs élèves. « Nouveau lien » annule l'ancien, « Arrêter » le ferme.
+3. L'élève ouvre le lien, choisit son nom, son e-mail et son mot de passe, et arrive dans le module. S'il a déjà un compte, il se connecte et le module s'ajoute.
+4. Une fois inscrit, il apparaît dans la même page. « Donner un accès » lui ouvre un autre module, avec la durée de ton choix. « Retirer » le ferme, « Supprimer » efface son compte et sa progression.
 
+- **La durée du module** compte à partir du jour où chaque élève le rejoint. La changer vaut aussi pour les élèves déjà inscrits, sauf ceux à qui tu as donné une durée à part.
+- **La durée d'un élève** repart d'aujourd'hui à chaque changement.
+- **À la fin**, le module se ferme pour l'élève, qui voit un message avec la date. Sa progression est gardée si tu rouvres l'accès. Le lien de la classe ne rouvre ni un accès terminé, ni un accès retiré. Le compte principal garde toujours l'accès à tout.
 - **Ce qu'il voit** : les cours analysés de ses modules, avec résumé, transcription, supports du professeur, fiches, quiz, examen, glossaire et graphe. Un cours pas encore analysé reste invisible.
 - **Ce qu'il ne voit pas** : tes notes personnelles, tes marqueurs, tes scores, « Demander », les réglages. L'analyse a lu tes notes : le résumé peut donc en reprendre des idées et citer leur auteur.
 - **Le son** est fermé au départ. Une case l'ouvre à tous les élèves : demande d'abord l'accord du professeur.
@@ -150,6 +154,8 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 - **Mot de passe oublié** : l'appli n'envoie pas d'e-mail. Clique sur « Nouveau mot de passe » à côté de l'élève et envoie-lui le lien, valable une fois pendant 2 jours.
 
 Vingt échecs par adresse IP ou trente par adresse e-mail en dix minutes bloquent les essais. La progression des élèves est dans les sauvegardes, pas leurs comptes : sur un serveur neuf, copie aussi `/data/members.json`, sinon ils devront se réinscrire.
+
+**Choix technique** : la fin d'un accès est calculée à chaque requête (date de départ et durée), pas enregistrée ni contrôlée par une tâche. Changer la durée d'un module vaut ainsi pour tous, tout de suite. Un accès retiré garde une trace, sinon le lien de la classe le rouvrirait.
 
 **Choix technique** : les élèves ont leurs propres routes (`server/student.js`), et tout ce qui n'y figure pas leur est refusé. Vérifier le rôle dans chaque route existante aurait demandé moins de code, mais un oubli aurait ouvert un accès. Aucune de ces routes n'appelle Claude : ton abonnement ne sert que tes propres demandes.
 

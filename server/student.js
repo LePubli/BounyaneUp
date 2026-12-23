@@ -25,6 +25,7 @@ module.exports = function createStudent({ courses, getMeta, members, send, readB
   }
   function moduleFor(user, mo) {
     return {
+      until: user.access.find(a => a.id === mo.id).until,   // fin de l'accès, null sans limite
       id: mo.id, name: mo.name, subjectId: mo.subjectId, closed: mo.closed, closedAt: mo.closedAt, created: mo.created, days: mo.days, synth: mo.synth, exam: mo.exam,
       status: { stage: 'idle', msg: '' }, terms: (mo.terms || []).filter(t => t.ok).map(({ id, fr, ar, def }) => ({ id, fr, ar, def, ok: true, heard: [] })), scores: members.progress(user.id).exams[mo.id] || []
     };
@@ -32,11 +33,12 @@ module.exports = function createStudent({ courses, getMeta, members, send, readB
   const visible = user => [...courses.values()].filter(c => canSee(user, c));
   const modulesOf = user => getMeta().modules.filter(mo => user.modules.includes(mo.id));
   function metaFor(user) {
-    const meta = getMeta(), mods = modulesOf(user), list = visible(user);
+    const meta = getMeta(), mods = modulesOf(user), list = visible(user), nameOf = id => meta.modules.find(mo => mo.id === id).name;
     return {
       subjects: meta.subjects.filter(s => mods.some(mo => mo.subjectId === s.id) || list.some(c => c.subjectId === s.id)),
       teachers: meta.teachers.filter(t => list.some(c => c.teacherId === t.id)).map(({ id, name }) => ({ id, name })),
-      students: [{ id: user.id, name: user.info().name, me: true }], modules: mods.map(mo => moduleFor(user, mo)), activity: members.progress(user.id).activity, fixes: []
+      students: [{ id: user.id, name: user.info().name, me: true }], modules: mods.map(mo => moduleFor(user, mo)), activity: members.progress(user.id).activity, fixes: [],
+      ended: user.access.filter(a => !a.active).map(a => ({ id: a.id, name: nameOf(a.id), until: a.until }))
     };
   }
 

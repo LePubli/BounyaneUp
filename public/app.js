@@ -5,6 +5,7 @@ import { findFixes, applyFixes, correct, dirOf } from './terms.js';
 import { NAME, NAME_AR, ICON } from './brand.js';
 import { createAuth, inviteCode } from './auth.js';
 import { createMembers } from './members.js';
+import { day } from './access.js';
 import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
 import { families } from './graph.js';
@@ -251,6 +252,9 @@ function openJoin() {
     h('label', { class: 'field' }, h('span', {}, 'Lien ou code d’invitation'), input), h('button', { class: 'btn pri wide' }, 'Rejoindre')));
   input.focus();
 }
+
+/** Modules dont l'accès de l'élève est terminé. */
+const endedNote = () => isStudent() && arr(meta.ended).length ? h('div', { class: 'status endnote' }, icon('lock', 18), h('span', { class: 'grow', dir: 'auto' }, meta.ended.map(m => 'Ton accès à « ' + m.name + ' » s’est terminé le ' + day(m.until) + '.').join(' ') + ' Ta progression est gardée. Pour continuer, demande à la personne qui gère tes cours.')) : null;
 
 /* ============================== connexion ============================== */
 let started = false;   // une session qui expire en plein cours se rouvre sans recharger l'appli
@@ -727,7 +731,7 @@ function renderMain() {
   else if (route.name === 'subject') body = viewSubject(subjectOf(route.id));
   else { const c = cur(); body = c ? viewCourse(c) : viewHome(); }
   // l'animation d'entrée ne rejoue pas quand la même page se redessine
-  m.append(h('div', { class: 'wrap' + (m.dataset.at === location.hash ? ' still' : '') }, body)); m.dataset.at = location.hash;
+  m.append(h('div', { class: 'wrap' + (m.dataset.at === location.hash ? ' still' : '') }, ['home', 'courses'].includes(route.name) ? endedNote() : null, body)); m.dataset.at = location.hash;
   if (route.name === 'graph') initGraph();
   if (rec.active) tickUI();
   updateModelUI();
@@ -1576,7 +1580,7 @@ function viewModule(mo) {
       h('button', { class: 'btn sm ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 16), 'Graphe')));
   const supports = list.flatMap(c => supportsOf(c).map(n => ({ c, n }))), next = classOf(mo), pill = (ic, x, cls = '') => h('span', { class: 'cpill ' + cls }, ic ? icon(ic, 14) : null, x);
   const info = open ? h('div', { class: 'metarow editrow' }, subjSel, delBtn)
-    : h('div', { class: 'pillrow' }, mo.closed ? pill('lock', 'Clôturé le ' + fmtDate(mo.closedAt), 'st ok') : next ? pill('book', 'Prochain cours ' + inDays(next.wait)) : null, pill('list', list.length + ' cours' + (isStudent() ? '' : ', ' + done.length + (done.length > 1 ? ' analysés' : ' analysé'))));
+    : h('div', { class: 'pillrow' }, mo.closed ? pill('lock', 'Clôturé le ' + fmtDate(mo.closedAt), 'st ok') : next ? pill('book', 'Prochain cours ' + inDays(next.wait)) : null, mo.until ? pill('lock', 'Accès jusqu’au ' + day(mo.until)) : null, pill('list', list.length + ' cours' + (isStudent() ? '' : ', ' + done.length + (done.length > 1 ? ' analysés' : ' analysé'))));
   const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
   const body = [];
   if (sy) {

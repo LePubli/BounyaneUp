@@ -395,7 +395,7 @@ async function api(req, res, url) {
   };
 
   if (p === '/api/session' && m === 'GET') return send(res, 200, { account: account.exists, canReset: account.canReset });
-  const NO_INVITE = 'Cette invitation n’est pas valable ou a expiré. Demande un nouveau lien.', inviteView = inv => { const mo = moduleOf(inv.moduleId); return { moduleId: mo.id, module: mo.name, subject: (meta.subjects.find(x => x.id === mo.subjectId) || {}).name || '', by: account.info().name }; };
+  const NO_INVITE = 'Cette invitation n’est pas valable ou a expiré. Demande un nouveau lien.', inviteView = inv => { const mo = moduleOf(inv.moduleId); return { moduleId: mo.id, module: mo.name, subject: (meta.subjects.find(x => x.id === mo.subjectId) || {}).name || '', by: account.info().name, rule: members.rule(mo.id) }; };
   const im = p.match(/^\/api\/invites\/([A-Za-z0-9-]{1,40})$/);
   if (im && m === 'GET') { // ce que montre la page d'inscription avant de créer un compte
     if (await checkPassword(() => members.invite(im[1]), NO_INVITE, 404)) send(res, 200, inviteView(members.invite(im[1])));
@@ -442,10 +442,10 @@ async function api(req, res, url) {
     user.touch();
     if (p !== '/api/join' || m !== 'POST') return student(req, res, url, p, user);
     const { code } = await readBody(req, 1024); if (!await checkPassword(() => members.invite(code), NO_INVITE, 404)) return;
-    const inv = members.invite(code); user.join(inv.moduleId); return send(res, 200, inviteView(inv));
+    const inv = members.invite(code), error = user.join(inv.moduleId); return error ? send(res, 403, { error }) : send(res, 200, inviteView(inv));
   }
   /* ---------- à partir d'ici : compte principal seulement ---------- */
-  const em = p.match(/^\/api\/members(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+))?)?$/);
+  const em = p.match(/^\/api\/members(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+))?)?)?$/);
   if (em) return send(res, ...members.handle(m, em.slice(1), ['POST', 'PATCH'].includes(m) ? await readBody(req, 16384) : {}));
   if (p === '/api/claude/test' && m === 'POST') {
     try { await testClaude(); return send(res, 200, { ok: true }); }
