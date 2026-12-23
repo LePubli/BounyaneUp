@@ -228,9 +228,6 @@ mark.hl { background: color-mix(in srgb, var(--h) 15%, transparent); color: colo
 
 /* ------------------------------ connexion ------------------------------ */
 #login { background: linear-gradient(135deg, #ff28a8 0%, #7455f5 38%, #19c7d7 72%, #ffd166 100%); }
-.loginbox { background: var(--panel); border: 0; border-radius: 26px; padding: 44px 36px 36px; box-shadow: 0 40px 100px -30px rgba(30, 20, 90, .6); }
-.loginbox h1 { margin: 0 0 16px; } .loginbox h1 img { display: block; width: 224px; height: auto; margin: 0 auto; border-radius: 20px; box-shadow: 0 16px 34px -12px #8064f8; }
-.loginbox input { background: var(--panel2); border-color: var(--line2); }
 
 /* ------------------------------ téléphone ------------------------------ */
 @media (max-width: 1100px) {
@@ -365,6 +362,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 .field { display: grid; gap: 6px; align-content: start; } .field[hidden] { display: none; }
 .field > span { font: 600 12.5px var(--sans); color: var(--soft); }
 .field > input, .field > select { width: 100%; min-height: 44px; }
+.inwrap { position: relative; display: flex; } .inwrap input { width: 100%; min-height: 46px; padding: 10px 14px; border: 1px solid var(--line2); border-radius: 11px; background: var(--panel2); color: var(--ink); font: 500 15px var(--sans); outline: none; } .inwrap input:focus { border-color: var(--acc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--acc) 16%, transparent); }
+.eye { position: absolute; right: 3px; top: 3px; width: 40px; height: 40px; display: grid; place-items: center; border: 0; border-radius: 9px; background: none; color: var(--mute); cursor: pointer; } .eye:hover, .eye[aria-pressed="true"] { color: var(--acc); } .eye ~ input, .inwrap:has(.eye) input { padding-right: 48px; }
 .field > small { font-size: 12px; }
 .how2 { margin-top: 16px; } .how2 summary { cursor: pointer; color: var(--acc); font-weight: 600; } .how2 code { overflow-wrap: anywhere; }
 
@@ -464,3 +463,18 @@ body.resizing { cursor: col-resize; user-select: none; }
   .dockrow { padding: 6px 10px; gap: 6px; } .dockname span { display: none; } .dockname { flex: none; } .dockrow audio { flex: 1; }
   .onair .wrap { padding: 16px 16px calc(20px + env(safe-area-inset-bottom)); }
 }
+
+/* connexion, inscription, mot de passe oublié (auth.js) */
+#login { overflow: auto; padding: 20px; }
+.authcard { display: grid; grid-template-columns: 1fr 1.1fr; width: min(980px, 100%); min-height: min(620px, calc(100dvh - 40px)); margin: auto; border-radius: 28px; overflow: hidden; background: var(--panel); box-shadow: 0 40px 100px -30px rgba(30, 20, 90, .6); } .authcard.one { grid-template-columns: 1fr; width: min(460px, 100%); min-height: 0; }
+.authside { display: flex; flex-direction: column; padding: 44px 40px; color: #fff; background: radial-gradient(circle at 100% 0, rgba(255, 255, 255, .15) 0 190px, transparent 191px), radial-gradient(circle at 0 100%, rgba(255, 255, 255, .09) 0 230px, transparent 231px), linear-gradient(145deg, #5b3fe0, #8a5cf0 55%, #b454da); }
+.authmark { width: 128px; } .authname { display: flex; align-items: baseline; gap: 12px; margin-top: 18px; font: 800 32px/1.2 var(--sans); letter-spacing: -.02em; } .authname span { color: #ffe3a3; font-weight: 600; } .authside p { margin: 6px 0 28px; font-size: 16px; }
+.authside ul { display: grid; gap: 18px; margin: auto 0 0; padding: 0; list-style: none; } .authside li { display: flex; gap: 14px; } .authside li .ico { flex: none; width: 20px; height: 20px; margin-top: 2px; color: #ffe3a3; } .authside li b { display: block; } .authside li span { font-size: 14px; }
+.authmain { display: grid; align-content: center; padding: 44px 48px; } .authlogo { display: none; }
+.authform { display: grid; gap: 16px; } .authform h1 { margin: 0; font: 800 28px/1.2 var(--sans); letter-spacing: -.02em; } .authform > p { margin: -8px 0 4px; } .authform ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; } .authform a { color: var(--acc); font-weight: 600; } .authform a.btn { color: #fff; }
+.authform .btn { justify-content: center; min-height: 48px; } .authform .authalt { margin: 0; text-align: center; } .autherr { color: var(--bad); font-weight: 600; } .autherr:empty { display: none; }
+.authrow { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; } .authrow label { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 760px) { #login { padding: 14px; } .authcard { grid-template-columns: 1fr; min-height: 0; border-radius: 22px; } .authside { display: none; } .authmain { padding: 26px 22px 28px; } .authlogo { display: block; width: 168px; height: auto; margin: 0 auto 22px; border-radius: 18px; } .authform h1 { font-size: 24px; } }
+
+/* mon compte */
+.me { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; } .me > div { flex: 1; min-width: 160px; } .me h2 { margin: 0; } .avatar.big { width: 64px; height: 64px; font-size: 24px; }

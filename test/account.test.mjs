@@ -18,50 +18,72 @@ const stop = () => new Promise(r => { child.removeAllListeners('exit'); child.on
 const post = (url, body, cookie = '') => fetch(B + url, { method: 'POST', headers: { cookie }, body: JSON.stringify(body) });
 const cookieOf = r => r.headers.get('set-cookie').split(';')[0];
 const me = cookie => fetch(B + '/api/me', { headers: { cookie } });
-const ME = { name: 'Élève', email: 'Eleve@Exemple.fr', password: 'motdepasse1', current: 'env1' };
+const ME = { name: 'Élève', email: 'Eleve@Exemple.fr', password: 'motdepasse1' };
+const code = async (...a) => (await post(...a)).status;
 
 before(() => start('env1'));
 after(async () => { await stop(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
-test('compte : de la création à la récupération', async () => {
-  assert.equal((await post('/api/account', ME)).status, 401);
-  assert.equal((await post('/api/claude/test', {})).status, 401);
-  const first = cookieOf(await post('/api/login', { password: 'env1' }));
+test('compte : inscription, connexion, réglages et mot de passe oublié', async () => {
+  const session = async () => (await fetch(B + '/api/session')).json();
+  assert.deepEqual(await session(), { account: false, canReset: false });
+  assert.equal(await code('/api/account', ME), 401);
+  assert.equal(await code('/api/claude/test', {}), 401);
 
-  // saisies refusées : rien n'est créé
-  assert.equal((await post('/api/account', { ...ME, current: 'faux' }, first)).status, 403);
-  for (const bad of [{ name: ' ' }, { email: 'pas-un-mail' }, { password: 'court' }, { password: '' }]) assert.equal((await post('/api/account', { ...ME, ...bad }, first)).status, 400);
+  // sans compte, rien n'ouvre l'appli : ni le code du serveur, ni un mot de passe vide
+  for (const bad of [{ password: 'env1' }, { email: '', password: '' }, {}]) assert.equal(await code('/api/login', bad), 401);
+
+  // inscriptions refusées : rien n'est créé
+  assert.equal(await code('/api/signup', { ...ME, code: 'faux' }), 403);
+  for (const bad of [{ name: ' ' }, { email: 'pas-un-mail' }, { password: 'court' }, { password: '' }]) assert.equal(await code('/api/signup', { ...ME, code: 'env1', ...bad }), 400);
   assert.equal(fs.existsSync(FILE), false);
 
-  // création : la session courante continue, les anciennes sont coupées, le mot de passe n'est pas en clair
-  const mine = cookieOf(await post('/api/account', ME, first));
-  assert.equal((await me(first)).status, 401);
-  assert.deepEqual(await (await me(mine)).json(), { ok: true, name: 'Élève', email: 'eleve@exemple.fr', account: true });
+  // inscription : une seule, mot de passe jamais en clair, nom repris parmi les élèves
+  const made = await Promise.all([1, 2].map(() => post('/api/signup', { ...ME, code: 'env1' })));
+  assert.deepEqual(made.map(r => r.status).sort(), [201, 400]);
+  const mine = cookieOf(made.find(r => r.ok));
+  assert.equal(await code('/api/signup', { ...ME, code: 'env1' }), 403, 'inscriptions fermées');
+  assert.deepEqual(await (await me(mine)).json(), { name: 'Élève', email: 'eleve@exemple.fr' });
   assert.ok(!fs.readFileSync(FILE, 'utf8').includes('motdepasse1'));
   const meta = await (await fetch(B + '/api/meta', { headers: { cookie: mine } })).json();
   assert.deepEqual(meta.students.filter(x => x.me).map(x => x.name), ['Élève']);
+  assert.deepEqual(await session(), { account: true, canReset: false });
 
-  // APP_PASSWORD ne marche plus, l'e-mail est exigé
-  assert.deepEqual(await (await fetch(B + '/api/login')).json(), { account: true });
-  assert.equal((await post('/api/login', { password: 'env1' })).status, 401);
-  assert.equal((await post('/api/login', { email: 'autre@exemple.fr', password: 'motdepasse1' })).status, 401);
-  assert.equal((await post('/api/login', { email: 'ELEVE@exemple.fr', password: 'motdepasse1' })).status, 200);
+  // connexion : « rester connecté » change la durée du cookie
+  assert.equal(await code('/api/login', { email: ME.email, password: 'env1' }), 401);
+  assert.equal(await code('/api/login', { email: 'autre@exemple.fr', password: ME.password }), 401);
+  const short = await post('/api/login', { email: 'ELEVE@exemple.fr', password: ME.password }), long = await post('/api/login', { ...ME, keep: true });
+  assert.ok(!/Max-Age/.test(short.headers.get('set-cookie')) && /Max-Age=2592000/.test(long.headers.get('set-cookie')));
 
-  // changer le nom seul garde le mot de passe et la session
-  assert.equal((await post('/api/account', { ...ME, name: 'Autre', password: '', current: 'motdepasse1' }, mine)).status, 200);
-  assert.equal((await me(mine)).status, 200);
-  assert.deepEqual(await (await post('/api/claude/test', {}, mine)).json(), { ok: true });
+  // profil : le nom se change seul, l'e-mail demande le mot de passe
+  assert.equal(await code('/api/account', { ...ME, name: 'Autre' }, mine), 200);
+  assert.equal(await code('/api/account', { name: 'Autre', email: 'neuf@exemple.fr' }, mine), 403);
+  assert.equal(await code('/api/account', { name: 'Autre', email: 'neuf@exemple.fr', current: ME.password }, mine), 200);
+  assert.deepEqual(await (await me(mine)).json(), { name: 'Autre', email: 'neuf@exemple.fr' });
 
-  // secours : un nouvel APP_PASSWORD redonne accès et demande de choisir un nouveau mot de passe
+  // mot de passe et sessions : l'appareil utilisé reste connecté, les autres non
+  assert.equal(await code('/api/account/password', { current: 'faux', password: 'motdepasse2' }, mine), 403);
+  assert.equal(await code('/api/account/password', { current: ME.password, password: 'court' }, mine), 400);
+  const changed = await post('/api/account/password', { current: ME.password, password: 'motdepasse2' }, cookieOf(long));
+  assert.ok(/Max-Age/.test(changed.headers.get('set-cookie')), 'la durée choisie est gardée');
+  assert.equal((await me(mine)).status, 401); assert.equal((await me(cookieOf(changed))).status, 200);
+  const alone = cookieOf(await post('/api/account/sessions', {}, cookieOf(changed)));
+  assert.equal((await me(cookieOf(changed))).status, 401); assert.equal((await me(alone)).status, 200);
+  assert.deepEqual(await (await post('/api/claude/test', {}, alone)).json(), { ok: true });
+
+  // mot de passe oublié : seulement avec un nouveau code du serveur, et une seule fois
+  assert.equal(await code('/api/reset', { code: 'env1', password: 'motdepasse3' }), 403);
   await stop(); await start('env2');
-  assert.equal((await me(mine)).status, 200);
-  const back = cookieOf(await post('/api/login', { password: 'env2' }));
-  const info = await (await me(back)).json();
-  assert.equal(info.account, false); assert.equal(info.email, 'eleve@exemple.fr');
-  assert.equal((await post('/api/login', { email: ME.email, password: 'motdepasse1' })).status, 401);
+  assert.equal((await me(alone)).status, 200);
+  assert.deepEqual(await session(), { account: true, canReset: true });
+  assert.equal(await code('/api/reset', { code: 'env1', password: 'motdepasse3' }), 403);
+  const back = cookieOf(await post('/api/reset', { code: 'env2', password: 'motdepasse3' }));
+  assert.deepEqual(await (await me(back)).json(), { name: 'Autre', email: 'neuf@exemple.fr' });
+  assert.equal((await me(alone)).status, 401);
+  assert.equal(await code('/api/reset', { code: 'env2', password: 'motdepasse4' }), 403);
 });
 
 test('les essais de mot de passe sont limités, même envoyés en même temps', async () => {
-  const codes = await Promise.all(Array.from({ length: 14 }, () => post('/api/login', { password: 'faux' }).then(r => r.status)));
+  const codes = await Promise.all(Array.from({ length: 14 }, () => code('/api/login', { email: 'neuf@exemple.fr', password: 'faux' })));
   assert.ok(codes.filter(c => c === 401).length <= 8 && codes.includes(429), codes.join());
 });

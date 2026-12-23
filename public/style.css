@@ -155,9 +155,6 @@ kbd { background: var(--glass2); border: 1px solid var(--line2); border-bottom-w
 /* ---------- connexion ---------- */
 #login { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background: var(--bg); }
 #login[hidden] { display: none; }
-.loginbox { width: min(400px, 92vw); text-align: center; }
-.loginbox input { width: 100%; margin: 22px 0 12px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--line2); background: var(--glass); outline: none; font-size: 16px; text-align: center; }
-.loginbox input:focus { border-color: var(--acc); box-shadow: 0 0 0 4px color-mix(in srgb, var(--acc) 20%, transparent); }
 
 @media (max-width: 900px) {
   #app { grid-template-columns: 1fr; }
@@ -244,8 +241,6 @@ aside#side { background: linear-gradient(180deg, var(--panel), var(--bg)); backd
 
 /* connexion */
 #login { background: radial-gradient(60% 70% at 50% 0%, color-mix(in srgb, var(--acc) 16%, transparent), transparent 70%), radial-gradient(50% 60% at 90% 100%, color-mix(in srgb, var(--acc2) 14%, transparent), transparent 70%), var(--bg); }
-.loginbox { padding: 46px 38px 38px; border-radius: 30px; border: 1px solid transparent; background: linear-gradient(var(--panel), var(--panel)) padding-box, var(--edge) border-box; box-shadow: 0 60px 120px -50px #000, 0 0 90px -30px var(--acc); }
-.loginbox input { background: var(--panel2); }
 
 /* ---------- organisation : matières, profs, élèves ---------- */
 .metarow { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 4px 0 6px; }
@@ -361,7 +356,6 @@ aside#side { background: linear-gradient(180deg, var(--panel), var(--bg)); backd
   .dropzone { padding: 22px 12px; }
   .btn { min-height: 46px; } .btn.sm { min-height: 40px; }
   .mrow .row { flex-wrap: wrap; }
-  .loginbox { padding: 34px 22px 28px; }
 }
 @media (max-width: 340px) { .metarow { grid-template-columns: 1fr; } .title-in { font-size: 25px; } }
 @media (max-width: 900px) { .metarow .sub-in.date { grid-column: 1 / -1; } }

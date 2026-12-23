@@ -16,7 +16,7 @@ Anciennement « Cours Studio ». Seul le nom affiché a changé : le dépôt, le
 4. `docker compose -f extras/docker-compose.yml up -d --build` (les fichiers compose et le Caddyfile sont dans `extras/`, pour un VPS sans panneau).
 
    **Avec un panneau comme DockPanel :** utilise « Git Deploy » sur ce dépôt (Dockerfile à la racine, port 8000, volume `/data`, variables `APP_PASSWORD` et `CLAUDE_CODE_OAUTH_TOKEN`). Il ne doit pas y avoir de fichier compose à la racine du dépôt.
-5. Ouvre `https://ton-domaine`. HTTPS est obligatoire : sans lui le navigateur refuse la capture audio.
+5. Ouvre `https://ton-domaine` et crée ton compte : la page demande la valeur d'`APP_PASSWORD`. HTTPS est obligatoire : sans lui le navigateur refuse la capture audio.
 
 Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localhost:8000 user@vps` et ouvre http://localhost:8000 (localhost compte comme sécurisé).
 
@@ -99,9 +99,9 @@ Pose une question en français dans « Demander », sur tous tes cours ou sur un
 
 **Copie automatique** : une par jour dans `/data/backups`, les 7 dernières sont gardées (cours, transcriptions, texte des notes, fiches, réglages, questions). Elle protège d'une erreur, pas d'une panne du serveur, car elle est sur le même disque.
 
-**Sauvegarde complète** : dans « Mon compte », télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe et le jeton Claude n'y sont jamais.
+**Sauvegarde complète** : dans « Mon compte », onglet Sauvegardes, télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe et le jeton Claude n'y sont jamais.
 
-**Copie automatique sur ton PC** : dans « Mon compte », choisis un dossier une seule fois (Chrome ou Edge). Chaque jour où tu ouvres l'appli sur ce PC, la sauvegarde y est copiée (7 gardées), avec les enregistrements terminés qui manquent. Si le navigateur redemande l'accès au dossier, choisis « Autoriser à chaque visite » ; sinon, l'accueil te propose de la copier. Supprimer un enregistrement dans l'appli ne le supprime pas du PC.
+**Copie automatique sur ton PC** : au même endroit, choisis un dossier une seule fois (Chrome ou Edge). Chaque jour où tu ouvres l'appli sur ce PC, la sauvegarde y est copiée (7 gardées), avec les enregistrements terminés qui manquent. Si le navigateur redemande l'accès au dossier, choisis « Autoriser à chaque visite » ; sinon, l'accueil te propose de la copier. Supprimer un enregistrement dans l'appli ne le supprime pas du PC.
 
 **Choix technique** : le navigateur écrit dans le dossier (`public/pcbackup.js`), plutôt qu'un script Windows planifié. Rien à installer et aucun mot de passe sur le PC, mais il n'y a pas de copie les jours où l'appli n'est pas ouverte.
 
@@ -125,9 +125,10 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 
 ## Mon compte
 
-- **Créer le compte** : entre avec `APP_PASSWORD`, ouvre « Mon compte », puis choisis ton nom, ton e-mail et un mot de passe. Ensuite, `APP_PASSWORD` ne permet plus d'entrer.
-- **Changer le mot de passe** déconnecte tes autres appareils.
-- **Mot de passe oublié** : change `APP_PASSWORD`, redéploie, puis entre avec sa nouvelle valeur. Le compte attend alors un nouveau mot de passe ; tes cours ne bougent pas.
+- **S'inscrire** : à la première ouverture, choisis ton nom, ton e-mail et un mot de passe, et entre le code du serveur (`APP_PASSWORD`). Il n'y a qu'un compte : les inscriptions se ferment ensuite, et `APP_PASSWORD` ne permet pas d'entrer.
+- **Se connecter** : e-mail et mot de passe. « Rester connecté » garde la session 30 jours ; sinon elle s'arrête avec le navigateur, au plus tard après un jour.
+- **Les paramètres** (ton initiale, en haut à droite) : Profil, Sécurité, Préférences, Claude et Sauvegardes. Changer l'e-mail ou le mot de passe demande le mot de passe actuel. Changer le mot de passe, ou « Déconnecter les autres appareils », ferme les autres sessions.
+- **Mot de passe oublié** : change `APP_PASSWORD`, redéploie, puis ouvre « Mot de passe oublié » pour entrer ce nouveau code et choisir un mot de passe. Tes cours ne bougent pas. Un code ne sert qu'une fois.
 - **Connexion à Claude** : « Tester la connexion » vérifie que Claude répond. Le jeton reste dans la variable `CLAUDE_CODE_OAUTH_TOKEN` du serveur : pour le changer, lance `claude setup-token` sur ton PC, remplace la variable et redéploie.
 
 **Choix technique** : un seul compte (`server/account.js`, fichier `/data/account.json`, mot de passe haché avec scrypt), sans invitations, car l'appli n'a qu'un utilisateur. Le jeton Claude n'est jamais saisi dans l'appli : Anthropic interdit de collecter les jetons d'abonnement d'autres personnes.

@@ -2,7 +2,8 @@
 import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes, correct, dirOf } from './terms.js';
-import { NAME, NAME_AR, LOGO, ICON } from './brand.js';
+import { NAME, NAME_AR, ICON } from './brand.js';
+import { createAuth } from './auth.js';
 import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
 import { families } from './graph.js';
@@ -57,7 +58,9 @@ const ICONS = {
   search: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
-  x: '<path d="M6 6l12 12M18 6L6 18"/>'
+  x: '<path d="M6 6l12 12M18 6L6 18"/>',
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
+  eyeoff: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 4l16 16"/>'
 };
 function icon(name, size) {
   const s = document.createElementNS(SVGNS, 'svg');
@@ -149,7 +152,7 @@ function markTerms(text, terms) {
 /* ============================== API ============================== */
 async function api(path, opt = {}) {
   const r = await fetch(path, { method: opt.method || 'GET', headers: opt.body ? { 'Content-Type': 'application/json' } : {}, body: opt.body ? JSON.stringify(opt.body) : undefined, credentials: 'same-origin' });
-  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('auth'); }
+  if (r.status === 401 && path !== '/api/login') { auth.show(); throw new Error('auth'); }
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error || 'Erreur ' + r.status), { status: r.status });
   return j;
@@ -165,7 +168,7 @@ let quiz = null, rv = null, gsel = null, showCourseNodes = true, gmode = (() => 
 const prevStage = new Map();
 
 const meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };   // matières, modules, professeurs, élèves
-const account = { name: '', email: '', account: false };
+const account = { name: '', email: '' };
 async function loadMeta() {
   try {
     const next = await api('/api/meta'), old = new Map(meta.modules.map(m => [m.id, m]));
@@ -193,6 +196,7 @@ const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 const COURSE_TABS = [['resume', 'Comprendre'], ['fiches', 'Réviser'], ['atelier', 'Source']];
 const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
 const MODULE_TABS = [['cours', 'Cours'], ['prochain', 'Prochain cours'], ['synthese', 'Synthèse'], ['examen', 'Examen et glossaire']];
+const ACCOUNT_TABS = [['profil', 'Profil'], ['securite', 'Sécurité'], ['preferences', 'Préférences'], ['claude', 'Claude'], ['sauvegardes', 'Sauvegardes']];
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/'); focusOn = '';
   if (p[0] === 'c' && p[1]) {
@@ -203,7 +207,8 @@ function parseHash() {
   else if (p[0] === 'm' && p[1]) route = { name: 'module', id: p[1], tab: MODULE_TABS.some(([k]) => k === p[2]) ? p[2] : 'cours' };
   else if (p[0] === 'exam' && p[1]) route = { name: 'exam', id: p[1] };
   else if (p[0] === 'graph') route = { name: 'graph', scope: ['subject', 'module', 'course'].includes(p[1]) && p[2] ? { kind: p[1], id: p[2] } : null };
-  else if (['review', 'ask', 'manage', 'account', 'recordings', 'courses'].includes(p[0])) route = { name: p[0] };
+  else if (['review', 'ask', 'manage', 'recordings', 'courses'].includes(p[0])) route = { name: p[0] };
+  else if (p[0] === 'account') route = { name: 'account', tab: ACCOUNT_TABS.some(([k]) => k === p[1]) ? p[1] : 'profil' };
   else if (p[0] === 'search') route = { name: 'search', q: (() => { try { return decodeURIComponent(p.slice(1).join('/')); } catch { return p.slice(1).join('/'); } })() };
   else route = { name: 'home' };
 }
@@ -226,20 +231,8 @@ async function onRoute() {
 }
 
 /* ============================== connexion ============================== */
-async function showLogin() {
-  const box = $('#login'); if (!box.hidden && box.firstChild) return; box.hidden = false;
-  const withEmail = await fetch('/api/login').then(r => r.json()).then(j => j.account).catch(() => false);
-  const mail = withEmail ? h('input', { type: 'email', placeholder: 'E-mail', autocomplete: 'username', 'aria-label': 'E-mail' }) : null;
-  const inp = h('input', { type: 'password', placeholder: 'Mot de passe', autocomplete: 'current-password', 'aria-label': 'Mot de passe' });
-  const err = h('div', { class: 'small', role: 'alert', style: 'color:var(--bad);min-height:20px' });
-  const form = h('form', { class: 'loginbox', onsubmit: async e => {
-    e.preventDefault();
-    try { await api('/api/login', { method: 'POST', body: { email: mail?.value, password: inp.value } }); box.hidden = true; box.replaceChildren(); init(); }
-    catch (er) { err.textContent = er.message; inp.select(); }
-  } }, h('h1', {}, h('img', { src: LOGO, alt: NAME, width: 320, height: 250 })), h('div', { class: 'mute' }, 'Écoute. Comprends. Retiens.'), mail, inp, err, h('button', { class: 'btn pri', style: 'width:100%' }, 'Entrer'));
-  box.replaceChildren(form);
-  setTimeout(() => (mail || inp).focus(), 50);
-}
+let started = false;   // une session qui expire en plein cours se rouvre sans recharger l'appli
+const auth = createAuth({ h, icon, api, onEnter: () => started ? onRoute() : init() });
 
 /* ============================== Whisper (dans le navigateur) ============================== */
 const MODELS = {
@@ -878,7 +871,7 @@ function paintTop() {
   if (route.name === 'home') {
     const hr = new Date().getHours(), ds = new Date().toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
     a = (hr < 5 ? 'Bonne nuit' : hr < 18 ? 'Bonjour' : 'Bonsoir') + (nm ? ', ' + nm : '') + ' ✦'; b = ds.charAt(0).toUpperCase() + ds.slice(1);
-  } else [a, b] = { account: ['Mon compte', 'Ton identité, la connexion à Claude et tes réglages'], courses: ['Mes matières', 'Choisis une matière pour voir ses modules'], review: ['Révision espacée', 'Les fiches à revoir aujourd’hui'], graph: ['Graphe de connaissances', 'Les notions reliées entre tous tes cours'],
+  } else [a, b] = { account: ['Mon compte', 'Profil, sécurité et réglages'], courses: ['Mes matières', 'Choisis une matière pour voir ses modules'], review: ['Révision espacée', 'Les fiches à revoir aujourd’hui'], graph: ['Graphe de connaissances', 'Les notions reliées entre tous tes cours'],
     search: ['Recherche', 'Cours, notions, notes, transcriptions'], ask: ['Demander à mes cours', 'Une réponse tirée de tes cours et de tes notes'] }[route.name];
   put(t, h('b', {}, a), h('small', {}, b));
 }
@@ -1222,34 +1215,46 @@ function viewManage() {
 
 /* ============================== mon compte ============================== */
 function viewAccount() {
-  const field = (label, props, hint) => { const i = h('input', { class: 'sub-in', ...props }); return [i, h('label', { class: 'field' }, h('span', {}, label), i, hint ? h('small', { class: 'mute' }, hint) : null)]; };
-  const has = account.account;
-  const [name, fName] = field('Nom', { value: account.name || meName(), autocomplete: 'name', required: true, dir: 'auto' });
-  const [mail, fMail] = field('E-mail', { type: 'email', value: account.email, autocomplete: 'username', required: true }, 'Il sert seulement à te connecter.');
-  const [next, fNext] = field(has ? 'Nouveau mot de passe (facultatif)' : 'Choisis un mot de passe', { type: 'password', autocomplete: 'new-password', minlength: 8, required: !has }, '8 caractères au minimum.');
-  const [now, fNow] = field(has ? 'Mot de passe actuel' : 'Mot de passe utilisé aujourd’hui', { type: 'password', autocomplete: 'current-password', required: true }, has ? 'Pour confirmer que c’est bien toi.' : 'Celui de la variable APP_PASSWORD.');
-  const form = h('form', { class: 'guide', onsubmit: async e => {
-    e.preventDefault(); const pw = !!next.value;
-    try { Object.assign(account, await api('/api/account', { method: 'POST', body: { name: name.value, email: mail.value, password: next.value, current: now.value } })); await loadMeta(); render(); flash(!has ? 'Compte créé. Connecte-toi désormais avec ton e-mail et ton nouveau mot de passe.' : pw ? 'Mot de passe changé : tes autres appareils sont déconnectés.' : 'Compte enregistré.'); }
-    catch (er) { flash(er.message); }
-  } }, h('div', { class: 'grow2' }, fName, fMail, fNext, fNow), h('div', {}, h('button', { class: 'btn pri' }, has ? 'Enregistrer' : 'Créer mon compte')));
+  return h('div', { class: 'narrow' }, tabBar(ACCOUNT_TABS, route.tab, k => '#/account/' + k), { profil: accountProfile, securite: accountSecurity, preferences: accountPrefs, claude: accountClaude, sauvegardes: () => [backupCard()] }[route.tab]());
+}
+/** Carte avec un formulaire du compte : l'envoi met à jour le compte affiché. */
+function accountForm(title, hint, fields, button, path, body, done) {
+  const btn = h('button', { class: 'btn pri' }, button);
+  return h('form', { class: 'card', onsubmit: async e => {
+    e.preventDefault(); btn.disabled = true;
+    try { Object.assign(account, await api(path, { method: 'POST', body: body() })); await loadMeta(); render(); flash(done); } catch (er) { flash(er.message); btn.disabled = false; }
+  } }, h('h2', {}, title), h('p', { class: 'mute' }, hint), h('div', { class: 'grow2' }, fields), h('div', { class: 'row', style: 'margin-top:18px' }, btn));
+}
+function accountProfile() {
+  const [name, fName] = auth.field('Nom', { value: account.name, autocomplete: 'name', maxlength: 80, dir: 'auto' });
+  const [now, fNow] = auth.field('Mot de passe actuel', { type: 'password', autocomplete: 'current-password', required: false }, 'Pour changer d’e-mail, confirme que c’est bien toi.');
+  const [mail, fMail] = auth.field('E-mail', { type: 'email', value: account.email, autocomplete: 'username', oninput: () => { fNow.hidden = !(now.required = mail.value.trim().toLowerCase() !== account.email); } }, 'Il sert seulement à te connecter.');
+  fNow.hidden = true;
+  return [h('div', { class: 'card me' }, h('span', { class: 'avatar big' }, initialOf(account.name)), h('div', {}, h('h2', { dir: 'auto' }, account.name), h('span', { class: 'mute' }, account.email)), h('span', { class: 'chip' }, courses.size + ' cours · ' + meta.modules.length + (meta.modules.length > 1 ? ' modules' : ' module'))),
+    accountForm('Profil', 'Ton nom apparaît sur l’accueil et comme auteur de tes notes.', [fName, fMail, fNow], 'Enregistrer', '/api/account', () => ({ name: name.value, email: mail.value, current: now.value }), 'Profil enregistré.')];
+}
+function accountSecurity() {
+  const [now, fNow] = auth.field('Mot de passe actuel', { type: 'password', autocomplete: 'current-password' }), [next, fNext] = auth.field('Nouveau mot de passe', { type: 'password', autocomplete: 'new-password', minlength: 8, maxlength: 200 }, '8 caractères au minimum.');
+  return [accountForm('Mot de passe', 'Le changer déconnecte tes autres appareils.', [fNow, fNext], 'Changer le mot de passe', '/api/account/password', () => ({ current: now.value, password: next.value }), 'Mot de passe changé : tes autres appareils sont déconnectés.'),
+    h('div', { class: 'card' }, h('h2', {}, 'Appareils connectés'), h('p', { class: 'mute' }, 'Téléphone perdu ou ordinateur partagé ? Déconnecte tout, sauf l’appareil que tu utilises maintenant.'),
+      h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await api('/api/account/sessions', { method: 'POST', body: {} }); flash('Tes autres appareils sont déconnectés.'); } catch (e) { flash(e.message); } } }, icon('lock', 17), 'Déconnecter les autres appareils'),
+        h('button', { class: 'btn ghost danger', onclick: async () => { try { await api('/api/logout', { method: 'POST' }); location.hash = '#/connexion'; location.reload(); } catch (e) { flash(e.message); } } }, icon('logout', 17), 'Se déconnecter ici')))];
+}
+function accountPrefs() {
+  const dark = document.documentElement.dataset.theme === 'dark', theme = (on, label) => h('button', { class: 'chipbtn' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { if (!on) { toggleTheme(); renderMain(); } } }, label);
+  return [h('div', { class: 'card' }, h('h2', {}, 'Cet appareil'), h('p', { class: 'mute' }, 'Ces réglages ne changent que sur l’appareil que tu utilises.'),
+    h('div', { class: 'grow2' }, h('div', { class: 'field' }, h('span', {}, 'Thème'), h('div', { class: 'row' }, theme(!dark, 'Clair'), theme(dark, 'Sombre'))), h('label', { class: 'field' }, h('span', {}, 'Modèle de transcription'), modelSelect()))),
+  hasApk ? h('div', { class: 'card' }, h('h2', {}, 'Application Android'), h('p', { class: 'mute' }, 'Installe Rihla sur ton téléphone. Si une ancienne version est déjà installée, désinstalle-la avant.'), h('a', { class: 'btn', href: '/downloads/cours-studio.apk', download: 'Rihla.apk' }, icon('down', 17), 'Télécharger l’application')) : null];
+}
+function accountClaude() {
   const state = h('span', { class: 'chip' }, 'Pas encore testée');
   const test = h('button', { class: 'btn', onclick: async () => {
     test.disabled = true; state.className = 'chip'; state.textContent = 'Test en cours…';
     try { const r = await api('/api/claude/test', { method: 'POST' }); state.className = 'chip ' + (r.ok ? 'ok' : 'warn'); state.textContent = r.ok ? 'Claude répond' : r.error; } catch (e) { state.className = 'chip warn'; state.textContent = e.message; }
     test.disabled = false;
   } }, icon('spark', 17), 'Tester la connexion');
-  const mods = meta.modules.filter(m => !m.closed);
-  return h('div', { class: 'mgrid' },
-    h('div', { class: 'card' }, h('h2', {}, has ? 'Mon compte' : 'Créer mon compte'), form),
-    h('div', { class: 'card' }, h('h2', {}, 'Connexion à Claude'), h('p', { class: 'mute' }, 'Les analyses utilisent ton abonnement Claude, grâce au jeton enregistré sur ton serveur.'), h('div', { class: 'row' }, test, state),
-      h('details', { class: 'how2' }, h('summary', {}, 'Ajouter ou changer le jeton'), h('ol', {}, h('li', {}, 'Sur ton PC, lance ', h('code', {}, 'claude setup-token'), ' et connecte-toi à Claude.'), h('li', {}, 'Dans DockPanel, colle le jeton dans la variable ', h('code', {}, 'CLAUDE_CODE_OAUTH_TOKEN'), '.'), h('li', {}, 'Redéploie, puis reviens tester ici.')), h('p', { class: 'mute small' }, 'Le jeton reste sur ton serveur : il ne passe jamais par cette page.'))),
-    h('div', { class: 'card' }, h('h2', {}, 'Mes modules en cours'), mods.length ? h('div', { class: 'row' }, mods.map(m => h('button', { class: 'chipbtn', style: '--sc:' + modColor(m), onclick: () => go('#/m/' + m.id) }, m.name + ' · ' + modCourses(m).length + ' cours'))) : h('p', { class: 'mute' }, 'Aucun module en cours. Tu peux en créer un en enregistrant un cours.')),
-    backupCard(),
-    h('div', { class: 'card' }, h('h2', {}, 'Réglages de cet appareil'), h('label', { class: 'field' }, h('span', {}, 'Modèle de transcription'), modelSelect()),
-      h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn', onclick: toggleTheme }, icon('sun', 17), 'Thème clair ou sombre'),
-        hasApk ? h('a', { class: 'btn', href: '/downloads/cours-studio.apk', download: 'Rihla.apk' }, icon('down', 17), 'Application Android') : null,
-        h('button', { class: 'btn ghost danger', onclick: async () => { await api('/api/logout', { method: 'POST' }).catch(() => {}); courses.clear(); showLogin(); } }, icon('logout', 17), 'Se déconnecter'))));
+  return [h('div', { class: 'card' }, h('h2', {}, 'Connexion à Claude'), h('p', { class: 'mute' }, 'Les analyses utilisent ton abonnement Claude, grâce au jeton enregistré sur ton serveur.'), h('div', { class: 'row' }, test, state),
+    h('details', { class: 'how2' }, h('summary', {}, 'Ajouter ou changer le jeton'), h('ol', {}, h('li', {}, 'Sur ton PC, lance ', h('code', {}, 'claude setup-token'), ' et connecte-toi à Claude.'), h('li', {}, 'Dans DockPanel, colle le jeton dans la variable ', h('code', {}, 'CLAUDE_CODE_OAUTH_TOKEN'), '.'), h('li', {}, 'Redéploie, puis reviens tester ici.')), h('p', { class: 'mute small' }, 'Le jeton reste sur ton serveur : il ne passe jamais par cette page.')))];
 }
 
 /* ============================== questions sur les cours ============================== */
@@ -2104,14 +2109,14 @@ function initGraph() {
 /* ============================== démarrage ============================== */
 async function init() {
   try { const [, , me] = await Promise.all([refreshList(), loadMeta(), api('/api/me')]); Object.assign(account, me); } catch { return; }
-  render(); await onRoute(); startPolling();
+  started = true; render(); await onRoute(); startPolling();
   pcDaily().catch(console.error); setInterval(() => pcDaily().catch(console.error), 3600e3);
   fetch('/downloads/cours-studio.apk', { method: 'HEAD' }).then(r => { if (r.ok) { hasApk = true; if (route.name === 'account') renderMain(); } }).catch(() => {});
 }
-addEventListener('hashchange', onRoute);
+addEventListener('hashchange', () => auth.isOpen() ? auth.onHash() : onRoute());
 addEventListener('beforeunload', e => { if (rec.active || imp) { e.preventDefault(); e.returnValue = ''; } });
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && rec.active && !rec.wake) { try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
 // Sans carte graphique exploitable, Whisper « small » tourne à peu près en temps réel (1 h de cours = 1 h d'attente) :
 // on démarre alors sur « base », environ 3 à 4 fois plus rapide, tant que tu n'as pas choisi un autre modèle.
 const gpuReady = detectGpu().then(g => { if (!g.gpu && !localStorage.getItem('cs-model')) modelKey = 'base'; });
-(async () => { try { await gpuReady; await api('/api/me'); await init(); } catch { /* showLogin() déjà appelé */ } })();
+(async () => { try { await gpuReady; await api('/api/me'); await init(); } catch { /* la page de connexion est déjà ouverte */ } })();
