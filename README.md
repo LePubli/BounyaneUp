@@ -139,6 +139,8 @@ Pour les élèves, une case par module dans « Élèves » ouvre le livre, sans 
 
 **Fichiers** : `public/booklet.js` (contenu), `public/modulebook.js` (fenêtre du livre), `server/pages.js` (pages des PDF en images, avec poppler), `public/print.js` et `public/print.css` (mise en page), `public/fonts/amiri.woff2` (calligraphie, licence OFL dans le même dossier).
 
+**Bannières** : classe `.zel` dans `public/theme.css`, motif `public/icons/zellige.svg`. Les couleurs des modules sont dans `ZELLIGE` (`public/app.js`), une par module dans l'ordre de création, assez foncées pour un texte blanc.
+
 **Nom et logo** : `public/brand.js` pour l'interface et les PDF. À changer avec lui : `public/index.html` (titre), `public/manifest.webmanifest` (site installé sur un téléphone ou un PC), `public/icons/` (les PNG sont des exports des SVG), `mobile/capacitor.config.json`, `mobile/www/index.html` et `mobile/res/` (icône et écran de démarrage Android). L'icône de l'onglet montre le livre seul : à 16 pixels, la calligraphie est illisible. La police arabe (Noto Naskh Arabic, licence OFL) est dans `public/fonts/`.
 
 ## Mon compte

@@ -750,13 +750,20 @@ function renderMain() {
   if (rec.active) tickUI();
   updateModelUI();
 }
+/** Bannière d'accueil : motif de zellige et « رحلة » en calligraphie (styles : .zel dans theme.css). */
+const homeBanner = (tag, title, text, ...acts) => h('section', { class: 'rhero zel' },
+  h('div', { class: 'rh-body' }, h('span', { class: 'pill' }, tag), h('h2', { dir: 'auto' }, title), h('p', { class: 'rh-meta', dir: 'auto' }, text), h('div', { class: 'rh-act' }, acts)),
+  h('div', { class: 'zseal', 'aria-hidden': 'true' }, h('bdi', { lang: 'ar', dir: 'rtl' }, NAME_AR)));
+// une couleur par module, dans l'ordre de création ; la dernière est assez foncée pour un texte blanc
+const ZELLIGE = [['#6b5cf0', '#a04fe0'], ['#0b8577', '#2f78c4'], ['#d4472b', '#c93484'], ['#2563c9', '#1583a8'], ['#a35a08', '#c2453a'], ['#8a3fd1', '#cf3b8f'], ['#4c7d1b', '#0f8568'], ['#3f4fb5', '#6d4bd8']];
+const zellige = mo => { const [a, b] = ZELLIGE[[...meta.modules].sort((x, y) => x.created - y.created).indexOf(mo) % ZELLIGE.length]; return '--z1:' + a + ';--z2:' + b; };
 function viewWelcome() {
-  if (isStudent()) return h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Bienvenue'), h('h2', {}, meta.modules.length ? 'Ton module est prêt, les cours arrivent.' : 'Rejoins ton premier module.'),
-    h('p', { style: 'max-width:640px;color:var(--soft)' }, meta.modules.length ? 'Chaque cours apparaît ici dès qu’il est analysé, avec son résumé, ses fiches et son quiz.' : 'Demande un lien d’invitation à la personne qui gère tes cours, puis colle-le ici.'),
-    h('p', { class: 'row' }, h('button', { class: 'btn' + (meta.modules.length ? '' : ' pri'), onclick: openJoin }, icon('plus'), 'Rejoindre un module')));
-  return h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Bienvenue'), h('h2', {}, 'Profite du cours. Je m’occupe du reste.'),
-    h('p', { class: 'soft', style: 'max-width:640px;color:var(--soft)' }, 'Lance l’écoute d’un cours Zoom ou d’un replay : il est transcrit en direct, puis ' + aiName() + ' prépare le résumé, les points clés, les fiches de révision, la mindmap et relie les notions entre tous tes cours.'),
-    h('p', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Cours avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'Cours à partir d’un support ou de notes')));
+  if (isStudent()) return homeBanner('Bienvenue', meta.modules.length ? 'Ton module est prêt, les cours arrivent.' : 'Rejoins ton premier module.',
+    meta.modules.length ? 'Chaque cours apparaît ici dès qu’il est analysé, avec son résumé, ses fiches et son quiz.' : 'Demande un lien d’invitation à la personne qui gère tes cours, puis colle-le ici.',
+    h('button', { class: 'btn' + (meta.modules.length ? '' : ' pri'), onclick: openJoin }, icon('plus'), 'Rejoindre un module'));
+  return homeBanner('Bienvenue', 'Profite du cours. Je m’occupe du reste.',
+    'Lance l’écoute d’un cours Zoom ou d’un replay : il est transcrit en direct, puis ' + aiName() + ' prépare le résumé, les points clés, les fiches de révision, la mindmap et relie les notions entre tous tes cours.',
+    h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Cours avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'Cours à partir d’un support ou de notes'));
 }
 
 /* ============================== accueil : tableau de bord ============================== */
@@ -775,14 +782,6 @@ function weekStats() {
   let streak = 0;
   for (let i = 0; i < 400; i++) { const d = new Date(t0.getFullYear(), t0.getMonth(), t0.getDate() - i); if ((act[ymd(d)] || 0) > 0) streak++; else if (i > 0) break; }
   return { days, streak, week: days.reduce((n, d) => n + d.rev, 0), added: days.reduce((n, d) => n + d.add, 0) };
-}
-
-function ringArt(col) {
-  return S('svg', { viewBox: '0 0 250 170', 'aria-hidden': 'true' },
-    S('circle', { cx: 125, cy: 84, r: 66, fill: col, 'fill-opacity': .13 }), S('circle', { cx: 125, cy: 84, r: 48, fill: 'none', stroke: col, 'stroke-opacity': .5, 'stroke-width': 2 }),
-    S('circle', { cx: 125, cy: 84, r: 29, fill: 'none', stroke: col, 'stroke-opacity': .35, 'stroke-width': 2 }),
-    S('path', { d: 'M89 86c17-24 35-33 53-27 12 4 21 15 25 27-16 24-34 34-52 29-13-4-22-15-26-29z', fill: 'none', stroke: col, 'stroke-width': 2.2 }),
-    S('circle', { cx: 125, cy: 84, r: 5, fill: col }));
 }
 
 function rhythmChart(days) {
@@ -827,9 +826,7 @@ function viewHome() {
   const [first, ...rest] = todayActions({ modules: isStudent() ? [] : open, courses: [...courses.values()], pending: isStudent() ? () => null : pendingOf, due: todayList().length, practice: todo, proposed: toValidate() }).map(actionOf);
   const next = rest.filter(x => x.icon !== 'check').slice(0, 4);   // les actions à cocher ont déjà leur bloc sur la page
   if (pcLate() && !pcState.ready && !pcBusy) next.push({ icon: 'down', color: '#36a6e8', title: 'Copier la sauvegarde sur ce PC', text: 'La copie du jour n’est pas encore faite.', fn: pcGo });
-  const hero = h('section', { class: 'rhero', style: '--sc:' + first.color }, h('div', { class: 'rh-body' }, h('span', { class: 'pill' }, first.tag), h('h2', { dir: 'auto' }, first.title), h('p', { class: 'rh-meta', dir: 'auto' }, first.text),
-      h('div', { class: 'rh-act' }, h('button', { class: 'btn pri', onclick: first.fn }, icon(first.icon, 17), first.label), first.alt ? h('button', { class: 'btn', onclick: first.alt[1] }, first.alt[0]) : null)),
-    h('div', { class: 'rh-art' }, ringArt(first.color)));
+  const hero = homeBanner(first.tag, first.title, first.text, h('button', { class: 'btn pri', onclick: first.fn }, icon(first.icon, 17), first.label), first.alt ? h('button', { class: 'btn', onclick: first.alt[1] }, first.alt[0]) : null);
   const allCards = [...courses.values()].flatMap(c => arr(c.cards)), mastered = allCards.filter(k => (k.box || 0) >= 3).length;
   const mins = Math.round([...courses.values()].reduce((n, c) => n + (c.words || 0), 0) / 140), analysed = [...courses.values()].filter(c => c.analysis).length;
   const metric = (cls, ic, val, lab, sub) => h('div', { class: 'metric ' + cls }, h('span', { class: 'mi' }, icon(ic, 18)), h('b', {}, val), h('small', {}, lab + (sub ? '  ·  ' + sub : '')));
@@ -1061,6 +1058,7 @@ const courseRows = list => h('section', { class: 'modcard' }, list.map(courseRow
 function moduleTile(mo) {
   const sy = mo.synth, list = modCourses(mo), done = list.filter(c => c.analysis).length, work = modWorking(mo), next = classOf(mo);
   return h('button', { class: 'mlive', style: '--sc:' + modColor(mo), onclick: () => go('#/m/' + mo.id) },
+    h('div', { class: 'zel zstrip', style: zellige(mo) }),
     h('div', { class: 'lh' }, h('span', { class: 'livebadge' }, h('i', { class: 'pulse' + (work ? ' busy' : '') }), subjectOf(mo.subjectId)?.name || 'Sans matière'),
       mo.closed ? h('span', { class: 'chip ok' }, 'Clôturé') : work ? h('span', { class: 'chip warn' }, 'Mise à jour…') : next ? h('span', { class: 'chip' }, 'Cours ' + inDays(next.wait)) : null),
     h('h3', { dir: 'auto' }, mo.name),
@@ -1602,7 +1600,7 @@ function viewModule(mo) {
       : h('button', { class: 'btn' + (closedFinal ? ' pri' : ' ghost'), disabled: !done.length, onclick: () => moduleBook.open(mo) }, icon('down', 18), closedFinal ? 'Télécharger le livre du module' : 'Livre du module (PDF)'),
     sy ? h('button', { class: 'btn ghost', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down', 18), 'Synthèse (.md)') : null);
   const open = editFor === mo.id;
-  const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, isStudent() ? h('h1', { class: 'page', dir: 'auto' }, mo.name) : title),
+  const head = h('div', { class: 'head zel zhead', style: zellige(mo) }, h('div', { class: 'grow' }, isStudent() ? h('h1', { class: 'page', dir: 'auto' }, mo.name) : title),
     h('div', { class: 'row' }, isStudent() ? null : h('button', { class: 'btn sm', onclick: () => { editFor = open ? '' : mo.id; renderMain(); } }, open ? 'Terminé' : 'Modifier'),
       h('button', { class: 'btn sm ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 16), 'Graphe')));
   const supports = list.flatMap(c => supportsOf(c).map(n => ({ c, n }))), next = classOf(mo), pill = (ic, x, cls = '') => h('span', { class: 'cpill ' + cls }, ic ? icon(ic, 14) : null, x);

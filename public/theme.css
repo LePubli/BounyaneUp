@@ -142,14 +142,11 @@ select.sel option { background: var(--panel); color: var(--ink); }
 /* ------------------------------ accueil ------------------------------ */
 .dash { padding-top: 4px; }
 
-.rhero { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1fr) 246px; gap: 14px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow); padding: 24px 22px 24px 34px; }
-.rhero::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 9px; background: linear-gradient(180deg, var(--sc), color-mix(in srgb, var(--sc) 55%, #ffb35c)); }
+.rhero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 24px; align-items: center; min-height: 250px; border-radius: 22px; box-shadow: var(--shadow); padding: 28px 40px; }
 .pill { display: inline-block; font: 700 10px/1 var(--sans); letter-spacing: .12em; text-transform: uppercase; padding: 7px 12px; border-radius: 99px; background: color-mix(in srgb, var(--sc) 13%, var(--panel)); color: color-mix(in srgb, var(--sc) 78%, var(--ink)); }
-.rhero h2 { font: 800 26px/1.18 var(--sans); letter-spacing: -.015em; margin: 14px 0 6px; }
-.rh-meta { margin: 0 0 18px; color: var(--mute); font-size: 13px; }
+.rhero h2 { font: 800 32px/1.18 var(--sans); letter-spacing: -.015em; margin: 14px 0 6px; }
+.rh-meta { margin: 0 0 20px; max-width: 62ch; font-size: 14px; }
 .rh-act { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.rh-art { background: color-mix(in srgb, var(--sc) 8%, var(--panel)); border-radius: 14px; padding: 10px 10px 12px; text-align: center; }
-.rh-art svg { width: 100%; height: auto; display: block; }
 
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
 .metric { position: relative; border-radius: 14px; padding: 16px 18px; color: #fff; box-shadow: 0 16px 30px -18px rgba(60, 40, 160, .55); display: grid; gap: 2px; min-height: 100px; align-content: end; }
@@ -163,7 +160,7 @@ select.sel option { background: var(--panel); color: var(--ink); }
 .rchart .ga { fill: var(--acc); font: 600 9.5px var(--sans); } .rchart .gz { fill: var(--line2); }
 
 .mgrid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; }
-.mlive { background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--sc); border-radius: 16px; box-shadow: var(--shadow); }
+.mlive { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); }
 .mlive:hover { transform: translateY(-2px); border-color: var(--sc); }
 .mlive h3 { font: 800 18px var(--sans); text-transform: none; letter-spacing: -.01em; color: var(--ink); }
 .mlive p { color: var(--soft); } .mlive .bar span { background: var(--sc); }
@@ -250,8 +247,7 @@ mark.hl { background: color-mix(in srgb, var(--h) 15%, transparent); color: colo
   .ibtn, .avatar { width: 40px; height: 40px; }
   #sres { position: fixed; left: 10px; right: 10px; top: calc(60px + env(safe-area-inset-top)); width: auto; }
   .wrap { padding: 8px 14px calc(104px + env(safe-area-inset-bottom)); }
-  .rhero { grid-template-columns: 1fr; padding: 20px 18px 20px 24px; } .rh-art { display: none; } .rhero h2 { font-size: 22px; }
-
+  .rhero { grid-template-columns: 1fr; min-height: 0; padding: 24px 20px; } .rhero h2 { font-size: 22px; }
   .metric { min-height: 92px; padding: 14px; } .metric b { font-size: 19px; }
   .livehero { padding: 20px 18px; }
   .rich p { font-size: 16.5px; } .rich p.lead { font-size: 17px; }
@@ -510,3 +506,17 @@ body.resizing { cursor: col-resize; user-select: none; }
 .bookopt input { flex: none; margin-top: 4px; } .bookopt b, .bookopt small { display: block; } .bookmore summary { cursor: pointer; font-weight: 600; } .bookmore[open] summary { margin-bottom: 8px; }
 .bookrows { display: grid; gap: 6px; margin-top: 12px; } .bookrow { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border: 1px solid var(--line2); border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .bookrow span { min-width: 0; overflow-wrap: anywhere; } .bookrow small { flex: none; }
 .bookperm { gap: 8px; margin-top: 10px; }
+
+/* bannières : motif de zellige (icons/zellige.svg) sur un dégradé, plus discret côté texte. Le texte reste blanc dans les deux thèmes. */
+.zel { --z1: #6b4ef0; --z2: #d03a92; position: relative; overflow: hidden; isolation: isolate; color: #fff; background: linear-gradient(115deg, var(--z1), var(--z2)); }
+.rhero.zel { background: linear-gradient(115deg, var(--z1), #9145d6 50%, var(--z2)); }
+.zel::before { content: ""; position: absolute; inset: 0; z-index: -1; background: url(/icons/zellige.svg) 0 0 / 92px; opacity: .42; -webkit-mask-image: linear-gradient(90deg, #00000014 30%, #000); mask-image: linear-gradient(90deg, #00000014 30%, #000); }
+:root[data-theme="dark"] .zel::after { content: ""; position: absolute; inset: 0; z-index: -1; background: #13141f3d; }
+.zel :is(h1, h2, .title-in, .rh-meta) { color: #fff; } .zel .title-in:is(:hover, :focus) { border-bottom-color: #ffffff90; }
+.zel .pill { padding-left: 0; background: none; color: #fff; }
+.zel .btn, .zel .btn.ghost { background: #1b164440; border: 1px solid #ffffff80; color: #fff; box-shadow: none; } .zel .btn:hover:not(:disabled) { background: #1b164470; }
+:root .zel .rh-act .btn.pri { background: #fff; border-color: #fff; color: #4b35b5; } :root .zel .rh-act .btn.pri:hover:not(:disabled) { background: #f1efff; } .zel :is(.btn, .title-in):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.zseal { display: grid; place-items: center; width: 192px; height: 192px; margin-right: 20px; border-radius: 50%; background: #1b1644e0; outline: 1.5px solid #f3cf8b; outline-offset: -10px; } .zseal bdi { font: 400 76px/1 Amiri, "Noto Naskh Arabic", serif; color: #f3cf8b; transform: translateY(-4px); }
+.zstrip { flex: none; height: 104px; margin: -18px -20px 6px; } .zstrip::before { background-size: 64px; -webkit-mask-image: linear-gradient(90deg, #00000080 30%, #000); mask-image: linear-gradient(90deg, #00000080 30%, #000); }
+.cv > .zhead { align-items: flex-end; min-height: 132px; margin-bottom: 14px; padding: 22px 26px; border-radius: 20px; } .zhead::before { background-size: 72px; }
+@media (max-width: 900px) { .zseal { display: none; } .zstrip { height: 84px; } .cv > .zhead { min-height: 0; padding: 20px 18px; } }
