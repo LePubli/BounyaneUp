@@ -483,3 +483,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 .doclist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px; }
 .doc { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); color: var(--ink); font-weight: 600; text-decoration: none; } .doc:hover { border-color: var(--sc, var(--acc)); }
 .doc .ico { flex: none; color: var(--sc, var(--acc)); } .doc span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .doc small { display: block; margin-top: 2px; color: var(--mute); font-weight: 400; }
+
+/* élèves : invitations, comptes */
+.linkbox { margin-top: 10px; flex-wrap: nowrap; } .linkbox input { flex: 1; min-width: 0; max-width: none; text-overflow: ellipsis; }
+.member .avatar { flex: none; cursor: default; } .member .chips { margin-top: 10px; } .member .chipbtn { display: inline-flex; align-items: center; gap: 5px; }
+.authinv { display: flex; align-items: center; gap: 12px; padding: 13px 15px; border: 1px solid var(--line2); border-radius: 13px; background: var(--panel2); } .authinv .ico { flex: none; color: var(--acc); } .authinv b, .authinv span { display: block; overflow-wrap: anywhere; } .authinv span { color: var(--mute); font-size: 13px; }
+#bnav { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }   /* quatre entrées pour un élève, cinq sinon */

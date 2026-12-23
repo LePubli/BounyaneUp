@@ -47,7 +47,7 @@ module.exports = function createBackup({ dataDir }) {
     }
     yield Buffer.alloc(1024);
   }
-  const DATA = ['meta.json', 'asks.json', 'courses'];
+  const DATA = ['meta.json', 'asks.json', 'courses', 'members'];   // « members » : progression des élèves, sans leurs comptes (members.json)
   const list = () => fs.readdirSync(DIR).filter(f => NAME.test(f)).sort().reverse().map(name => { const st = fs.statSync(path.join(DIR, name)); return { name, size: st.size, at: st.mtimeMs }; });
   const today = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `cours-studio-${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}.tar.gz`; };
 
