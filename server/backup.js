@@ -2,7 +2,7 @@
 // Sauvegardes au format .tar.gz, écrites sans dépendance.
 // - Copie automatique : une par jour dans <DATA_DIR>/backups (7 gardées) avec cours, transcriptions, texte des notes, réglages et questions.
 // - Téléchargement complet : la même chose, plus les fichiers de notes importés et, au choix, les enregistrements audio.
-// Le mot de passe et la connexion Claude n'y figurent jamais. Restauration : voir README.
+// Les mots de passe, la connexion Claude et les clés des autres IA (ai.json) n'y figurent jamais. Restauration : voir README.
 const fs = require('fs');
 const path = require('path');
 const zlib = require('zlib');

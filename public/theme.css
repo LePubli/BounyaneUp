@@ -495,6 +495,7 @@ body.resizing { cursor: col-resize; user-select: none; }
 .accrow .grow { flex: 1; min-width: 0; } .accrow .sel, .accrow input { min-height: 38px; } .durbox .sel, .durbox input { width: 240px; max-width: 100%; text-overflow: ellipsis; } .acc .durbox .sel, .acc .durbox input { width: 280px; } .linkfoot { margin-top: 6px; } .linkfoot .grow { flex: 1; }
 .acclist { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 12px; } .acc { width: 100%; padding-top: 8px; border-top: 1px solid var(--line); } .acc small { display: block; } .accend { color: var(--bad); font-weight: 600; }
 .endnote { margin-bottom: 16px; }
+.airow p { margin: 8px 0 12px; } .airow .row { flex-wrap: wrap; } .airow .grow { flex: 1; } .airow.on { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acc) 12%, transparent); } .airow .field { margin-bottom: 12px; max-width: 420px; } .airow .chip { display: inline-flex; align-items: center; gap: 5px; } .aiform { padding-top: 12px; border-top: 1px solid var(--line); }
 @media (max-width: 760px) {
   .accrow > .grow { flex: 1 0 100%; } .accrow .durbox { flex: 1 1 180px; min-width: 0; } .accrow .durbox .sel, .accrow .durbox input { width: 100%; }
   .linkfoot .grow { flex: 1 0 100%; } .member > .row .ninfo { flex: 1 0 calc(100% - 60px); overflow-wrap: anywhere; }

@@ -2,11 +2,13 @@
 
 Anciennement « Cours Studio ». Seul le nom affiché a changé : le dépôt, le conteneur, le dossier `cours-studio`, les sauvegardes `cours-studio-…`, les variables d'environnement et l'identifiant Android gardent l'ancien nom, pour ne perdre ni données, ni réglages, ni déploiement.
 
-Écoute un cours (Zoom ou replay) → transcription en direct → Claude fait résumé, points clés, fiches, quiz, mindmap et graphe de connaissances.
+Écoute un cours (Zoom ou replay) → transcription en direct → l'IA fait résumé, points clés, fiches, quiz, mindmap et graphe de connaissances.
 
 - **Transcription** : Whisper tourne dans ton navigateur (Chrome/Edge), gratuit. Le VPS ne fait aucun calcul lourd.
 - **Audio sauvegardé** : le son est compressé dans le navigateur puis envoyé à ton serveur toutes les 5 secondes, en privé.
-- **Analyse** : le CLI `claude` dans le conteneur, avec ton abonnement Claude (pas d'API payante).
+- **Analyse** : le CLI `claude` dans le conteneur, avec ton abonnement Claude (pas d'API payante). Une autre IA est possible, avec sa clé : voir « L'IA qui analyse ».
+
+Dans ce guide, « Claude » désigne l'IA choisie, sauf pour l'abonnement et le jeton.
 
 ## Installation sur le VPS
 
@@ -103,7 +105,7 @@ Pose une question en français dans « Demander », sur tous tes cours ou sur un
 
 **Copie automatique** : une par jour dans `/data/backups`, les 7 dernières sont gardées (cours, transcriptions, texte des notes, fiches, réglages, questions). Elle protège d'une erreur, pas d'une panne du serveur, car elle est sur le même disque.
 
-**Sauvegarde complète** : dans « Mon compte », onglet Sauvegardes, télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe et le jeton Claude n'y sont jamais.
+**Sauvegarde complète** : dans « Mon compte », onglet Sauvegardes, télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe, le jeton Claude et les clés des autres IA n'y sont jamais.
 
 **Copie automatique sur ton PC** : au même endroit, choisis un dossier une seule fois (Chrome ou Edge). Chaque jour où tu ouvres l'appli sur ce PC, la sauvegarde y est copiée (7 gardées), avec les enregistrements terminés qui manquent. Si le navigateur redemande l'accès au dossier, choisis « Autoriser à chaque visite » ; sinon, l'accueil te propose de la copier. Supprimer un enregistrement dans l'appli ne le supprime pas du PC.
 
@@ -131,11 +133,33 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 
 - **Créer le compte principal** : à la première ouverture, choisis ton nom, ton e-mail et un mot de passe, et entre le code du serveur (`APP_PASSWORD`). Ce compte gère les cours. Ensuite, `APP_PASSWORD` ne permet ni d'entrer ni de s'inscrire : les élèves passent par une invitation (voir « Élèves »).
 - **Se connecter** : e-mail et mot de passe. « Rester connecté » garde la session 30 jours ; sinon elle s'arrête avec le navigateur, au plus tard après un jour.
-- **Les paramètres** (ton initiale, en haut à droite) : Profil, Sécurité, Préférences, Claude et Sauvegardes. Changer l'e-mail ou le mot de passe demande le mot de passe actuel. Changer le mot de passe, ou « Déconnecter les autres appareils », ferme les autres sessions.
+- **Les paramètres** (ton initiale, en haut à droite) : Profil, Sécurité, Préférences, IA et Sauvegardes. Un élève n'a que les trois premiers. Changer l'e-mail ou le mot de passe demande le mot de passe actuel. Changer le mot de passe, ou « Déconnecter les autres appareils », ferme les autres sessions.
 - **Mot de passe oublié** : change `APP_PASSWORD`, redéploie, puis ouvre « Mot de passe oublié » pour entrer ce nouveau code et choisir un mot de passe. Tes cours ne bougent pas. Un code ne sert qu'une fois.
-- **Connexion à Claude** : « Tester la connexion » vérifie que Claude répond. Le jeton reste dans la variable `CLAUDE_CODE_OAUTH_TOKEN` du serveur : pour le changer, lance `claude setup-token` sur ton PC, remplace la variable et redéploie.
+- **IA** : voir « L'IA qui analyse ».
 
 **Choix technique** : comptes maison (`server/password.js`, scrypt), dans deux fichiers séparés : `/data/account.json` pour le compte principal (`server/account.js`), `/data/members.json` pour les élèves (`server/members.js`). Un service de connexion externe aurait ajouté une dépendance et sorti les adresses du serveur. Le jeton Claude n'est jamais saisi dans l'appli : Anthropic interdit de collecter les jetons d'abonnement d'autres personnes.
+
+## L'IA qui analyse
+
+Claude est utilisé par défaut, avec ton abonnement. Dans « Mon compte », onglet IA, tu peux en connecter une autre et changer quand tu veux. Une seule sert à la fois, pour les prochaines demandes ; les cours déjà analysés ne bougent pas.
+
+1. Clique sur « Connecter » à côté de l'IA, crée une clé sur le site indiqué et colle-la. Pour « Autre IA », donne aussi l'adresse, par exemple `http://ollama:11434/v1`.
+2. Choisis un modèle, puis « Utiliser ». Un court essai vérifie qu'il répond avant de l'activer.
+3. « Retirer » efface la clé du serveur. Si cette IA était utilisée, Claude reprend.
+
+| IA | Coût (relevé le 23/12/2026) | À savoir |
+|---|---|---|
+| Claude | Compris dans ton abonnement | Jeton dans la variable `CLAUDE_CODE_OAUTH_TOKEN` : `claude setup-token` sur ton PC, puis redéploie. |
+| DeepSeek | Payant à l'usage, crédit d'avance ([prix](https://api-docs.deepseek.com/quick_start/pricing)) | Données traitées et gardées en Chine. `deepseek-v4-pro` ne lit pas les images : garde `deepseek-flash` pour les notes en photo. |
+| Gemini | Gratuit limité avec les modèles Flash ([conditions](https://ai.google.dev/gemini-api/terms)) | En gratuit, les cours servent à améliorer les produits de Google. En Europe, la formule payante est demandée pour une appli ouverte à d'autres personnes, et l'usage par des moins de 18 ans est interdit. |
+| Mistral | Gratuit limité, formule « Experiment » | En gratuit, les cours peuvent servir à l'entraînement. |
+| ChatGPT | Payant à l'usage | Facturé à part de l'abonnement ChatGPT. |
+| OpenRouter | 50 demandes gratuites par jour avec les modèles « gratuit » | Une analyse en utilise 4 ou 5. |
+| Autre IA | Selon le service | Tout service au format d'OpenAI, dont Ollama. |
+
+L'IA reçoit la transcription, les notes et les supports du cours. Elle ne reçoit ni les comptes ni la progression des élèves. Avec une autre IA que Claude, un PDF scanné est envoyé sous forme d'images : il faut un modèle qui les lit.
+
+**Choix technique** : un seul format pour toutes les autres IA, celui d'OpenAI (`server/ai.js`), plutôt qu'une bibliothèque par service. Une IA de plus se résume à un nom et une adresse. Les clés sont dans `/data/ai.json`, lisible par le serveur seul : elles ne reviennent jamais au navigateur, et ne sont pas dans les sauvegardes. Sur un serveur neuf, il faut donc les recoller.
 
 ## Élèves
 
@@ -152,12 +176,13 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 - **Le son** est fermé au départ. Une case l'ouvre à tous les élèves : demande d'abord l'accord du professeur.
 - **Sa progression** (fiches, quiz, examens, jours cochés) est la sienne, et ne change pas la tienne.
 - **Mot de passe oublié** : l'appli n'envoie pas d'e-mail. Clique sur « Nouveau mot de passe » à côté de l'élève et envoie-lui le lien, valable une fois pendant 2 jours.
+- **Partir** : un élève peut effacer lui-même son compte et sa progression, dans « Mon compte », onglet Sécurité.
 
 Vingt échecs par adresse IP ou trente par adresse e-mail en dix minutes bloquent les essais. La progression des élèves est dans les sauvegardes, pas leurs comptes : sur un serveur neuf, copie aussi `/data/members.json`, sinon ils devront se réinscrire.
 
 **Choix technique** : la fin d'un accès est calculée à chaque requête (date de départ et durée), pas enregistrée ni contrôlée par une tâche. Changer la durée d'un module vaut ainsi pour tous, tout de suite. Un accès retiré garde une trace, sinon le lien de la classe le rouvrirait.
 
-**Choix technique** : les élèves ont leurs propres routes (`server/student.js`), et tout ce qui n'y figure pas leur est refusé. Vérifier le rôle dans chaque route existante aurait demandé moins de code, mais un oubli aurait ouvert un accès. Aucune de ces routes n'appelle Claude : ton abonnement ne sert que tes propres demandes.
+**Choix technique** : les élèves ont leurs propres routes (`server/student.js`), et tout ce qui n'y figure pas leur est refusé. Vérifier le rôle dans chaque route existante aurait demandé moins de code, mais un oubli aurait ouvert un accès. Aucune de ces routes n'appelle l'IA : ton abonnement ne sert que tes propres demandes.
 
 ## Enregistrements audio
 
@@ -194,5 +219,5 @@ npm test                                                                        
 ## Notes
 
 - Le premier lancement télécharge le modèle Whisper (≈250 Mo, mis en cache ensuite).
-- Données : volume Docker `data` (cours, audio et connexion Claude). Voir « Sauvegardes et PDF ».
-- Si l'analyse dit « Claude n'est pas connecté » : vérifie `CLAUDE_CODE_OAUTH_TOKEN`.
+- Données : volume Docker `data` (cours, audio, comptes et clés des IA). Voir « Sauvegardes et PDF ».
+- Si l'analyse dit « Claude n'est pas connecté » : vérifie `CLAUDE_CODE_OAUTH_TOKEN`, puis « Tester la connexion » dans l'onglet IA.

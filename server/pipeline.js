@@ -1,69 +1,11 @@
 'use strict';
-// Analyse d'un cours par Claude, via le CLI `claude -p` (ton abonnement, aucune API payante).
-const { spawn, execFile } = require('child_process');
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
-
-// Le CLI vient soit d'une installation globale (Docker), soit de node_modules (Git Deploy / Nixpacks).
-const LOCAL_CLAUDE = path.join(__dirname, '..', 'node_modules', '.bin', 'claude');
-const [CLAUDE_BIN, ...CLAUDE_PREFIX] = (process.env.CLAUDE_BIN || (fs.existsSync(LOCAL_CLAUDE) ? LOCAL_CLAUDE : 'claude')).split(' '); // CLAUDE_BIN sert aux tests
-const CLAUDE_MODEL = (process.env.CLAUDE_MODEL || '').trim();
-
-class ClaudeError extends Error {}
-
-function runOnce(args, prompt, cwd, timeoutMs) {
-  return new Promise((resolve, reject) => {
-    let child;
-    try { child = spawn(CLAUDE_BIN, [...CLAUDE_PREFIX, ...args], { cwd, env: process.env }); }
-    catch (e) { return reject(new ClaudeError("Claude Code n'est pas installé dans le conteneur.")); }
-    let out = '', err = '', done = false;
-    const timer = setTimeout(() => { if (!done) { done = true; child.kill('SIGKILL'); reject(new ClaudeError('Claude a mis trop de temps à répondre.')); } }, timeoutMs);
-    child.stdout.on('data', d => out += d);
-    child.stderr.on('data', d => err += d);
-    child.on('error', e => { if (done) return; done = true; clearTimeout(timer); reject(new ClaudeError(e.code === 'ENOENT' ? "Claude Code n'est pas installé dans le conteneur." : 'Impossible de lancer Claude : ' + e.message)); });
-    child.on('close', code => { if (done) return; done = true; clearTimeout(timer); resolve({ code, out, err }); });
-    child.stdin.on('error', () => {});
-    child.stdin.end(prompt);
-  });
-}
-
-async function runClaude(prompt, timeoutMs = 15 * 60 * 1000, files = null) {
-  const base = ['-p', '--output-format', 'text'];
-  if (CLAUDE_MODEL) base.push('--model', CLAUDE_MODEL);
-  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'claude-'));
-  if (files) for (const [name, buf] of Object.entries(files)) fs.writeFileSync(path.join(cwd, name), buf);
-  try {
-    let last = '';
-    const variants = files ? [[...base, '--allowedTools', 'Read'], [...base, '--allowed-tools', 'Read']] : [[...base, '--tools', ''], base];
-    for (const args of variants) { // 2e essai si la version ne connaît pas --tools
-      const r = await runOnce(args, prompt, cwd, timeoutMs);
-      if (r.code === 0 && r.out.trim()) return r.out;
-      last = (r.err || r.out || '').trim();
-      if (!/unknown (option|argument)/i.test(last)) break;
-    }
-    const low = last.toLowerCase();
-    if (/(log ?in|not logged|authenticat|oauth|token|credential|401)/.test(low)) throw new ClaudeError("Claude n'est pas connecté sur le serveur (voir README : CLAUDE_CODE_OAUTH_TOKEN).");
-    if (/(rate limit|usage limit|quota|429|limit reached)/.test(low)) throw new ClaudeError("Limite d'usage de ton abonnement Claude atteinte. Réessaie plus tard : la transcription est gardée.");
-    throw new ClaudeError('Erreur Claude : ' + (last.slice(0, 300) || 'réponse vide'));
-  } finally { fs.rmSync(cwd, { recursive: true, force: true }); }
-}
-
-// Vérifie que Claude répond (page « Mon compte »).
-const testClaude = () => runClaude('Réponds uniquement par le mot OK.', 90 * 1000);
-
-function parseJSON(text) {
-  let s = String(text).trim().replace(/^```(?:json)?/i, '').replace(/```$/, '').trim();
-  const a = s.indexOf('{'), b = s.lastIndexOf('}');
-  if (a < 0 || b < a) throw new ClaudeError('Réponse de Claude sans JSON, réessaie.');
-  s = s.slice(a, b + 1);
-  try { return JSON.parse(s); } catch {}
-  try { return JSON.parse(s.replace(/,\s*([}\]])/g, '$1')); } catch { throw new ClaudeError('Réponse de Claude illisible, réessaie.'); }
-}
+// Analyse d'un cours par l'IA choisie (server/ai.js : Claude par défaut).
+const { execFile } = require('child_process');
+const { run, parseJSON, AIError } = require('./ai');
 
 /* ------------------------------ prompts ------------------------------ */
 const ctx = c => `Matière : ${c.subject || 'non précisée'}. Titre : ${c.title}.`;
-// Termes validés du module (server/glossary.js) : Claude les reconnaît même mal transcrits et les écrit toujours pareil.
+// Termes validés du module (server/glossary.js) : l'IA les reconnaît même mal transcrits et les écrit toujours pareil.
 const gloss = c => c.glossary ? `\nGLOSSAIRE DU MODULE (écris toujours ces termes ainsi, même s'ils sont mal transcrits) :\n${c.glossary}\n` : '';
 const pNotes = (txt, c) => `Voici un extrait de la transcription brute d'un cours (${ctx(c)}). Elle vient de la reconnaissance vocale : corrige mentalement les erreurs avec le contexte. Rédige des notes détaillées et fidèles sous forme de listes : définitions, noms propres, dates, références, exemples, arguments, avec leurs liens logiques. N'invente rien. Même langue que le cours (garde les termes arabes ou techniques d'origine).\n${gloss(c)}\nEXTRAIT :\n${txt}`;
 const FUSION = `\nLe contenu ci-dessous réunit selon les cas la TRANSCRIPTION du cours, des SUPPORTS donnés par le professeur et des NOTES d'élèves (les miennes et celles de camarades, nommées). Fusionne-les : la transcription et les supports du professeur font référence ; un support peut couvrir plus que ce cours : quand il y a une transcription, ne garde du support que ce qui se rapporte au cours ; complète-la avec ce que les notes apportent (définitions, exemples, précisions, schémas décrits) ; corrige les erreurs de reconnaissance vocale grâce aux notes ; quand deux sources se contredisent sur un point important (date, chiffre, définition), signale-le entre parenthèses en nommant la source, par exemple (selon les notes de Sara : …) ou (selon le support : …) ; quand une information ne vient que des notes d'un élève, mentionne-le. N'invente rien.\n`;
@@ -109,7 +51,7 @@ async function explore(course, notes = []) {
   const main = spoken.reduce((n, p) => n + p.text.length, 0) >= 80 ? spoken : notes.flatMap(n => readable(n.text).map(p => ({ ...p, t: null, note: n.id })));
   const extra = main === spoken ? notes.map(n => n.text).join('\n\n') : '';
   const src = main.map((p, i) => `[#${i + 1}] ${p.text}`).join('\n') + (extra ? '\n\nSUPPORTS ET NOTES (pour les termes seulement) :\n' + extra : '');
-  const R = parseJSON(await runClaude(pT(src.slice(0, 250000), course)));
+  const R = parseJSON(await run(pT(src.slice(0, 250000), course)));
   const seen = new Set();
   const chapters = L(R.chapters).map(k => ({ at: parseInt(k && k.at, 10), title: clip(S(k && k.title), 90), gist: clip(S(k && k.gist), 300) }))
     .filter(k => k.title && main[k.at - 1] && !seen.has(k.at) && seen.add(k.at)).sort((x, y) => x.at - y.at).slice(0, 15)
@@ -118,7 +60,7 @@ async function explore(course, notes = []) {
 }
 
 /* ------------------------------ lecture des notes (PDF / photos) ------------------------------ */
-const SLICE = 15, MAX_PAGES = 150, MAX_TEXT = 600000;   // pages lues à la fois par Claude, pages lues au plus, signes gardés d'un PDF tapé
+const SLICE = 15, MAX_PAGES = 150, MAX_TEXT = 600000;   // pages lues à la fois par l'IA, pages lues au plus, signes gardés d'un PDF tapé
 /** Nombre de pages d'un PDF (0 si pdftotext, de poppler, ne le lit pas) et son texte s'il est tapé. */
 async function typedText(buf) {
   const raw = await new Promise(done => {
@@ -126,7 +68,7 @@ async function typedText(buf) {
     child.stdin.on('error', () => {}); child.stdin.end(buf);
   });
   const pages = raw.split('\f').length - 1, count = re => (raw.match(re) || []).length, letters = count(/\p{L}/gu);
-  // scanné, mal codé, ou avec de l'arabe (pdftotext en sépare souvent les lettres) : Claude lira les pages lui-même
+  // scanné, mal codé, ou avec de l'arabe (pdftotext en sépare souvent les lettres) : l'IA lira les pages lui-même
   if (letters < pages * 200 || count(/\uFFFD/g) > letters / 50 || count(/\p{Script=Arabic}/gu) > letters / 200) return { pages, text: '' };
   // un paragraphe par bloc : les fins de ligne du PDF coupent les phrases
   return { pages, text: raw.replace(/\f/g, '\n\n').split(/\n\s*\n/).map(x => x.replace(/(\p{L})-\n(?=\p{Ll})/gu, '$1').replace(/\s+/g, ' ').trim()).filter(x => /\p{L}/u.test(x)).join('\n\n') };
@@ -135,18 +77,17 @@ async function typedText(buf) {
 async function extractNote(buf, ext, from, course, progress) {
   const { pages, text } = ext === 'pdf' ? await typedText(buf) : { pages: 0, text: '' };
   if (pages > SLICE && text) return { text: text.slice(0, MAX_TEXT), cut: text.length > MAX_TEXT };
-  const file = 'note.' + ext, last = Math.min(pages, MAX_PAGES), out = [];
+  const last = Math.min(pages, MAX_PAGES), out = [];
   for (let a = 1; a === 1 || a <= last; a += SLICE) {
     const b = Math.min(a + SLICE - 1, last), part = pages > SLICE;
     if (part) progress(`pages ${a} à ${b} sur ${pages}`);
-    const prompt = `Le fichier ${file} (dans le dossier courant) contient ${from} (${ctx(course)}). Le document peut être manuscrit, scanné ou tapé, en français avec parfois de l'arabe.
-${part ? `Lis seulement les pages ${a} à ${b} avec l'outil Read (paramètre pages : "${a}-${b}").` : `Lis-le en entier avec l'outil Read${ext === 'pdf' && !pages ? ' (si le PDF dépasse 15 pages, lis-le par tranches de 15 pages avec le paramètre pages)' : ''}.`}
+    const prompt = `Il contient ${from} (${ctx(course)}). Il peut être manuscrit, scanné ou tapé, en français avec parfois de l'arabe.
 Retranscris tout le contenu utile en texte clair et structuré (titres, listes), fidèle à l'original : ne résume pas, n'invente rien, garde les termes arabes ou techniques d'origine, décris brièvement les schémas importants entre crochets, et écris [illisible] pour ce qui ne se lit pas.
 Réponds UNIQUEMENT par la transcription, sans commentaire.`;
-    out.push((await runClaude(prompt, 15 * 60 * 1000, { [file]: buf })).trim());
+    out.push((await run(prompt, 15 * 60 * 1000, { ext, buf, ...(part ? { from: a, to: b } : {}) })).trim());
   }
   const all = out.join('\n\n').trim();
-  if (all.length < 20) throw new ClaudeError('Aucun texte lisible dans ce fichier.');
+  if (all.length < 20) throw new AIError('Aucun texte lisible dans ce fichier.');
   return { text: all, cut: pages > MAX_PAGES };
 }
 
@@ -168,7 +109,7 @@ async function summarizeModule(mo, subjectName, list, final) {
     const head = 'COURS ' + (c.number ? 'n°' + c.number : '(sans numéro)') + ' — ' + c.title + d;
     return clip(head + '\nRésumé : ' + a.summary + '\nPoints clés :\n' + L(a.keyPoints).slice(0, 12).map(k => '- ' + k).join('\n') + '\nNotions : ' + L(a.concepts).slice(0, 15).map(k => k.name).join(', '), 4500);
   }).join('\n\n---\n\n');
-  const R = parseJSON(await runClaude(pM(mo, subjectName, blocks, final)));
+  const R = parseJSON(await run(pM(mo, subjectName, blocks, final)));
   const out = {
     overview: S(R.overview),
     progression: L(R.progression).map(p => ({ course: clip(S(p && p.course), 140), gist: S(p && p.gist) })).filter(p => p.gist),
@@ -177,8 +118,8 @@ async function summarizeModule(mo, subjectName, list, final) {
     retain: L(R.retain).map(S).filter(Boolean),
     conclusion: S(R.conclusion), next: S(R.next)
   };
-  if (!out.overview && !out.keyPoints.length) throw new ClaudeError('Synthèse vide, réessaie.');
-  if (final && !out.conclusion) throw new ClaudeError('Bilan final vide, réessaie.');
+  if (!out.overview && !out.keyPoints.length) throw new AIError('Synthèse vide, réessaie.');
+  if (final && !out.conclusion) throw new AIError('Bilan final vide, réessaie.');
   if (!final) out.conclusion = '';
   return out;
 }
@@ -195,12 +136,12 @@ COURS DU MODULE :
 ${blocks}`;
 async function makeExam(mo, list, old) {
   const blocks = list.map((c, i) => clip(`COURS ${i + 1} — ${c.title}\nRésumé : ${c.analysis.summary}\nPoints clés :\n${c.analysis.keyPoints.map(k => '- ' + k).join('\n')}\nNotions :\n${c.analysis.concepts.map(k => '- ' + k.name + ' : ' + k.def).join('\n')}\nChapitres :\n${L(c.chapters).map((k, j) => `${j + 1}. ${k.title} : ${k.gist}`).join('\n')}`, 9000)).join('\n\n---\n\n');
-  const R = parseJSON(await runClaude(pE(mo, blocks, old, Math.min(30, Math.max(10, list.length * 4)))));
+  const R = parseJSON(await run(pE(mo, blocks, old, Math.min(30, Math.max(10, list.length * 4)))));
   const exam = quizOf(R.exam).map(({ raw, ...q }) => {
     const c = list[parseInt(raw.course, 10) - 1], k = c && L(c.chapters)[parseInt(raw.chapter, 10) - 1];
     return { ...q, course: c ? c.id : '', chapter: k ? k.title : '' };
   });
-  if (exam.length < 3) throw new ClaudeError('Examen vide, réessaie.');
+  if (exam.length < 3) throw new AIError('Examen vide, réessaie.');
   return exam;
 }
 
@@ -222,9 +163,9 @@ ${weak.join('\n') || 'aucune'}
 PASSAGES MARQUÉS « PAS COMPRIS » :
 ${doubts.join('\n') || 'aucun'}`;
 async function prepare(mo, last, weak, doubts) {
-  const R = parseJSON(await runClaude(pP(mo, last, weak, doubts)));
+  const R = parseJSON(await run(pP(mo, last, weak, doubts)));
   const out = { recap: S(R.recap), weak: L(R.weak).map(w => ({ point: clip(S(w && w.point), 120), help: S(w && w.help) })).filter(w => w.point).slice(0, 8), questions: L(R.questions).map(S).filter(Boolean).slice(0, 8) };
-  if (!out.recap) throw new ClaudeError('Préparation vide, réessaie.');
+  if (!out.recap) throw new AIError('Préparation vide, réessaie.');
   return out;
 }
 
@@ -240,7 +181,7 @@ const S = x => typeof x === 'string' ? x.trim() : (x == null ? '' : String(x).tr
 // Transcription sans ses repères de temps « [12:34] » (posés par public/passages.js).
 const plain = t => String(t || '').replace(/^\[(?:\d+:)?\d{1,2}:\d{2}\][ \t]*/gm, '');
 const L = x => Array.isArray(x) ? x : [];
-// Questions à choix multiples valides ; « raw » garde la réponse de Claude pour les champs propres à chaque usage.
+// Questions à choix multiples valides ; « raw » garde la réponse de l'IA pour les champs propres à chaque usage.
 const quizOf = list => L(list).map(q => {
   q = q || {}; const choices = L(q.choices).map(S).slice(0, 6), answer = parseInt(q.answer, 10);
   return { q: S(q.q), choices, answer, explain: S(q.explain), raw: q };
@@ -256,12 +197,12 @@ function chunkWords(text, n) { const w = text.split(/\s+/), out = []; for (let i
 async function reduceLong(text, course, label, progress) {
   if (text.split(/\s+/).length <= 6500) return text;
   const parts = chunkWords(text, 5000), out = [];
-  for (let i = 0; i < parts.length; i++) { progress(`Lecture ${label} : partie ${i + 1} sur ${parts.length}…`); out.push(await runClaude(pNotes(parts[i], course))); }
+  for (let i = 0; i < parts.length; i++) { progress(`Lecture ${label} : partie ${i + 1} sur ${parts.length}…`); out.push(await run(pNotes(parts[i], course))); }
   return out.join('\n\n');
 }
 async function analyze(course, knownNames, progress, notes = []) {
   const text = S(plain(course.transcript)), hasT = text.length >= 80;
-  if (!hasT && !notes.length) throw new ClaudeError('Ajoute une transcription ou des notes lisibles pour lancer l’analyse.');
+  if (!hasT && !notes.length) throw new AIError('Ajoute une transcription ou des notes lisibles pour lancer l’analyse.');
   const blocks = [];
   if (hasT) blocks.push('TRANSCRIPTION DU COURS (reconnaissance vocale) :\n' + await reduceLong(text, course, 'du cours', progress));
   for (const n of notes) blocks.push(`${n.title} (fichier « ${n.name} ») :\n` + await reduceLong(n.text, course, n.of, progress));
@@ -271,18 +212,18 @@ async function analyze(course, knownNames, progress, notes = []) {
   const fusion = notes.length > 0;
   const src = blocks.join('\n\n=====\n\n');
   progress('Résumé, points clés, fiches et quiz…');
-  const A = parseJSON(await runClaude(pA(src, course, fusion)));
+  const A = parseJSON(await run(pA(src, course, fusion)));
   progress('Mindmap et liens entre les notions…');
-  const B = parseJSON(await runClaude(pB(src, course, knownNames.slice(0, 250), fusion)));
+  const B = parseJSON(await run(pB(src, course, knownNames.slice(0, 250), fusion)));
   const quiz = quizOf(A.quiz).map(({ raw, ...q }) => q);
   const concepts = L(B.concepts).map(k => {
     k = k || {};
     return { name: clip(S(k.name), 60), def: S(k.def), links: L(k.links).map(l => ({ to: clip(S(l && l.to), 60), rel: clip(S(l && l.rel), 30) })).filter(l => l.to) };
   }).filter(k => k.name);
   const analysis = { summary: S(A.summary), keyPoints: L(A.keyPoints).map(S).filter(Boolean), quiz, mindmap: tree(B.mindmap), concepts };
-  if (!analysis.summary && !analysis.keyPoints.length) throw new ClaudeError('Résultat vide, réessaie.');
+  if (!analysis.summary && !analysis.keyPoints.length) throw new AIError('Résultat vide, réessaie.');
   const cards = L(A.flashcards).map(f => ({ q: S(f && f.q), a: S(f && f.a), box: 0, due: 0 })).filter(f => f.q && f.a);
   return { analysis, cards, title: clip(S(A.title), 80) };
 }
 
-module.exports = { runClaude, parseJSON, analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain, testClaude, ClaudeError };
+module.exports = { analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain };

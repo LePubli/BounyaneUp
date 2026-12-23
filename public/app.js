@@ -1,10 +1,11 @@
-/* Rihla — interface. Capture audio + Whisper dans le navigateur, analyse par Claude côté serveur. */
+/* Rihla — interface. Capture audio + Whisper dans le navigateur, analyse par l'IA choisie côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
 import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes, correct, dirOf } from './terms.js';
 import { NAME, NAME_AR, ICON } from './brand.js';
 import { createAuth, inviteCode } from './auth.js';
 import { createMembers } from './members.js';
+import { createAI } from './ai.js';
 import { day } from './access.js';
 import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
@@ -171,7 +172,8 @@ let route = { name: 'home' }, tab = 'atelier', focusOn = '';   // tab : 'resume'
 let quiz = null, rv = null, gsel = null, showCourseNodes = true, gmode = (() => { try { return localStorage.getItem('cs-graph') === 'progress' ? 'progress' : 'family'; } catch { return 'family'; } })();
 const prevStage = new Map();
 
-const meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };   // matières, modules, professeurs, élèves
+const meta = { subjects: [], teachers: [], students: [], modules: [], activity: {} };   // matières, modules, professeurs, élèves, nom de l'IA choisie (ai)
+const aiName = () => meta.ai || 'Claude';
 const account = { name: '', email: '', role: 'owner' };
 const isStudent = () => account.role === 'student';   // un élève lit et révise ; le serveur refuse le reste (server/student.js)
 async function loadMeta() {
@@ -201,7 +203,7 @@ const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 const COURSE_TABS = [['resume', 'Comprendre'], ['fiches', 'Réviser'], ['atelier', 'Source']];
 const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier', supports: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
 const MODULE_TABS = [['cours', 'Cours'], ['prochain', 'Prochain cours'], ['synthese', 'Synthèse'], ['examen', 'Examen et glossaire']];
-const ACCOUNT_TABS = [['profil', 'Profil'], ['securite', 'Sécurité'], ['preferences', 'Préférences'], ['claude', 'Claude'], ['sauvegardes', 'Sauvegardes']];
+const ACCOUNT_TABS = [['profil', 'Profil'], ['securite', 'Sécurité'], ['preferences', 'Préférences'], ['ia', 'IA'], ['sauvegardes', 'Sauvegardes']];
 const accountTabs = () => isStudent() ? ACCOUNT_TABS.slice(0, 3) : ACCOUNT_TABS;
 function parseHash() {
   const p = location.hash.replace(/^#\/?/, '').split('/'); focusOn = '';
@@ -225,6 +227,7 @@ async function onRoute() {
   if (route.name === 'join') return joinModule(route.code);
   if (isStudent() && ['ask', 'manage', 'recordings', 'members'].includes(route.name)) return go('#/');
   if (route.name === 'members') members.refresh();
+  if (route.name === 'account') aiPage.refresh();
   if ($('#main').dataset.at !== location.hash) $('#main').scrollTo({ top: 0, behavior: 'instant' });
   if (route.name === 'course') {
     if (!courses.has(route.id)) return go('#/');
@@ -265,6 +268,8 @@ const auth = createAuth({ h, icon, api, onEnter: async () => {
   try { if ((await api('/api/me')).email !== account.email) location.reload(); else onRoute(); } catch (e) { flash(e.message); }
 } });
 const members = createMembers({ h, icon, api, flash, modal: (...a) => showModal(...a), meta, redraw: () => { if (route.name === 'members') renderMain(); } });
+
+const aiPage = createAI({ h, icon, api, flash, field: auth.field, meta, redraw: () => { if (route.name === 'account' && route.tab === 'ia') renderMain(); } });
 
 /* ============================== Whisper (dans le navigateur) ============================== */
 const MODELS = {
@@ -484,7 +489,7 @@ async function stopListening() {
 }
 async function runAnalyze(id, auto) {
   if (tx.has(id) && correct(tx.get(id), meta.fixes) !== tx.get(id)) { tx.set(id, correct(tx.get(id), meta.fixes)); dirty.add(id); }
-  try { await saveAll(); await api('/api/courses/' + id + '/analyze', { method: 'POST' }); await refreshList(); render(); if (auto) flash('Transcription terminée : Claude prépare tes notes…'); }
+  try { await saveAll(); await api('/api/courses/' + id + '/analyze', { method: 'POST' }); await refreshList(); render(); if (auto) flash('Transcription terminée : ' + aiName() + ' prépare tes notes…'); }
   catch (e) { flash(e.message); }
 }
 function updateCount() {
@@ -732,6 +737,8 @@ function renderMain() {
   else if (route.name === 'courses') body = viewSubjects();
   else if (route.name === 'subject') body = viewSubject(subjectOf(route.id));
   else { const c = cur(); body = c ? viewCourse(c) : viewHome(); }
+  // sur téléphone, l'onglet ouvert peut être hors de l'écran
+  requestAnimationFrame(() => { const on = $('#main .tabs .on'); if (on) on.parentElement.scrollLeft = on.offsetLeft - 60; });
   // l'animation d'entrée ne rejoue pas quand la même page se redessine
   m.append(h('div', { class: 'wrap' + (m.dataset.at === location.hash ? ' still' : '') }, ['home', 'courses'].includes(route.name) ? endedNote() : null, body)); m.dataset.at = location.hash;
   if (route.name === 'graph') initGraph();
@@ -743,7 +750,7 @@ function viewWelcome() {
     h('p', { style: 'max-width:640px;color:var(--soft)' }, meta.modules.length ? 'Chaque cours apparaît ici dès qu’il est analysé, avec son résumé, ses fiches et son quiz.' : 'Demande un lien d’invitation à la personne qui gère tes cours, puis colle-le ici.'),
     h('p', { class: 'row' }, h('button', { class: 'btn' + (meta.modules.length ? '' : ' pri'), onclick: openJoin }, icon('plus'), 'Rejoindre un module')));
   return h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Bienvenue'), h('h2', {}, 'Profite du cours. Je m’occupe du reste.'),
-    h('p', { class: 'soft', style: 'max-width:640px;color:var(--soft)' }, 'Lance l’écoute d’un cours Zoom ou d’un replay : il est transcrit en direct, puis Claude prépare le résumé, les points clés, les fiches de révision, la mindmap et relie les notions entre tous tes cours.'),
+    h('p', { class: 'soft', style: 'max-width:640px;color:var(--soft)' }, 'Lance l’écoute d’un cours Zoom ou d’un replay : il est transcrit en direct, puis ' + aiName() + ' prépare le résumé, les points clés, les fiches de révision, la mindmap et relie les notions entre tous tes cours.'),
     h('p', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Cours avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'Cours à partir d’un support ou de notes')));
 }
 
@@ -800,7 +807,7 @@ function actionOf(a) {
     record: () => ({ icon: 'mic', tag: 'Aujourd’hui', title: 'C’est jour de cours : ' + mo.name, text: 'Lance l’enregistrement quand le cours commence. Tu peux aussi relire ta préparation avant.', label: 'Enregistrer le cours', fn: () => newCourse('audio', mo.id), alt: ['Préparer le cours', prep] }),
     prepare: () => ({ icon: 'book', tag: 'Demain', title: 'Prépare ton cours : ' + mo.name, text: 'Rappel du dernier cours, points fragiles et questions à poser.', label: 'Préparer', fn: prep }),
     resume: () => ({ icon: 'mic', tag: 'À terminer', title: 'Transcription à reprendre : ' + c.title, text: 'Le son est sauvegardé, il reste une partie à transcrire.', label: 'Reprendre', fn: () => go('#/c/' + c.id + '/atelier') }),
-    analyze: () => ({ icon: 'spark', tag: 'À terminer', title: 'Cours à analyser : ' + c.title, text: 'Claude en tirera le résumé, les chapitres, les fiches et le quiz.', label: 'Ouvrir le cours', fn: () => go('#/c/' + c.id + '/atelier') }),
+    analyze: () => ({ icon: 'spark', tag: 'À terminer', title: 'Cours à analyser : ' + c.title, text: aiName() + ' en tirera le résumé, les chapitres, les fiches et le quiz.', label: 'Ouvrir le cours', fn: () => go('#/c/' + c.id + '/atelier') }),
     review: () => ({ icon: 'cards', tag: 'À réviser', title: plural(a.n, 'fiche à revoir', 'fiches à revoir') + ' aujourd’hui', text: 'Environ ' + Math.max(1, Math.round(a.n * .4)) + ' min, les plus utiles d’abord.', label: 'Commencer', fn: () => go('#/review') }),
     practice: () => ({ icon: 'check', tag: 'En pratique', title: 'As-tu appliqué ton cours aujourd’hui ?', text: 'Coche tes actions de la semaine, juste en dessous.', label: 'Voir mes actions', fn: () => $('#practice').scrollIntoView({ block: 'center', behavior: 'smooth' }) }),
     continue: () => ({ icon: 'book', tag: 'Dernier cours', title: c.title, text: placeLabel(c) + ' · modifié ' + ago(c.updated || c.created), label: 'Continuer', fn: () => go('#/c/' + c.id) }),
@@ -827,7 +834,7 @@ function viewHome() {
     h('section', {}, h('div', { class: 'dsec' }, h('h3', {}, 'Ma semaine'), h('span', { class: 'mute small' }, plural(wk.week, 'fiche revue', 'fiches revues') + ' en 7 jours')),
       h('div', { class: 'metrics' },
         metric('m1', 'mic', mins >= 60 ? Math.floor(mins / 60) + ' h ' + pad2(mins % 60) : mins + ' min', 'Cours transcrits', '≈ estimé'),
-        metric('m2', 'book', analysed + ' cours', 'Analysés par Claude', wk.added ? '+' + wk.added + ' cette semaine' : ''),
+        metric('m2', 'book', analysed + ' cours', 'Analysés par ' + aiName(), wk.added ? '+' + wk.added + ' cette semaine' : ''),
         metric('m3', 'spark', plural(mastered, 'fiche', 'fiches'), 'Solidement mémorisées', ''),
         metric('m4', 'cards', plural(wk.streak, 'jour', 'jours'), 'Série de révision', '')),
       h('div', { class: 'panel' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'Rythme d’étude'), h('small', {}, 'Fiches revues par jour, et cours ajoutés')), h('span', { class: 'chip' }, '7 derniers jours')), rhythmChart(wk.days))));
@@ -918,7 +925,7 @@ function paintTop() {
   buildTop();
   const t = $('#tbtitle'), av = $('#tbav'); if (!t || !av) return;
   const nm = meName(); av.textContent = initialOf(nm || 'M'); av.title = (nm ? nm + ' · ' : '') + 'Mon compte et déconnexion';
-  const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
+  const q = $('#gq'); if (q && document.activeElement !== q) q.value = route.name === 'search' ? route.q || '' : '';
   const path = pathOf(); t.classList.toggle('path', !!path);
   if (path) return put(t, h('nav', { class: 'crumbs', 'aria-label': 'Fil d’Ariane' }, path.map(([label, hash], i) => [i ? icon('chev', 13) : null, hash ? h('button', { dir: 'auto', onclick: () => go(hash) }, label) : h('b', { dir: 'auto', 'aria-current': 'page' }, label)])));
   let a, b;
@@ -1071,7 +1078,7 @@ function viewSubjects() {
   return h('div', {}, h('div', { class: 'subjs' }, meta.subjects.map(s => tile(s.id, s.name, s.color)), tile('', 'Sans matière', '#8990a4'),
       isStudent() ? h('button', { class: 'subj add', onclick: openJoin }, h('span', { class: 'si' }, icon('plus', 20)), h('span', { class: 'sn' }, h('b', {}, 'Rejoindre un module'))) : h('button', { class: 'subj add', onclick: async () => { const s = await createMeta('subjects', 'Nom de la nouvelle matière ?'); if (s) go('#/s/' + s.id); } }, h('span', { class: 'si' }, icon('plus', 20)), h('span', { class: 'sn' }, h('b', {}, 'Nouvelle matière')))),
     isStudent() ? null : [h('div', { class: 'dsec' }, h('h3', {}, 'Retrouver et ranger')),
-    h('div', { class: 'subjs' }, tool('#/members', 'users', 'Élèves', 'Invitations et accès aux modules'), tool('#/recordings', 'mic', 'Mes enregistrements', recs ? plural(recs, 'enregistrement', 'enregistrements') + ' sur ton serveur' : 'Le son de tes cours'), tool('#/manage', 'folder', 'Organiser', 'Matières, modules, professeurs, auteurs des notes, corrections'))]);
+    h('div', { class: 'subjs' }, tool('#/members', 'users', 'Élèves', 'Invitations et accès aux modules'), tool('#/graph', 'graph', 'Graphe', 'Les notions reliées entre tes cours'), tool('#/recordings', 'mic', 'Mes enregistrements', recs ? plural(recs, 'enregistrement', 'enregistrements') + ' sur ton serveur' : 'Le son de tes cours'), tool('#/manage', 'folder', 'Organiser', 'Matières, modules, professeurs, auteurs des notes, corrections'))]);
 }
 function viewSubject(sj) {
   const id = sj?.id || '', mods = meta.modules.filter(m => (m.subjectId || '') === id).sort((a, b) => a.created - b.created), open = mods.filter(m => !m.closed), shut = mods.filter(m => m.closed);
@@ -1120,7 +1127,7 @@ function viewCourse(c) {
     h('div', { class: 'grow' }, isStudent() ? h('h1', { class: 'page', dir: 'auto' }, c.title) : titleBox(c)),
     h('div', { class: 'row' }, isStudent() ? null : editBtn, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe')));
     const content = tab === 'atelier' ? (isStudent() ? readSource(c) : viewSource(c))
-    : !c.analysis ? h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Ajoute le son, le texte, un support ou tes notes dans « Source », puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => go('#/c/' + c.id + '/atelier') }, 'Ouvrir la source'))
+    : !c.analysis ? h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? aiName() + ' y travaille…' : 'Ajoute le son, le texte, un support ou tes notes dans « Source », puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => go('#/c/' + c.id + '/atelier') }, 'Ouvrir la source'))
     : tab === 'fiches' ? tabReviser(c) : tabComprendre(c);
   const side = courseAside(c);
   return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2, h('div', { class: 'cvgrid' + (side ? '' : ' solo') },
@@ -1152,7 +1159,7 @@ async function uploadDocs(c, files, role) {
     } catch (e) { flash(e.message); }
   }
   uploading = ''; render();
-  if (sent) flash((role === 'support' ? 'Support ajouté' : 'Notes ajoutées') + '. Lance l’analyse pour que Claude en tienne compte.');
+  if (sent) flash((role === 'support' ? 'Support ajouté' : 'Notes ajoutées') + '. Lance l’analyse pour que ' + aiName() + ' en tienne compte.');
 }
 /** Liens vers les supports du professeur ; « from » donne le cours de chacun quand la liste en couvre plusieurs. */
 const supportLinks = (list, from) => h('div', { class: 'doclist' }, list.map(({ c, n }) => h('a', { class: 'doc', href: fileUrl(c, n), target: '_blank', rel: 'noopener' }, icon('book', 18), h('span', { dir: 'auto' }, n.name, from ? h('small', {}, (c.number ? 'Cours ' + c.number + ' · ' : '') + c.title) : null), icon('chev', 14))));
@@ -1162,7 +1169,7 @@ function textForm(c) {
   const ta = h('textarea', { class: 'transcript', dir: 'auto', placeholder: 'Colle ici des notes tapées : un document, un message, un résumé d’un camarade…', 'aria-label': 'Texte des notes', style: 'min-height:180px' });
   const add = async () => {
     if (ta.value.trim().length < 20) { flash('Colle au moins quelques phrases.'); return; }
-    try { const n = await api('/api/courses/' + c.id + '/notes/text', { method: 'POST', body: { name: name.value, text: ta.value, studentId: noteAuthor || myId() } }); c.notes = [...arr(c.notes), n]; textOpen = false; render(); flash('Texte ajouté. Lance l’analyse pour que Claude en tienne compte.'); }
+    try { const n = await api('/api/courses/' + c.id + '/notes/text', { method: 'POST', body: { name: name.value, text: ta.value, studentId: noteAuthor || myId() } }); c.notes = [...arr(c.notes), n]; textOpen = false; render(); flash('Texte ajouté. Lance l’analyse pour que ' + aiName() + ' en tienne compte.'); }
     catch (e) { flash(e.message); }
   };
   return h('div', { class: 'card' }, h('h2', { style: 'margin:0 0 12px;font:600 20px var(--serif)' }, 'Coller des notes en texte'), h('div', { class: 'row', style: 'margin-bottom:10px' }, name), ta,
@@ -1187,7 +1194,7 @@ function docRow(c, n) {
     try { await api(url, { method: 'DELETE' }); c.notes = c.notes.filter(x => x.id !== n.id); render(); } catch (e) { flash(e.message); } } }, 'Retirer');
   const who = h('select', { class: 'sel mini', 'aria-label': 'Auteur', onchange: async e => {
     const role = e.target.value === 'support' ? 'support' : '';
-    try { Object.assign(n, await api(url, { method: 'PATCH', body: { role, studentId: role ? '' : e.target.value } })); if (c.analysis) c.analysis.notesUsed = arr(c.analysis.notesUsed).filter(x => x !== n.id); renderMain(); flash('Auteur modifié. Relance l’analyse pour que Claude en tienne compte.'); } catch (er) { flash(er.message); renderMain(); } } },
+    try { Object.assign(n, await api(url, { method: 'PATCH', body: { role, studentId: role ? '' : e.target.value } })); if (c.analysis) c.analysis.notesUsed = arr(c.analysis.notesUsed).filter(x => x !== n.id); renderMain(); flash('Auteur modifié. Relance l’analyse pour que ' + aiName() + ' en tienne compte.'); } catch (er) { flash(er.message); renderMain(); } } },
     h('option', { value: 'support', selected: isSupport(n) }, 'Professeur (support)'), h('option', { value: '', selected: !isSupport(n) && !st }, 'Auteur inconnu'), students.map(s => h('option', { value: s.id, selected: s === st }, s.name + (s.me ? ' (moi)' : ''))));
   return h('div', { class: 'note' }, h('div', { class: 'nico', style: '--sc:' + (isSupport(n) ? subjColor(c.subject) : st?.color || '#8fa39d') }, icon(n.kind === 'pdf' ? 'book' : n.kind === 'text' ? 'spark' : 'upload', 20)),
     h('div', { class: 'ninfo' }, h('a', { class: 'nname', href: fileUrl(c, n), target: '_blank', rel: 'noopener', dir: 'auto' }, n.name),
@@ -1196,13 +1203,13 @@ function docRow(c, n) {
 /** Bouton qui (re)lance l'analyse avec les supports et les notes, sous la liste où il reste un document à intégrer. */
 function integrate(c, list) {
   const wait = notesPending(c).filter(n => list.includes(n)).length;
-  return h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn' + (wait ? ' pri' : ''), disabled: isBusy(c), onclick: () => runAnalyze(c.id) }, icon('spark'), isBusy(c) ? 'Claude travaille…' : !c.analysis ? 'Analyser avec Claude' : wait ? 'Mettre à jour l’analyse (' + wait + (wait > 1 ? ' nouveaux)' : ' nouveau)') : 'Relancer l’analyse'),
+  return h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn' + (wait ? ' pri' : ''), disabled: isBusy(c), onclick: () => runAnalyze(c.id) }, icon('spark'), isBusy(c) ? aiName() + ' travaille…' : !c.analysis ? 'Analyser avec ' + aiName() : wait ? 'Mettre à jour l’analyse (' + wait + (wait > 1 ? ' nouveaux)' : ' nouveau)') : 'Relancer l’analyse'),
     h('span', { class: 'mute small' }, str(tx.get(c.id)).length >= 80 ? 'Le résumé, les fiches, la mindmap et le graphe sont recalculés.' : 'Pas de transcription : l’analyse part de tes supports et de tes notes.'));
 }
 function viewSupports(c) {
   const list = supportsOf(c);
   return h('div', { class: 'card', id: 'sec-supports' }, h('h2', {}, 'Supports du professeur'),
-    h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Les documents donnés par ton professeur. Claude s’en sert comme référence, au même titre que la transcription, et tu peux les rouvrir depuis le cours et le module.'),
+    h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Les documents donnés par ton professeur. ' + aiName() + ' s’en sert comme référence, au même titre que la transcription, et tu peux les rouvrir depuis le cours et le module.'),
     dropzone(c, 'support', 'Dépose les PDF du professeur ici', 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun'),
     list.length ? [h('div', { class: 'nlist', style: 'margin-top:14px' }, list.map(n => docRow(c, n))), integrate(c, list)] : null);
 }
@@ -1218,9 +1225,9 @@ function viewNotes(c) {
     students.map(s => h('option', { value: s.id, selected: s.id === (noteAuthor || myId()) }, s.name + (s.me ? ' (moi)' : ''))), h('option', { value: '' , selected: !students.length }, students.length ? 'Auteur inconnu' : 'Auteur : moi'), h('option', { value: '__new' }, '+ Nouvel élève'));
   return h('div', { id: 'sec-notes' },
     h('div', { class: 'card' }, h('h2', {}, 'Mes notes'),
-      h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Tes notes (même manuscrites) et celles de tes camarades. Claude les lit, les compare à la transcription, complète le cours, corrige les erreurs et signale les divergences en citant l’élève.'),
+      h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Tes notes (même manuscrites) et celles de tes camarades. ' + aiName() + ' les lit, les compare à la transcription, complète le cours, corrige les erreurs et signale les divergences en citant l’élève.'),
       h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute small' }, 'Auteur des prochains fichiers :'), authorSel, h('button', { class: 'btn sm', onclick: () => { textOpen = !textOpen; renderMain(); } }, 'Coller du texte')),
-      dropzone(c, 'note', 'Dépose tes PDF ou photos de notes ici', 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par Claude · tu peux aussi coller du texte')),
+      dropzone(c, 'note', 'Dépose tes PDF ou photos de notes ici', 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par ' + aiName() + ' · tu peux aussi coller du texte')),
     textOpen ? textForm(c) : null,
     list.length ? h('div', { class: 'card' }, h('div', { class: 'nlist' }, list.map(n => docRow(c, n))), integrate(c, list)) : null);
 }
@@ -1290,7 +1297,7 @@ function viewManage() {
 
 /* ============================== mon compte ============================== */
 function viewAccount() {
-  return h('div', { class: 'narrow' }, tabBar(accountTabs(), route.tab, k => '#/account/' + k), { profil: accountProfile, securite: accountSecurity, preferences: accountPrefs, claude: accountClaude, sauvegardes: () => [backupCard()] }[route.tab]());
+  return h('div', { class: 'narrow' }, tabBar(accountTabs(), route.tab, k => '#/account/' + k), { profil: accountProfile, securite: accountSecurity, preferences: accountPrefs, ia: aiPage.view, sauvegardes: () => [backupCard()] }[route.tab]());
 }
 /** Carte avec un formulaire du compte : l'envoi met à jour le compte affiché. */
 function accountForm(title, hint, fields, button, path, body, done) {
@@ -1313,7 +1320,18 @@ function accountSecurity() {
   return [accountForm('Mot de passe', 'Le changer déconnecte tes autres appareils.', [fNow, fNext], 'Changer le mot de passe', '/api/account/password', () => ({ current: now.value, password: next.value }), 'Mot de passe changé : tes autres appareils sont déconnectés.'),
     h('div', { class: 'card' }, h('h2', {}, 'Appareils connectés'), h('p', { class: 'mute' }, 'Téléphone perdu ou ordinateur partagé ? Déconnecte tout, sauf l’appareil que tu utilises maintenant.'),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await api('/api/account/sessions', { method: 'POST', body: {} }); flash('Tes autres appareils sont déconnectés.'); } catch (e) { flash(e.message); } } }, icon('lock', 17), 'Déconnecter les autres appareils'),
-        h('button', { class: 'btn ghost danger', onclick: logout }, icon('logout', 17), 'Se déconnecter ici')))];
+        h('button', { class: 'btn ghost danger', onclick: logout }, icon('logout', 17), 'Se déconnecter ici'))),
+    isStudent() ? deleteCard() : null];
+}
+/** Un élève voit ce qui est gardé sur lui et peut effacer son compte. */
+function deleteCard() {
+  const [now, fNow] = auth.field('Mot de passe actuel', { type: 'password', autocomplete: 'current-password' });
+  return h('form', { class: 'card', onsubmit: async e => {
+    e.preventDefault(); if (!confirm('Effacer ton compte et toute ta progression ? C’est définitif.')) return;
+    try { await api('/api/account/delete', { method: 'POST', body: { current: now.value } }); location.hash = '#/connexion'; location.reload(); } catch (er) { flash(er.message); }
+  } }, h('h2', {}, 'Tes données'), h('p', { class: 'mute' }, 'Sont gardés sur le serveur : ton nom, ton e-mail, ton mot de passe sous forme illisible, tes modules, tes révisions et tes résultats. La personne qui gère tes cours voit ton nom, ton e-mail, tes modules et le jour de ta dernière visite.'),
+    h('p', { class: 'mute' }, 'Tu peux effacer ton compte ici. Une copie de tes révisions, sans ton nom, peut rester 7 jours dans les sauvegardes du serveur.'),
+    fNow, h('div', { class: 'row', style: 'margin-top:14px' }, h('button', { class: 'btn ghost danger' }, 'Effacer mon compte')));
 }
 function accountPrefs() {
   const dark = document.documentElement.dataset.theme === 'dark', theme = (on, label) => h('button', { class: 'chipbtn' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { if (!on) { toggleTheme(); renderMain(); } } }, label);
@@ -1321,17 +1339,6 @@ function accountPrefs() {
     h('div', { class: 'grow2' }, h('div', { class: 'field' }, h('span', {}, 'Thème'), h('div', { class: 'row' }, theme(!dark, 'Clair'), theme(dark, 'Sombre'))), isStudent() ? null : h('label', { class: 'field' }, h('span', {}, 'Modèle de transcription'), modelSelect()))),
   hasApk ? h('div', { class: 'card' }, h('h2', {}, 'Application Android'), h('p', { class: 'mute' }, 'Installe Rihla sur ton téléphone. Si une ancienne version est déjà installée, désinstalle-la avant.'), h('a', { class: 'btn', href: '/downloads/cours-studio.apk', download: 'Rihla.apk' }, icon('down', 17), 'Télécharger l’application')) : null];
 }
-function accountClaude() {
-  const state = h('span', { class: 'chip' }, 'Pas encore testée');
-  const test = h('button', { class: 'btn', onclick: async () => {
-    test.disabled = true; state.className = 'chip'; state.textContent = 'Test en cours…';
-    try { const r = await api('/api/claude/test', { method: 'POST' }); state.className = 'chip ' + (r.ok ? 'ok' : 'warn'); state.textContent = r.ok ? 'Claude répond' : r.error; } catch (e) { state.className = 'chip warn'; state.textContent = e.message; }
-    test.disabled = false;
-  } }, icon('spark', 17), 'Tester la connexion');
-  return [h('div', { class: 'card' }, h('h2', {}, 'Connexion à Claude'), h('p', { class: 'mute' }, 'Les analyses utilisent ton abonnement Claude, grâce au jeton enregistré sur ton serveur.'), h('div', { class: 'row' }, test, state),
-    h('details', { class: 'how2' }, h('summary', {}, 'Ajouter ou changer le jeton'), h('ol', {}, h('li', {}, 'Sur ton PC, lance ', h('code', {}, 'claude setup-token'), ' et connecte-toi à Claude.'), h('li', {}, 'Dans DockPanel, colle le jeton dans la variable ', h('code', {}, 'CLAUDE_CODE_OAUTH_TOKEN'), '.'), h('li', {}, 'Redéploie, puis reviens tester ici.')), h('p', { class: 'mute small' }, 'Le jeton reste sur ton serveur : il ne passe jamais par cette page.')))];
-}
-
 /* ============================== questions sur les cours ============================== */
 let asks = null, askMod = '', askText = '';
 async function loadAsks() {
@@ -1350,10 +1357,10 @@ function viewAsk() {
     h('button', { class: 'btn pri', disabled: busy }, icon('spark', 17), 'Demander')));
   const source = (s, i) => { const c = courses.get(s.course); return h('button', { class: 'chap', disabled: !c, onclick: () => s.spot ? openAt(c, s.spot) : go('#/c/' + c.id + '/resume') }, h('span', { class: 'n' }, i + 1), h('span', { class: 't', dir: 'auto' }, h('b', {}, c ? c.title : s.title + ' (supprimé)'), h('small', {}, clip(s.text, 160))), h('span', { class: 'chip' }, clip(s.label, 40))); };
   return h('div', { class: 'narrow' },
-    h('div', { class: 'card' }, h('h2', {}, 'Pose une question à tes cours'), form, h('p', { class: 'mute small', style: 'margin:12px 0 0' }, 'Claude répond seulement avec ce qui est dit dans tes cours et tes notes. Pour un avis religieux, demande à ton cheikh.')),
+    h('div', { class: 'card' }, h('h2', {}, 'Pose une question à tes cours'), form, h('p', { class: 'mute small', style: 'margin:12px 0 0' }, aiName() + ' répond seulement avec ce qui est dit dans tes cours et tes notes. Pour un avis religieux, demande à ton cheikh.')),
     asks == null ? h('div', { class: 'card empty' }, h('span', { class: 'spin' })) : [...asks].reverse().map(a => h('div', { class: 'card askitem' },
       h('div', { class: 'head', style: 'margin:0 0 10px' }, h('h2', { dir: 'auto', style: 'margin:0;flex:1' }, a.q), a.status === 'busy' ? null : h('button', { class: 'xbtn', 'aria-label': 'Supprimer cette question', onclick: async () => { try { await api('/api/asks/' + a.id, { method: 'DELETE' }); asks = asks.filter(x => x.id !== a.id); renderMain(); } catch (e) { flash(e.message); } } }, icon('x', 14))),
-      a.status === 'busy' ? h('div', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, 'Claude relit tes cours…')) : a.status === 'error' ? h('div', { class: 'status err' }, a.error) : [
+      a.status === 'busy' ? h('div', { class: 'status' }, h('span', { class: 'spin' }), h('span', {}, aiName() + ' relit tes cours…')) : a.status === 'error' ? h('div', { class: 'status err' }, a.error) : [
         a.found ? null : h('span', { class: 'chip warn' }, 'Pas trouvé dans tes cours'),
         h('div', { class: 'summary', dir: 'auto' }, rich(a.answer)),
         a.sources.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'Passages utilisés'), h('div', { class: 'chaps' }, a.sources.map(source))) : null],
@@ -1428,7 +1435,7 @@ function prepCard(mo, done) {
       h('div', { class: 'eyebrow' }, 'Rappel du dernier cours'), h('div', { class: 'summary' }, rich(pr.recap)),
       pr.weak.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'Tes points fragiles'), h('ul', { class: 'kp' }, pr.weak.map(w => h('li', {}, h('span', {}, h('b', {}, w.point), w.help ? ' : ' + w.help : ''))))) : null,
       pr.questions.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'Questions à poser'), h('ul', { class: 'kp' }, pr.questions.map(q => h('li', {}, h('span', {}, q))))) : null)
-      : h('p', { class: 'mute' }, 'Claude rappelle le dernier cours, reprend tes erreurs et les passages pas compris, puis te propose des questions à poser.'),
+      : h('p', { class: 'mute' }, aiName() + ' rappelle le dernier cours, reprend tes erreurs et les passages pas compris, puis te propose des questions à poser.'),
     h('button', { class: 'btn' + (pr ? '' : ' pri'), disabled: busy || !done.length, onclick: async () => {
       try { Object.assign(mo, await api('/api/meta/modules/' + mo.id + '/prep', { method: 'POST' })); prevPrep.set(mo.id, mo.prepStatus); renderMain(); } catch (e) { flash(e.message); } } }, icon('spark', 17), pr ? 'Refaire la préparation' : 'Préparer le prochain cours'));
 }
@@ -1505,7 +1512,7 @@ function glossaryCard(mo) {
       h('button', { class: 'btn sm ghost danger', 'aria-label': 'Retirer ' + t.fr, onclick: async () => {
         try { await api('/api/meta/modules/' + mo.id + '/terms/' + t.id, { method: 'DELETE' }); mo.terms = mo.terms.filter(x => x !== t); renderMain(); } catch (e) { flash(e.message); } } }, 'Retirer')));
   return h('div', { class: 'card' }, h('div', { class: 'head', style: 'margin:0 0 12px;align-items:center' }, h('h2', { style: 'margin:0;flex:1' }, 'Glossaire'), isStudent() ? null : h('button', { class: 'btn sm', onclick: () => editTerm(mo) }, icon('plus', 15), 'Ajouter un terme')),
-    h('p', { class: 'mute small', style: 'margin:0 0 12px' }, isStudent() ? 'Les termes arabes vus dans ce module.' : all.length ? 'Claude relève les termes arabes à chaque analyse et utilise ceux que tu as validés pour les cours suivants.' : 'Les termes arabes arriveront ici dès la prochaine analyse d’un cours de ce module.'),
+    h('p', { class: 'mute small', style: 'margin:0 0 12px' }, isStudent() ? 'Les termes arabes vus dans ce module.' : all.length ? aiName() + ' relève les termes arabes à chaque analyse et utilise ceux que tu as validés pour les cours suivants.' : 'Les termes arabes arriveront ici dès la prochaine analyse d’un cours de ce module.'),
     wait.length ? h('div', {}, h('div', { class: 'eyebrow' }, 'À vérifier (' + wait.length + ')'), wait.map(row)) : null,
     all.length > wait.length ? h('div', {}, wait.length ? h('div', { class: 'eyebrow', style: 'margin-top:16px' }, 'Validés') : null, all.filter(t => t.ok).map(row)) : null);
 }
@@ -1570,7 +1577,7 @@ function viewModule(mo) {
   const call = async act => {
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id + '/' + act, { method: 'POST' })); prevMod.set(mo.id, mo.status?.stage); renderSide(); renderMain(); } catch (e) { flash(e.message); }
   };
-  const closeIt = () => { if (confirm('Clôturer le module « ' + mo.name + ' » ?\n\nClaude écrit le bilan final à partir de tous les cours. Tu pourras le rouvrir si besoin.')) call('close'); };
+  const closeIt = () => { if (confirm('Clôturer le module « ' + mo.name + ' » ?\n\n' + aiName() + ' écrit le bilan final à partir de tous les cours. Tu pourras le rouvrir si besoin.')) call('close'); };
   const title = h('input', { class: 'title-in', dir: 'auto', value: mo.name, 'aria-label': 'Nom du module', onchange: async e => {
     const name = e.target.value.trim(); if (!name) { e.target.value = mo.name; return; }
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { name } })); renderSide(); } catch (er) { flash(er.message); e.target.value = mo.name; } } });
@@ -1649,7 +1656,7 @@ function stepper(c) {
     ['Préparation', 'done'],
     ['Écoute', mine ? 'now' : (w > 0 ? 'done' : '')],
     ['Transcription', mine && (rec.pendingSec > 0 || asr.state === 'loading') ? 'now' : (w > 0 && !mine ? 'done' : '')],
-    ['Analyse Claude', isBusy(c) ? 'now' : st === 'error' ? 'fail' : (c.analysis ? 'done' : '')]];
+    ['Analyse ' + aiName(), isBusy(c) ? 'now' : st === 'error' ? 'fail' : (c.analysis ? 'done' : '')]];
   const out = [];
   s.forEach(([label, state], i) => { if (i) out.push(h('div', { class: 'stepline' })); out.push(h('div', { class: 'step ' + state }, h('span', { class: 'n' }, state === 'done' ? '✓' : i + 1), label)); });
   return h('div', { class: 'steps', id: 'steps' }, out);
@@ -1727,7 +1734,7 @@ function viewSource(c) {
       canRead ? h('button', { class: 'btn sm', onclick: () => { listenFor = reading ? '' : c.id; renderMain(); } }, icon(reading || !hasSound ? 'book' : 'play', 15), reading ? 'Modifier le texte' : hasSound ? 'Réécouter' : 'Lire par passages') : null,
       h('span', { id: 'count', class: 'mute small' }, countWords(tx.get(c.id)) + ' mots')), reading ? listenView(c) : trText(c),
     h('div', { class: 'row', style: 'margin-top:14px' },
-      h('button', { id: 'anabtn', class: 'btn' + (c.analysis ? '' : ' pri'), disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || importing, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec Claude'),
+      h('button', { id: 'anabtn', class: 'btn' + (c.analysis ? '' : ' pri'), disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || importing, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec ' + aiName()),
       h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
       h('button', { class: 'btn', onmousedown: e => e.preventDefault(), onclick: () => openRule(pickedText()) }, icon('check', 17), 'Corriger un mot partout'),
       fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null));
@@ -1922,7 +1929,7 @@ function practiceCard(c) {
   if (isStudent() && !arr(c.actions).length) return null;
   const list = arr(c.actions), input = h('input', { class: 'sub-in grow', dir: 'auto', maxlength: 200, placeholder: 'Ajouter une action…', 'aria-label': 'Ajouter une action' });
   return h('div', { class: 'card' }, h('h2', {}, 'Mise en pratique'),
-    h('p', { class: 'mute small', style: 'margin:0 0 8px' }, list.length ? 'Coche chaque jour où tu l’as fait. Les actions de ton dernier cours sont aussi sur l’accueil.' : c.actions ? 'Claude n’a pas trouvé d’action concrète dans ce cours. Tu peux en ajouter une.' : 'Claude peut relever une ou deux actions concrètes dans ce cours.'),
+    h('p', { class: 'mute small', style: 'margin:0 0 8px' }, list.length ? 'Coche chaque jour où tu l’as fait. Les actions de ton dernier cours sont aussi sur l’accueil.' : c.actions ? aiName() + ' n’a pas trouvé d’action concrète dans ce cours. Tu peux en ajouter une.' : aiName() + ' peut relever une ou deux actions concrètes dans ce cours.'),
     list.map(a => actionRow(c, a)),
     c.actions || isBusy(c) ? null : h('div', { class: 'row', style: 'margin-bottom:10px' }, h('button', { class: 'btn sm', onclick: async () => { try { await api('/api/courses/' + c.id + '/chapters', { method: 'POST' }); await refreshList(); render(); } catch (e) { flash(e.message); } } }, icon('spark', 15), 'Chercher des actions')),
     isStudent() ? null : h('form', { class: 'row', style: 'margin-top:12px', onsubmit: async e => { e.preventDefault(); if (!input.value.trim()) return; try { c.actions = await api('/api/courses/' + c.id + '/actions', { method: 'POST', body: { text: input.value } }); renderMain(); } catch (er) { flash(er.message); } } }, input, h('button', { class: 'btn sm' }, icon('plus', 15), 'Ajouter')));
@@ -1938,7 +1945,7 @@ function practiceHome(list) {
 function tabComprendre(c) {
   const a = c.analysis;
   return h('div', {}, isBusy(c) ? statusBanner(c) : null,
-    h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, rich(a.summary, richNames(a)))),
+    h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, rich(a.summary, richNames(a))), h('p', { class: 'mute small', style: 'margin:14px 0 0' }, 'Préparé par une IA à partir du cours : elle peut se tromper. En cas de doute, demande à ton professeur.')),
     supportsOf(c).length ? h('div', { class: 'card' }, h('h2', {}, 'Supports du professeur'), supportLinks(supportsOf(c).map(n => ({ c, n })))) : null,
     chaptersCard(c),
     h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(a), 2)))))),

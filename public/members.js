@@ -70,7 +70,7 @@ export function createMembers({ h, icon, api, flash, modal, meta, redraw }) {
       h('div', { class: 'card' }, h('h2', {}, n ? 'Élèves inscrits (' + n + ')' : 'Élèves inscrits'),
         n ? [h('p', { class: 'mute' }, 'Donne un module à un élève, ou choisis une durée rien que pour lui. Elle repart d’aujourd’hui à chaque changement. À la fin, le module se ferme pour lui et sa progression est gardée.'), h('div', { class: 'mlist' }, data.members.map(memberRow))] : h('p', { class: 'mute' }, 'Personne pour l’instant. Les élèves apparaissent ici dès leur inscription.')),
       h('div', { class: 'card' }, h('h2', {}, 'Ce que voient les élèves'),
-        h('p', { class: 'mute' }, 'Les cours analysés de leurs modules : résumé, transcription, supports du professeur, fiches, quiz, examen, glossaire. Ils ne voient ni tes notes personnelles, ni tes marqueurs, ni tes scores, mais un résumé peut reprendre des idées de tes notes. Ils ne peuvent rien modifier, ni lancer Claude avec ton abonnement.'),
+        h('p', { class: 'mute' }, 'Les cours analysés de leurs modules : résumé, transcription, supports du professeur, fiches, quiz, examen, glossaire. Ils ne voient ni tes notes personnelles, ni tes marqueurs, ni tes scores, mais un résumé peut reprendre des idées de tes notes. Ils ne peuvent rien modifier, ni lancer l’IA.'),
         h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: data.shareAudio, onchange: e => call('', 'PATCH', { shareAudio: e.target.checked }) }), 'Laisser les élèves réécouter le son des cours'),
         h('p', { class: 'mute small', style: 'margin:8px 0 0' }, 'Demande d’abord l’accord de ton professeur : c’est sa voix.')));
   }

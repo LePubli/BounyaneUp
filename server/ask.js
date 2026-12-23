@@ -1,9 +1,9 @@
 'use strict';
-// Questions posées à l'ensemble des cours. Le serveur choisit d'abord les extraits utiles (sans Claude), puis Claude répond à partir d'eux seuls.
+// Questions posées à l'ensemble des cours. Le serveur choisit d'abord les extraits utiles (sans IA), puis l'IA choisie répond à partir d'eux seuls.
 // Historique : <DATA_DIR>/asks.json, une entrée par question.
 const fs = require('fs');
 const path = require('path');
-const { runClaude, parseJSON, ClaudeError } = require('./pipeline');
+const { run, parseJSON, AIError } = require('./ai');
 
 const KEEP = 100, MAX_CHARS = 45000, MAX_PARTS = 45;
 const STOP = new Set('alors apres aussi autre avec avant avoir cela celle celui ces cette ceux chaque cheikh comment comme cours dans depuis des dire dit dois doit donc dont elle elles entre est etait etre expliquer explique fait faire faut ils leur leurs les lui mais meme mes moi mon nos notre nous parle parler pas pendant peut plus pour pourquoi quand que quel quelle quelles quels qui quoi sans ses son sont sur tes toi ton tous tout toute toutes tres une vos votre vous'.split(' '));
@@ -79,14 +79,14 @@ ${parts.map((p, i) => `[${i + 1}] ${p.course.title} (${p.label}) : ${p.text}`).j
   async function answer(item) {
     try {
       const parts = await pick(item.q, item.moduleId);
-      if (!parts.length) throw new ClaudeError('Aucun texte à consulter ici : ajoute d’abord un cours ou des notes.');
-      const r = parseJSON(await runClaude(prompt(item.q, parts), 5 * 60 * 1000));
-      if (typeof r.answer !== 'string' || !r.answer.trim()) throw new ClaudeError('Réponse vide, réessaie.');
+      if (!parts.length) throw new AIError('Aucun texte à consulter ici : ajoute d’abord un cours ou des notes.');
+      const r = parseJSON(await run(prompt(item.q, parts), 5 * 60 * 1000));
+      if (typeof r.answer !== 'string' || !r.answer.trim()) throw new AIError('Réponse vide, réessaie.');
       const used = [...new Set(Array.isArray(r.sources) ? r.sources : [])].map(n => parts[n - 1]).filter(Boolean).slice(0, 6);
       Object.assign(item, { status: 'done', found: r.found !== false, answer: r.answer.trim(), sources: used.map(p => ({ course: p.course.id, title: p.course.title, label: p.label, spot: p.spot, text: p.text.slice(0, 220) })) });
     } catch (e) {
       console.error('Question sans réponse :', e.message);
-      Object.assign(item, { status: 'error', error: e instanceof ClaudeError ? e.message : 'Erreur : ' + e.message });
+      Object.assign(item, { status: 'error', error: e instanceof AIError ? e.message : 'Erreur : ' + e.message });
     }
     save();
   }

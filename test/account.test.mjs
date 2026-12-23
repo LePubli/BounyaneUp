@@ -28,7 +28,7 @@ test('compte : inscription, connexion, réglages et mot de passe oublié', async
   const session = async () => (await fetch(B + '/api/session')).json();
   assert.deepEqual(await session(), { account: false, canReset: false });
   assert.equal(await code('/api/account', ME), 401);
-  assert.equal(await code('/api/claude/test', {}), 401);
+  assert.equal(await code('/api/ai/claude/test', {}), 401);
 
   // sans compte, rien n'ouvre l'appli : ni le code du serveur, ni un mot de passe vide
   for (const bad of [{ password: 'env1' }, { email: '', password: '' }, {}]) assert.equal(await code('/api/login', bad), 401);
@@ -69,7 +69,7 @@ test('compte : inscription, connexion, réglages et mot de passe oublié', async
   assert.equal((await me(mine)).status, 401); assert.equal((await me(cookieOf(changed))).status, 200);
   const alone = cookieOf(await post('/api/account/sessions', {}, cookieOf(changed)));
   assert.equal((await me(cookieOf(changed))).status, 401); assert.equal((await me(alone)).status, 200);
-  assert.deepEqual(await (await post('/api/claude/test', {}, alone)).json(), { ok: true });
+  assert.deepEqual(await (await post('/api/ai/claude/test', {}, alone)).json(), { ok: true });
 
   // mot de passe oublié : seulement avec un nouveau code du serveur, et une seule fois
   assert.equal(await code('/api/reset', { code: 'env1', password: 'motdepasse3' }), 403);
