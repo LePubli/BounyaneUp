@@ -15,7 +15,7 @@ const until = async (read, ok) => { for (let i = 0; i < 100; i++) { const v = aw
 before(async () => {
   child = spawn(process.execPath, ['server/server.js'], { cwd: ROOT, env: { ...process.env, PORT, DATA_DIR: DATA, HOME: path.join(DATA, 'home'), APP_PASSWORD: 'essai', CLAUDE_BIN: `${process.execPath} ${path.join(ROOT, 'test/fake-claude.js')}` } });
   await new Promise((ok, ko) => { child.stdout.once('data', ok); child.once('exit', () => ko(new Error('Le serveur ne démarre pas'))); });
-  cookie = (await req('/api/login', 'POST', { password: 'essai' })).cookie.split(';')[0];
+  cookie = (await req('/api/signup', 'POST', { name: 'Moi', email: 'moi@exemple.fr', password: 'motdepasse', code: 'essai' })).cookie.split(';')[0];
 });
 after(async () => { child.removeAllListeners('exit'); await new Promise(r => { child.once('exit', r); child.kill('SIGKILL'); }); fs.rmSync(DATA, { recursive: true, force: true }); });
 

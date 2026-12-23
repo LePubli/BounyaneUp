@@ -240,13 +240,14 @@ for (const mo of meta.modules) for (const job in JOBS) if (['queued', 'analyzing
 
 /* ------------------------------ authentification ------------------------------ */
 const sign = v => crypto.createHmac('sha256', account.secret()).update(v).digest('hex');
-function newToken() { const exp = String(Date.now() + 30 * 864e5); return exp + '.' + sign(exp); }
+// Jeton de session : « échéance[k].signature » ; « k » pour « rester connecté ».
+function newToken(keep) { const v = Date.now() + (keep ? 30 : 1) * 864e5 + (keep ? 'k' : ''); return v + '.' + sign(v); }
 function validToken(t) {
-  if (!t) return false; const [exp, sig] = t.split('.'); if (!exp || !sig || +exp < Date.now()) return false;
-  const a = Buffer.from(sig), b = Buffer.from(sign(exp)); return a.length === b.length && crypto.timingSafeEqual(a, b);
+  const [v, sig] = String(t || '').split('.'); if (!v || !sig || !(parseInt(v, 10) > Date.now())) return false;
+  const a = Buffer.from(sig), b = Buffer.from(sign(v)); return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 const cookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(s => s.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, v.join('=')]));
-const isAuthed = req => validToken(cookies(req).cs);
+const isAuthed = req => account.exists && validToken(cookies(req).cs);
 const attempts = new Map();
 const ipOf = req => (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
@@ -353,7 +354,8 @@ async function api(req, res, url) {
   const m = req.method, p = url.pathname.replace(/\/+$/, '');
   const secure = (req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https';
 
-  const sessionCookie = () => ({ 'Set-Cookie': `cs=${newToken()}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${30 * 86400}${secure ? '; Secure' : ''}` });
+  // « Rester connecté » : 30 jours ; sinon la session s'arrête avec le navigateur, et au plus tard après un jour.
+  const sessionCookie = keep => ({ 'Set-Cookie': `cs=${newToken(keep)}; HttpOnly; SameSite=Lax; Path=/${keep ? '; Max-Age=' + 30 * 86400 : ''}${secure ? '; Secure' : ''}` });
   // Vérifie un mot de passe en limitant les essais par adresse ; répond elle-même en cas d'échec.
   const checkPassword = async (verify, failure, code) => {
     const ip = ipOf(req), a = attempts.get(ip) || { n: 0, t: Date.now() };
@@ -364,27 +366,46 @@ async function api(req, res, url) {
     send(res, code, { error: failure }); return false;
   };
 
-  if (p === '/api/login' && m === 'GET') return send(res, 200, { account: account.exists });
-  if (p === '/api/login' && m === 'POST') {
-    const body = await readBody(req, 4096);
-    if (await checkPassword(() => account.login(body), account.exists ? 'E-mail ou mot de passe incorrect.' : 'Mot de passe incorrect.', 401)) send(res, 200, { ok: true }, sessionCookie());
-    return;
-  }
-  if (p === '/api/logout' && m === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': 'cs=; HttpOnly; Path=/; Max-Age=0' });
-  if (!isAuthed(req)) return send(res, 401, { error: 'Connexion requise.' });
-  if (p === '/api/me') return send(res, 200, { ok: true, ...account.info() });
-  if (p === '/api/account' && m === 'POST') {
-    const b = await readBody(req, 4096);
-    if (!await checkPassword(() => account.check(b.current), 'Le mot de passe actuel est incorrect.', 403)) return;
-    const error = await account.update(b);
-    if (error) return send(res, 400, { error });
-    // le nom du compte est aussi celui de « moi » parmi les élèves
+  // le nom du compte est aussi celui de « moi » parmi les élèves
+  const syncMe = () => {
     const { name } = account.info(), self = meta.students.find(x => x.me), other = meta.students.find(x => x !== self && x.name.toLowerCase() === name.toLowerCase());
     if (other) { if (self) self.me = false; other.me = true; }
     else if (self) self.name = name;
     else meta.students.push({ id: newId(), name, color: PALETTE[meta.students.length % PALETTE.length], me: true });
     saveMeta();
-    return send(res, 200, account.info(), sessionCookie());
+  };
+
+  if (p === '/api/session' && m === 'GET') return send(res, 200, { account: account.exists, canReset: account.canReset });
+  if (p === '/api/signup' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    if (account.exists) return send(res, 403, { error: 'Les inscriptions sont fermées : le compte existe déjà.' });
+    if (!await checkPassword(() => account.isCode(b.code), 'Le code du serveur est incorrect.', 403)) return;
+    const error = await account.signup(b); if (error) return send(res, 400, { error });
+    syncMe(); return send(res, 201, account.info(), sessionCookie(true));
+  }
+  if (p === '/api/login' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    if (await checkPassword(async () => await account.isPassword(b.password) && account.isEmail(b), 'E-mail ou mot de passe incorrect.', 401)) send(res, 200, { ok: true }, sessionCookie(!!b.keep));
+    return;
+  }
+  if (p === '/api/reset' && m === 'POST') {
+    const b = await readBody(req, 4096);
+    if (!await checkPassword(() => account.canReset && account.isCode(b.code), 'Ce code ne convient pas. Change APP_PASSWORD, redéploie, puis entre sa nouvelle valeur.', 403)) return;
+    const error = await account.setPassword(b.password); if (error) return send(res, 400, { error });
+    return send(res, 200, account.info(), sessionCookie(true));
+  }
+  if (p === '/api/logout' && m === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': 'cs=; HttpOnly; Path=/; Max-Age=0' });
+  if (!isAuthed(req)) return send(res, 401, { error: 'Connexion requise.' });
+  if (p === '/api/me') return send(res, 200, account.info());
+  const own = p.match(/^\/api\/account(?:\/(password|sessions))?$/);
+  if (own && m === 'POST') {
+    const b = await readBody(req, 4096), confirm = () => checkPassword(() => account.isPassword(b.current), 'Le mot de passe actuel est incorrect.', 403);
+    if (own[1] === 'sessions') account.closeSessions();
+    else if ((own[1] || !account.isEmail(b)) && !await confirm()) return;   // le nom seul se change sans mot de passe
+    const error = own[1] === 'sessions' ? '' : own[1] ? await account.setPassword(b.password) : account.setIdentity(b);
+    if (error) return send(res, 400, { error });
+    if (!own[1]) syncMe();
+    return send(res, 200, account.info(), sessionCookie(/^\d+k\./.test(cookies(req).cs)));
   }
   if (p === '/api/claude/test' && m === 'POST') {
     try { await testClaude(); return send(res, 200, { ok: true }); }

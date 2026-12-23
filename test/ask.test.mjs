@@ -12,7 +12,7 @@ let child, cookie = '', course;
 async function start(dir) {
   child = spawn(process.execPath, ['server/server.js'], { cwd: ROOT, env: { ...process.env, PORT, DATA_DIR: dir, HOME: path.join(TMP, 'home'), APP_PASSWORD: 'essai', CLAUDE_BIN: `${process.execPath} ${path.join(ROOT, 'test/fake-claude.js')}` } });
   await new Promise((ok, ko) => { child.stdout.once('data', ok); child.once('exit', () => ko(new Error('Le serveur ne démarre pas'))); });
-  cookie = (await req('/api/login', 'POST', { password: 'essai' })).cookie.split(';')[0];
+  cookie = (await req('/api/signup', 'POST', { name: 'Moi', email: 'moi@exemple.fr', password: 'motdepasse', code: 'essai' })).cookie.split(';')[0];
 }
 const stop = async () => { child.removeAllListeners('exit'); await new Promise(r => { child.once('exit', r); child.kill('SIGKILL'); }); };
 const raw = url => fetch(B + url, { headers: { cookie } });
@@ -81,10 +81,8 @@ test('sauvegardes : copie du jour, archive complète sans secret, restauration',
   assert.equal((await raw('/api/backups/..%2Faccount.json')).status, 404);
   assert.equal((await fetch(B + '/api/backups/full')).status, 401, 'connexion obligatoire');
 
-  await req('/api/account', 'POST', { name: 'Moi', email: 'moi@exemple.fr', password: 'motdepasse', current: 'essai' });
   fs.mkdirSync(path.join(DATA, 'audio/x'), { recursive: true }); fs.writeFileSync(path.join(DATA, 'audio/x/y.ogg'), Buffer.alloc(1300, 7));
   const files = async url => { const f = path.join(TMP, 'a.tar.gz'); fs.writeFileSync(f, Buffer.from(await (await fetch(B + url, { headers: { cookie } })).arrayBuffer())); return execFileSync('tar', ['-tzf', f]).toString().trim().split('\n'); };
-  cookie = (await req('/api/login', 'POST', { email: 'moi@exemple.fr', password: 'motdepasse' })).cookie.split(';')[0];
   const light = await files('/api/backups/full');
   assert.ok(light.includes('meta.json') && light.includes('asks.json') && light.includes('courses/' + course.id + '.json'));
   assert.ok(!light.some(f => /account|home|backups|audio/.test(f)));

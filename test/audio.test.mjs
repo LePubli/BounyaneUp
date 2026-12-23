@@ -23,7 +23,7 @@ const newCourse = async () => (await (await post('/api/courses', {})).json()).id
 
 before(async () => {
   await start();
-  cookie = (await post('/api/login', { password: 'essai' })).headers.get('set-cookie').split(';')[0];
+  cookie = (await post('/api/signup', { name: 'Moi', email: 'moi@exemple.fr', password: 'motdepasse', code: 'essai' })).headers.get('set-cookie').split(';')[0];
 });
 after(async () => { await stop(); fs.rmSync(DATA, { recursive: true, force: true }); });
 
