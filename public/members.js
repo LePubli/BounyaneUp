@@ -3,8 +3,8 @@ import { day, durationPicker } from './access.js';
 
 const linkTo = (page, code) => location.origin + '/#/' + page + '/' + code;
 
-/** @param {{ h: Function, icon: Function, api: Function, flash: Function, modal: Function, meta: object, redraw: () => void }} app   redraw redessine la page si elle est encore affichée */
-export function createMembers({ h, icon, api, flash, modal, meta, redraw }) {
+/** @param {{ h: Function, icon: Function, api: Function, flash: Function, modal: Function, meta: object, toValidate: () => Node, redraw: () => void }} app   toValidate : carte des notes proposées par les élèves ; redraw redessine la page si elle est encore affichée */
+export function createMembers({ h, icon, api, flash, modal, meta, toValidate, redraw }) {
   let data = null, error = '', giving = null;   // giving : { id, moduleId, rule }, l'accès en train d'être donné
   const load = () => api('/api/members').then(d => { data = d; error = ''; redraw(); }, e => { error = e.message; redraw(); });
   const call = async (path, method, body) => { try { data = await api('/api/members' + path, { method, body }); redraw(); return true; } catch (e) { flash(e.message); redraw(); return false; } };
@@ -66,11 +66,11 @@ export function createMembers({ h, icon, api, flash, modal, meta, redraw }) {
   function view() {
     if (!data) { if (!error) load(); return error ? h('div', { class: 'card empty' }, h('p', {}, error), h('button', { class: 'btn', onclick: () => { error = ''; load(); redraw(); } }, 'Réessayer')) : h('div', { class: 'card empty' }, h('span', { class: 'spin' })); }
     const n = data.members.length;
-    return h('div', { class: 'narrow' }, moduleCard(),
+    return h('div', { class: 'narrow' }, toValidate(), moduleCard(),
       h('div', { class: 'card' }, h('h2', {}, n ? 'Élèves inscrits (' + n + ')' : 'Élèves inscrits'),
         n ? [h('p', { class: 'mute' }, 'Donne un module à un élève, ou choisis une durée rien que pour lui. Elle repart d’aujourd’hui à chaque changement. À la fin, le module se ferme pour lui et sa progression est gardée.'), h('div', { class: 'mlist' }, data.members.map(memberRow))] : h('p', { class: 'mute' }, 'Personne pour l’instant. Les élèves apparaissent ici dès leur inscription.')),
       h('div', { class: 'card' }, h('h2', {}, 'Ce que voient les élèves'),
-        h('p', { class: 'mute' }, 'Les cours analysés de leurs modules : résumé, transcription, supports du professeur, fiches, quiz, examen, glossaire. Ils ne voient ni tes notes personnelles, ni tes marqueurs, ni tes scores, mais un résumé peut reprendre des idées de tes notes. Ils ne peuvent rien modifier, ni lancer l’IA.'),
+        h('p', { class: 'mute' }, 'Les cours analysés de leurs modules : résumé, transcription, supports du professeur, fiches, quiz, examen, glossaire. Ils ne voient ni tes notes personnelles, ni tes marqueurs, ni tes scores, mais un résumé peut reprendre des idées de tes notes. Ils peuvent te proposer des notes, mais ne modifient rien sans ton accord et ne lancent pas l’IA.'),
         h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: data.shareAudio, onchange: e => call('', 'PATCH', { shareAudio: e.target.checked }) }), 'Laisser les élèves réécouter le son des cours'),
         h('p', { class: 'mute small', style: 'margin:8px 0 0' }, 'Demande d’abord l’accord de ton professeur : c’est sa voix.')));
   }

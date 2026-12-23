@@ -210,6 +210,40 @@ test('un élève efface son compte, pas celui qui gère les cours', async () => 
   assert.equal((await req('/api/me', 'GET', null, zed)).status, 401); assert.ok(!(await req('/api/members')).body.members.some(x => x.id === id));
 });
 
+test('un élève propose des notes, le compte principal accepte ou refuse', async () => {
+  const join = async name => (await req('/api/signup', 'POST', { name, email: name + '@exemple.fr', password: 'motdepasse', code }, '')).cookie, [lina, omar] = [await join('Lina'), await join('Omar')];
+  const c = '/api/courses/' + shared, url = c + '/proposals', TEXT = 'NOTEDELINA : le contentement se travaille chaque jour, dit le professeur.', get = async (as, x = c) => (await req(x, 'GET', null, as)).body, find = async () => (await get(owner, '/api/courses')).find(x => x.id === shared);
+  const count = (await get(owner)).notes.length;
+  assert.equal((await req(url + '/text', 'POST', { text: 'court' }, lina)).status, 400); assert.equal((await req(url, 'POST', Buffer.from('ceci n’est pas une image'), lina)).status, 400);
+  assert.equal((await req(`/api/courses/${draft}/proposals/text`, 'POST', { text: TEXT }, lina)).status, 404, 'un cours invisible ne reçoit rien');
+  const text = (await req(url + '/text', 'POST', { name: 'Mes notes', text: TEXT }, lina)).body, photo = (await req(url + '?name=photo.png', 'POST', PNG, lina)).body;
+  assert.deepEqual([text.state, text.author, photo.kind], ['wait', 'Lina', 'image']);
+
+  // en attente : visible de son auteur et du compte principal seulement, absente du cours et de la recherche
+  assert.deepEqual((await get(lina)).proposals.map(x => x.id), [text.id, photo.id]); assert.deepEqual((await get(omar)).proposals, []);
+  assert.deepEqual((await find()).proposals.map(x => x.name), ['Mes notes', 'photo.png']); assert.ok(!JSON.stringify(await find()).includes('NOTEDELINA'));
+  assert.equal((await get(owner)).notes.length, count); assert.equal((await get(owner, '/api/search?q=NOTEDELINA')).total, 0);
+  assert.equal((await req(`${url}/${text.id}/file`)).text, TEXT); assert.equal((await req(`${url}/${text.id}/file`, 'GET', null, lina)).status, 200);
+  for (const [m, x, b] of [['GET', '/file'], ['DELETE', '']]) assert.equal((await req(`${url}/${text.id}${x}`, m, b, omar)).status, 404);
+  assert.equal((await req(`${url}/${text.id}`, 'POST', { accept: true }, lina)).status, 405, 'un élève n’accepte pas ses propres notes');
+
+  // acceptée : elle rejoint les notes du cours, au nom de l'élève ; refusée : le fichier disparaît
+  assert.equal((await req(`${url}/${text.id}`, 'POST', { accept: 'oui' })).status, 400);
+  assert.equal((await req(`${url}/${text.id}`, 'POST', { accept: true })).status, 200); assert.equal((await req(`${url}/${text.id}`, 'POST', { accept: true })).status, 404);
+  const author = (await get(owner, '/api/meta')).students.find(s => s.name === 'Lina'), added = (await get(owner)).notes.at(-1);
+  assert.deepEqual([added.id, added.studentId, added.text, added.by], [text.id, author.id, TEXT, undefined]);
+  const file = path.join(DATA, 'notes', shared, photo.id + '.png'); assert.ok(fs.existsSync(file));
+  await req(`${url}/${photo.id}`, 'POST', { accept: false }); assert.ok(!fs.existsSync(file));
+  assert.deepEqual((await get(lina)).proposals.map(x => x.state), ['ok', 'no']); assert.deepEqual((await find()).proposals, []);
+  assert.ok(!JSON.stringify(await get(omar)).includes('NOTEDELINA'));
+  await req(`${url}/${text.id}`, 'DELETE', null, lina); assert.equal((await get(owner)).notes.length, count + 1, 'une note acceptée reste dans le cours');
+
+  // cinq en attente par cours, même envoyées ensemble ; un compte effacé emporte les siennes
+  const many = await Promise.all(Array.from({ length: 7 }, () => req(url, 'POST', PNG, omar))); assert.deepEqual(many.map(r => r.status).sort(), [201, 201, 201, 201, 201, 409, 409]);
+  assert.equal((await find()).proposals.length, 5); await req('/api/account/delete', 'POST', { current: 'motdepasse' }, omar);
+  assert.equal((await find()).proposals.length, 0); assert.ok(!fs.existsSync(path.join(DATA, 'notes', shared, many.find(r => r.status === 201).body.id + '.png')));
+});
+
 test('les échecs sont comptés par adresse e-mail, et une réussite ne les efface pas', async () => {
   const tries = await Promise.all(Array.from({ length: 34 }, () => req('/api/login', 'POST', { email: 'prof@exemple.fr', password: 'faux' }, '')));
   assert.ok(tries.some(r => r.status === 429), 'même depuis des adresses IP différentes');
