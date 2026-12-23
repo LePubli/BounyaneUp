@@ -1,14 +1,29 @@
-/* Livrets et fiches en PDF. Les pages A4 sont composées ici, bloc par bloc, puis imprimées telles quelles : les marges, les en-têtes et les
-   numéros de page ne dépendent donc pas des réglages de la fenêtre d'impression, et aucun bloc n'est coupé entre deux pages (styles : print.css).
+/* Livrets et fiches en PDF. Les pages A4 sont composées ici, bloc par bloc, puis imprimées telles quelles : les marges, les bandeaux et les numéros de page
+   ne dépendent donc pas des réglages de la fenêtre d'impression, et aucun bloc n'est coupé au hasard (styles : print.css, contenu : booklet.js).
    Le navigateur propose « Enregistrer au format PDF » dans cette fenêtre. */
-import { NAME, ICON, MARK } from './brand.js';
+import { NAME, ICON } from './brand.js';
+import { ARABIC } from './themes.js';
 
 const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (cls) e.className = cls; e.append(...kids.filter(k => k != null)); return e; };
-const logo = src => { const e = el('img', 'p-logo'); e.src = src; e.alt = ''; return e; };
-/* Espaces insécables du français : pas de « ? » ni de guillemet seul en début ou en fin de ligne. */
-function glue(root) {
-  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); let n;
-  while ((n = walk.nextNode())) n.data = n.data.replace(/ (?=[?!:;»])/g, '\u00a0').replace(/« /g, '«\u00a0');
+const image = (src, cls) => { const e = el('img', cls); e.src = src; e.alt = ''; return e; };
+const svg = (tag, attrs, ...kids) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const k in attrs) e.setAttribute(k, attrs[k]); e.append(...kids); return e; };
+/** Motif d'étoiles à huit branches, en filigrane. */
+function stars(w, h) {
+  const out = svg('svg', { class: 'p-stars', viewBox: `0 0 ${w} ${h}`, preserveAspectRatio: 'xMidYMid slice' }), box = { x: -38, y: -38, width: 76, height: 76 };
+  for (let y = 0; y * 160 < h + 80; y++) for (let x = 0; x * 160 < w + 80; x++) out.append(svg('g', { transform: `translate(${x * 160 + y % 2 * 80} ${y * 160})` }, svg('rect', box), svg('rect', { ...box, transform: 'rotate(45)' }), svg('circle', { r: 22 })));
+  return out;
+}
+/* Typographie : pas de « ? » ni de guillemet seul en bout de ligne, et l'arabe dans sa police, isolé dans son sens de lecture. */
+function polish(root) {
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT), nodes = []; while (walk.nextNode()) nodes.push(walk.currentNode);
+  for (const n of nodes) {
+    n.data = n.data.replace(/ (?=[?!:;»])/g, '\u00a0').replace(/« /g, '«\u00a0');
+    if (n.parentNode.closest('.ar') || !n.data.match(ARABIC)) continue;
+    const parts = []; let last = 0;
+    for (const m of n.data.matchAll(ARABIC)) { const b = el('bdi', 'ar', m[0]); b.lang = 'ar'; b.dir = 'rtl'; parts.push(n.data.slice(last, m.index), b); last = m.index + m[0].length; }
+    n.replaceWith(...parts, n.data.slice(last));
+  }
+  return root;
 }
 
 /* Coupe un paragraphe après sa n-ième lettre : [début, fin], mise en forme gardée. */
@@ -17,13 +32,13 @@ function cut(p, n) {
   let node, left = n;
   while ((node = walk.nextNode()) && left > node.length) left -= node.length;
   r.setStart(end, 0); r.setEnd(node, left);
-  const start = p.cloneNode(false); start.append(r.extractContents()); end.classList.remove('lead');
+  const start = p.cloneNode(false); start.append(r.extractContents());
   return [start, end];
 }
 /* Remplit la place restante avec le début d'un paragraphe, en laissant au moins deux lignes de chaque côté. Rend la suite, ou null si rien ne tient. */
-function split(p, body, fits) {
+function splitText(p, body, fits) {
   const lines = e => Math.round(e.getBoundingClientRect().height / parseFloat(getComputedStyle(e).lineHeight));
-  if (p.tagName !== 'P' || lines(p) < 4) return null;
+  if (p.tagName !== 'P') return null;
   const stops = [...p.textContent.matchAll(/[^\S\u00a0]+/g)].map(m => m.index + m[0].length); let lo = 0, hi = stops.length - 1, best = null;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1, [a, b] = cut(p, stops[mid]); body.append(a);
@@ -37,61 +52,116 @@ function split(p, body, fits) {
   }
   return null;
 }
-
-/* Compose les pages dans box. */
-function compose(box, { title, kind, meta, stats, sections, dirOf }) {
-  box.replaceChildren();
-  const named = (tag, cls, text) => { const e = el(tag, cls, text); e.dir = dirOf(text); return e; };
-  let main;
-  const page = first => {
-    main = el('div', 'p-main');
-    const cover = first && el('header', 'p-cover', el('div', 'p-brand', logo(MARK), el('b', '', NAME), el('i', '', kind)), named('h1', '', title),
-      el('div', 'p-meta', ...meta.map(x => named('span', '', x))), stats.length ? el('div', 'p-stats', ...stats.map(([n, l]) => el('span', '', el('b', '', String(n)), l))) : null);
-    box.append(el('div', 'p-page', cover || el('header', 'p-head', logo(ICON), named('b', '', title), el('span', '', kind)), main, el('footer', 'p-foot', el('span', '', NAME + ' · ' + new Date().toLocaleDateString('fr-FR')), el('b'))));
-  };
-  const fits = () => main.scrollHeight <= main.clientHeight;
-  page(true);
-  for (const { title: name, blocks } of sections) {
-    let seg, body, more = false;   // more : la carte continue une section commencée plus haut
-    const open = () => { body = el('div', 'p-body'); const h2 = named('h2', '', name); if (more) h2.append(el('small', '', 'suite')); seg = el('section', 'p-card', h2, body); main.append(seg); };
-    open();
-    const todo = [...blocks];
-    while (todo.length) {
-      const b = todo.shift(); body.append(b);
-      if (fits()) { more = true; continue; }
-      b.remove();
-      const rest = split(b, body, fits), empty = !body.childElementCount;
-      if (empty && main.childElementCount === 1 && box.childElementCount > 1) {   // bloc plus haut qu'une page : il s'étend sur la suivante
-        body.append(b); main.parentNode.classList.add('p-tall'); more = true;
-        if (!todo.length) break;
-      } else { todo.unshift(rest || b); if (empty) seg.remove(); else more = true; }
-      page(false); open();
-    }
+/* Coupe une carte (.p-flow : un titre puis des blocs) : le début est posé dans main, la suite est rendue. null si rien ne tient. */
+function splitCard(card, main, fits) {
+  const part = card.cloneNode(false), title = card.querySelector('h3'); if (title) part.append(title.cloneNode(true));
+  main.append(part); const base = part.childElementCount;
+  for (const kid of [...card.children].filter(k => k !== title)) {
+    part.append(kid); if (fits()) continue;
+    kid.remove(); const rest = splitText(kid, part, fits); card.insertBefore(rest || kid, title ? title.nextSibling : card.firstChild); break;
   }
-  [...box.children].forEach((p, i, all) => { p.querySelector('.p-foot b').textContent = 'Page ' + (i + 1) + ' / ' + all.length; });
+  if (part.childElementCount === base) { part.remove(); return null; }
+  if (title && !title.querySelector('small')) title.append(el('small', '', 'suite'));
+  return card;
+}
+
+/* ---------- carte mentale : le sujet au centre, les branches de chaque côté ---------- */
+const load = b => Math.max(2, b.leaves.reduce((n, l) => n + 1 + l.kids.length * .5, 0));
+function drawMap(area, { word, name, branches }, size) {
+  // les premières branches vont à droite, les suivantes à gauche, en partageant au mieux la hauteur
+  let k = branches.length > 1 ? 1 : branches.length, gap = Infinity; const all = branches.reduce((n, b) => n + load(b), 0);
+  for (let i = 1, sum = 0; i < branches.length; i++) { sum += load(branches[i - 1]); if (Math.abs(all - 2 * sum) < gap) { gap = Math.abs(all - 2 * sum); k = i; } }
+  const links = [], side = (list, cls) => el('div', 'p-side ' + cls, ...list.map(b => {
+    const head = el('div', 'p-branch', b.name), leaves = b.leaves.map(l => el('div', 'p-leaf', l.name, l.kids.length ? el('small', '', l.kids.join(' · ')) : null)), row = el('div', 'p-row', head, el('div', 'p-leaves', ...leaves));
+    row.style.cssText = b.tone; links.push({ head, leaves, right: cls === 'right', tone: b.tone }); return row;
+  }));
+  const core = el('div', 'p-core' + (word ? '' : ' plain') + (name.length > 28 ? ' long' : ''), word ? el('bdi', 'ar', word) : null, el('b', '', name));
+  area.replaceChildren(side(branches.slice(k), 'left'), core, side(branches.slice(0, k), 'right')); area.dataset.size = size; polish(area);
+  if ([...area.querySelectorAll('.p-side')].some(s => s.scrollHeight > s.clientHeight + 1)) return false;
+  const lines = svg('svg', { class: 'p-links', width: area.clientWidth, height: area.clientHeight }), mid = e => e.offsetTop + e.offsetHeight / 2, cx = core.offsetLeft + core.offsetWidth / 2, cy = mid(core);
+  for (const { head, leaves, right, tone } of links) {
+    const g = svg('g', { style: tone }), d = right ? 1 : -1, near = right ? head.offsetLeft : head.offsetLeft + head.offsetWidth, far = right ? head.offsetLeft + head.offsetWidth : head.offsetLeft, y = mid(head), x0 = cx + d * 60;
+    g.append(svg('path', { class: 'big', d: `M${x0} ${cy} C${cx + d * 125} ${cy} ${cx + d * 78} ${y} ${near + d * 2} ${y}` }));
+    for (const l of leaves) { const lx = right ? l.offsetLeft : l.offsetLeft + l.offsetWidth, ly = mid(l), m = (far + lx) / 2; g.append(svg('path', { d: `M${far} ${y} C${m} ${y} ${m} ${ly} ${lx} ${ly}` })); }
+    lines.append(g);
+  }
+  area.prepend(lines); return true;
+}
+/* Une carte trop dense passe en caractères plus petits, puis sur plusieurs pages. */
+function mapPages(map, newArea) {
+  const area = newArea();
+  if (['l', 'm'].some(size => drawMap(area, map, size))) return;
+  const { branches } = map, [only] = branches, half = Math.ceil(branches.length / 2);
+  const cutLeaves = [0, 1].map(i => ({ ...only, leaves: only.leaves.slice(...(i ? [Math.ceil(only.leaves.length / 2)] : [0, Math.ceil(only.leaves.length / 2)])) }));
+  if (branches.length === 1 && only.leaves.length < 2) return;
+  area.closest('.p-page').remove();
+  if (branches.length === 1) return mapPages({ ...map, branches: cutLeaves }, newArea);
+  if (branches.length === 2 && branches[0].name === branches[1].name) { mapPages({ ...map, branches: [branches[0]] }, newArea); return mapPages({ ...map, branches: [branches[1]] }, newArea); }
+  mapPages({ ...map, branches: branches.slice(0, half) }, newArea); mapPages({ ...map, branches: branches.slice(half) }, newArea);
+}
+
+/* ---------- pages ---------- */
+function compose(box, { title, kind, word, lines, stats, sections, dirOf }) {
+  const named = (tag, cls, text) => { const e = el(tag, cls, text); e.dir = dirOf(text); return e; };
+  const foot = () => el('footer', 'p-foot', el('span', '', image(ICON), named('b', '', title)), el('i', '', 'Préparé par une IA : à vérifier avec ton professeur en cas de doute'), el('strong'));
+  const arabic = (cls, text) => { const e = el('bdi', 'ar ' + cls, text); e.lang = 'ar'; e.dir = 'rtl'; return e; };
+  const sizeOf = (n, steps) => steps.find(([max]) => n <= max)[1];
+
+  const front = el('div', 'p-page p-cover', stars(794, 1123), el('div', 'p-brand', image(ICON), el('b', '', NAME)),
+    el('div', 'p-mid', el('small', '', kind), word ? arabic(sizeOf(word.length, [[9, 'w1'], [16, 'w2'], [Infinity, 'w3']]), word) : image(ICON, 'p-emblem'),
+      named('h1', sizeOf(title.length, [[32, ''], [64, 't2'], [Infinity, 't3']]), title), el('hr'), ...lines.map(x => named('p', '', x))),
+    el('div', 'p-stats', ...stats.map(([n, l]) => el('span', '', el('b', '', String(n)), l))));
+  polish(front.querySelector('h1')); box.append(front);
+
+  sections.forEach((s, i) => {
+    const band = more => { const b = more ? el('header', 'p-band p-slim', el('h2', '', s.title, el('small', '', 'suite'))) : el('header', 'p-band', stars(794, 300), word ? arabic('p-mark', word) : null, el('div', '', el('small', '', s.sub), el('h2', '', s.title)), el('strong', '', String(i + 1))); b.style.setProperty('--band', s.tone); return b; };
+    if (s.map) {
+      let first = true;
+      return mapPages(s.map, () => {
+        const area = el('div', 'p-map'); box.append(el('div', 'p-page p-turn', el('div', 'p-land', band(!first && box.lastElementChild.querySelector('.p-map')), area, foot(), el('div', 'p-rainbow')))); first = false; return area;
+      });
+    }
+    const flow = tight => {
+      const pages = []; let main;
+      const page = () => { main = el('div', 'p-main'); const p = el('div', 'p-page' + (tight ? ' p-tight' : ''), band(pages.length > 0), main, foot(), el('div', 'p-rainbow')); pages.push(p); box.append(p); };
+      const fits = () => main.scrollHeight <= main.clientHeight, used = () => main.lastElementChild ? main.lastElementChild.getBoundingClientRect().bottom - main.getBoundingClientRect().top : 0;
+      page(); const todo = s.blocks().map(polish);
+      while (todo.length) {
+        const b = todo.shift(); main.append(b); if (fits()) continue;
+        b.remove(); const rest = b.classList.contains('p-flow') ? splitCard(b, main, fits) : null, before = main.lastElementChild, heading = !rest && before?.classList.contains('p-sub') ? before : null;
+        if (!rest && main.childElementCount === (heading ? 1 : 0)) { main.append(b); pages.at(-1).classList.add('p-tall'); if (todo.length) page(); continue; }   // bloc plus haut qu'une page : elle s'allonge
+        todo.unshift(rest || b); if (heading) { heading.remove(); todo.unshift(heading); }   // un intertitre reste avec ce qui le suit
+        page();
+      }
+      const room = main.clientHeight - used();
+      if (s.notes && room > 230) { const l = el('div', 'p-lines'); l.style.height = Math.floor((room - 130) / 36) * 36 + 'px'; main.append(s.notes(l)); }
+      return { pages, last: used() / main.clientHeight };
+    };
+    const loose = flow(false);
+    if (loose.pages.length > 1 && loose.last < .5) {   // dernière page peu remplie : une version plus serrée, gardée si elle gagne une page
+      const tight = flow(true); (tight.pages.length < loose.pages.length ? loose : tight).pages.forEach(p => p.remove());
+    }
+  });
+  [...box.children].forEach((p, i) => { const n = p.querySelector('.p-foot strong'); if (n) n.textContent = i + 1; });
 }
 
 /**
  * @param {object} doc
  * @param {string} doc.title                  titre de la couverture, et nom proposé pour le fichier
- * @param {string} doc.kind                   « Livret du cours », « Livret du module » ou « Fiches de révision »
- * @param {string[]} doc.meta                 informations affichées sous le titre
+ * @param {string} doc.kind                   « Livret du cours n°1 », « Livret du module », « Fiches de révision »
+ * @param {string} doc.word                   mot arabe de la couverture et des bandeaux, ou vide
+ * @param {string[]} doc.lines                lignes sous le titre : professeur, puis matière et date
  * @param {[number, string][]} doc.stats      chiffres de la couverture
- * @param {string} doc.color                  couleur de la matière
- * @param {{ title: string, blocks: HTMLElement[] }[]} doc.sections   blocs jamais coupés, sauf les paragraphes (<p>), coupés entre deux lignes
+ * @param {{ title: string, sub: string, tone: string, blocks?: () => HTMLElement[], notes?: (lines: HTMLElement) => HTMLElement, map?: object }[]} doc.sections
+ *   blocks : blocs jamais coupés, sauf les cartes « p-flow » ; recréés à chaque essai de mise en page. notes : carte à remplir dans la place restante.
+ *   map : { word, name, branches: [{ name, tone, leaves: [{ name, kids: string[] }] }] }, dessinée sur une page en paysage
  * @param {(text: string) => string} doc.dirOf   sens de lecture d'un texte
  */
 export async function printDoc(doc) {
   document.getElementById('print')?.remove();
-  const box = el('div'); box.id = 'print'; box.style.setProperty('--sc', doc.color); document.body.append(box);
-  doc.sections.forEach(x => x.blocks.forEach(glue));
-  await Promise.all(['400 16px Inter', '700 16px Inter', '400 16px "Noto Naskh Arabic"', '700 16px "Noto Naskh Arabic"'].map(f => document.fonts.load(f, f.includes('Arabic') ? 'ق' : 'a'))).catch(() => {});
+  const box = el('div'); box.id = 'print'; document.body.append(box);
+  await Promise.all(['400 16px Inter', '700 16px Inter', '400 16px Amiri'].map(f => document.fonts.load(f, f.includes('Amiri') ? 'ق' : 'a'))).catch(() => {});
   compose(box, doc);
-  const count = box.children.length, last = box.lastChild.querySelector('.p-main');
-  if (count > 1 && last.lastChild.getBoundingClientRect().bottom - last.getBoundingClientRect().top < last.clientHeight / 3) {
-    box.className = 'p-tight'; compose(box, doc);
-    if (box.children.length === count) { box.className = ''; compose(box, doc); }   // rien de gagné : on garde la version aérée
-  }
   await Promise.all([...box.querySelectorAll('img')].map(x => x.decode().catch(() => {})));
   const old = document.title; document.title = (doc.title + ' - ' + doc.kind).replace(/[\\/:*?"<>|]+/g, ' '); // nom proposé pour le fichier PDF
   addEventListener('afterprint', () => { document.title = old; box.remove(); }, { once: true });

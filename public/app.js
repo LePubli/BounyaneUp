@@ -11,7 +11,8 @@ import { day } from './access.js';
 import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
 import { families } from './graph.js';
-import { printDoc } from './print.js';
+import { createBooklets } from './booklet.js';
+import { letters } from './themes.js';
 import { pickCards, nextClass, inDays } from './review.js';
 import { todayActions } from './today.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -1372,25 +1373,16 @@ function viewAsk() {
 }
 
 /* ============================== PDF ============================== */
-const pairs = list => list.reduce((out, x, i) => { if (i % 2) out[out.length - 1].append(x); else out.push(h('div', { class: 'p-two' }, x)); return out; }, []);
-const secText = (title, text, names) => ({ title, blocks: text ? [...rich(text, names).children] : [] });
-const secPoints = (title, list, names) => ({ title, blocks: pairs(arr(list).map((k, i) => h('div', { class: 'p-point' }, h('i', {}, pad2(i + 1)), h('div', { dir: 'auto' }, inline(k, names, 2))))) });
-const secCards = (title, list) => ({ title, blocks: pairs(arr(list).map((k, i) => h('div', { class: 'p-fiche' }, h('div', { class: 'q' }, h('i', {}, i + 1), h('b', { dir: 'auto' }, k.q)), h('div', { class: 'a', dir: 'auto' }, k.a)))) });
-const secTerms = mo => ({ title: 'Glossaire', blocks: pairs(arr(mo?.terms).filter(x => x.ok).sort((a, b) => a.fr.localeCompare(b.fr, 'fr')).map(x => h('div', { class: 'p-term' }, h('div', { class: 'w' }, h('b', { dir: 'auto' }, x.fr), h('span', { lang: 'ar', dir: 'rtl' }, x.ar)), h('div', { dir: 'auto' }, x.def)))) });
-const printPages = doc => printDoc({ ...doc, dirOf, meta: doc.meta.filter(Boolean), stats: doc.stats.filter(([n]) => n), sections: doc.sections.filter(x => x.blocks.length) }).catch(e => flash('Impression impossible : ' + e.message));
-const courseMeta = c => [c.subject, moduleOf(c.moduleId)?.name, c.number ? 'Cours n°' + c.number : '', teacherOf(c)?.name, fmtDate(c.created)];
-function printCourse(c) {
-  const a = c.analysis, names = richNames(a);
-  printPages({ title: c.title, kind: 'Livret du cours', meta: courseMeta(c), color: subjColor(c.subject), stats: [[a.keyPoints.length, 'points clés'], [a.concepts.length, 'notions'], [arr(c.cards).length, 'fiches']],
-    sections: [secText('Résumé', a.summary, names), secPoints('Points clés', a.keyPoints, names), secCards('Fiches de révision', c.cards), secTerms(moduleOf(c.moduleId))] });
+const booklets = createBooklets({ h, inline, paragraphs, dirOf, stamp });
+const printing = p => p.catch(e => { console.error(e); flash('Impression impossible : ' + e.message); });
+function printInfo(c) {
+  const mo = moduleOf(c.moduleId), all = arr(mo?.terms).filter(t => t.ok), a = c.analysis, inCourse = letters([tx.get(c.id), a.summary, ...a.keyPoints, ...a.concepts.map(k => k.name + ' ' + k.def)].join(' '));
+  const seen = all.filter(t => [t.fr, t.ar, ...arr(t.heard)].some(x => letters(x).length > 2 && inCourse.includes(letters(x))));   // seulement les mots de ce cours, ou tout le glossaire si aucun n'est reconnu
+  return { module: mo?.name || '', terms: seen.length ? seen : all, teacher: teacherOf(c)?.name || '', supports: supportsOf(c).map(n => n.name) };
 }
-const printCards = c => printPages({ title: c.title, kind: 'Fiches de révision', meta: courseMeta(c), color: subjColor(c.subject), stats: [[arr(c.cards).length, 'fiches']], sections: [secCards('Fiches de révision', c.cards)] });
-function printModule(mo) {
-  const s = mo.synth, done = modCourses(mo).filter(c => c.analysis), names = [...new Set(done.flatMap(c => richNames(c.analysis)))];
-  printPages({ title: mo.name, kind: 'Livret du module', meta: [subjectOf(mo.subjectId)?.name, mo.closed ? 'Module clôturé' : 'Module en cours'], color: modColor(mo),
-    stats: [[done.length, 'cours'], [new Set(names.map(norm)).size, 'notions'], [done.reduce((n, c) => n + arr(c.cards).length, 0), 'fiches']],
-    sections: [secText('Synthèse', s?.overview, names), secPoints('Points essentiels', s?.keyPoints, names), secText('Bilan', s?.conclusion, names), secTerms(mo), ...done.map(c => secCards('Fiches : ' + c.title, c.cards))] });
-}
+const printCourse = c => printing(booklets.course(c, printInfo(c)));
+const printCards = c => printing(booklets.fiches(c, printInfo(c)));
+const printModule = mo => printing(booklets.module(mo, modCourses(mo).filter(c => c.analysis), { subject: subjectOf(mo.subjectId)?.name }));
 
 /* ============================== sauvegardes ============================== */
 function backupCard() {
