@@ -12,6 +12,7 @@ import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
 import { families } from './graph.js';
 import { createBooklets } from './booklet.js';
+import { createModuleBook } from './modulebook.js';
 import { letters } from './themes.js';
 import { pickCards, nextClass, inDays } from './review.js';
 import { todayActions } from './today.js';
@@ -562,7 +563,7 @@ function startPolling() {
         const ps = prevMod.get(mo.id), st = mo.status?.stage; prevMod.set(mo.id, st);
         if (ps && ['queued', 'analyzing'].includes(ps) && !['queued', 'analyzing'].includes(st)) {
           if (st === 'done') flash(mo.closed ? '✓ Module « ' + mo.name + ' » clôturé : le bilan final est prêt.' : '✓ Synthèse du module « ' + mo.name + ' » mise à jour.');
-          if (route.name === 'module' && route.id === mo.id) redraw = true;
+          if (route.name === 'module' && route.id === mo.id) { redraw = true; if (st === 'done' && mo.closed && mo.synth?.final && !$('#modal')) moduleBook.open(mo); }   // à la clôture, le livre est proposé
         }
         if (jobBusy(prevExam.get(mo.id)) && !jobBusy(mo.examStatus)) {
           if (mo.examStatus.stage === 'done') flash('✓ L’examen du module « ' + mo.name + ' » est prêt.');
@@ -1382,7 +1383,11 @@ function printInfo(c) {
 }
 const printCourse = c => printing(booklets.course(c, printInfo(c)));
 const printCards = c => printing(booklets.fiches(c, printInfo(c)));
-const printModule = mo => printing(booklets.module(mo, modCourses(mo).filter(c => c.analysis), { subject: subjectOf(mo.subjectId)?.name }));
+const moduleInfo = mo => ({ subject: subjectOf(mo.subjectId)?.name });
+const printModule = mo => printing(booklets.module(mo, modCourses(mo).filter(c => c.analysis), moduleInfo(mo)));
+const moduleBook = createModuleBook({ h, icon, api, flash, showModal, booklets, readable, isSupport, moduleInfo, coursesOf: mo => modCourses(mo), info: printInfo, isOwner: () => !isStudent(),
+  authorOf: n => meta.students.find(s => s.id === n.studentId)?.name || '',
+  transcript: async c => { if (!tx.has(c.id)) tx.set(c.id, (await api('/api/courses/' + c.id)).transcript || ''); return tx.get(c.id); } });
 
 /* ============================== sauvegardes ============================== */
 function backupCard() {
@@ -1584,6 +1589,7 @@ function viewModule(mo) {
   const subjSel = h('select', { class: 'sel pick', 'aria-label': 'Matière du module', onchange: async e => {
     try { Object.assign(mo, await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { subjectId: e.target.value } })); const s2 = subjectOf(mo.subjectId); for (const c of list) { c.subjectId = s2 ? s2.id : ''; c.subject = s2 ? s2.name : ''; } renderSide(); renderMain(); } catch (er) { flash(er.message); e.target.value = mo.subjectId || ''; } } },
     h('option', { value: '' }, 'Sans matière'), meta.subjects.map(x => h('option', { value: x.id, selected: x.id === mo.subjectId }, x.name)));
+  const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
   const t = (n, l, col) => h('div', { class: 'stat', style: '--tc:' + col }, h('b', {}, String(n)), h('span', {}, l));
   const banner = working ? h('div', { class: 'status', id: 'modstat' }, h('span', { class: 'spin' }), h('span', { class: 'msg' }, (mo.status.msg || 'Synthèse en cours…') + ' — tu peux quitter la page, ça continue sur le serveur.'))
     : mo.status?.stage === 'error' ? h('div', { class: 'status err', id: 'modstat' }, h('span', { style: 'flex:1' }, mo.status.msg), h('button', { class: 'btn sm', onclick: () => call('synthesize') }, 'Réessayer'))
@@ -1592,7 +1598,8 @@ function viewModule(mo) {
   const acts = h('div', { class: 'row modacts' },
     isStudent() ? null : [h('button', { class: 'btn' + (sy ? '' : ' pri'), disabled: working || !done.length, onclick: () => call('synthesize') }, icon('spark', 18), sy ? 'Mettre à jour la synthèse' : 'Générer la synthèse'),
     mo.closed ? h('button', { class: 'btn', onclick: () => call('reopen') }, icon('folder', 18), 'Rouvrir le module') : h('button', { class: 'btn closebtn', disabled: working || !done.length, onclick: closeIt }, icon('lock', 18), 'Clôturer le module')],
-    h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => printModule(mo) }, icon('down', 18), 'Livret du module (PDF)'),
+    isStudent() && !mo.book ? h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => printModule(mo) }, icon('down', 18), 'Livret du module (PDF)')
+      : h('button', { class: 'btn' + (closedFinal ? ' pri' : ' ghost'), disabled: !done.length, onclick: () => moduleBook.open(mo) }, icon('down', 18), closedFinal ? 'Télécharger le livre du module' : 'Livre du module (PDF)'),
     sy ? h('button', { class: 'btn ghost', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down', 18), 'Synthèse (.md)') : null);
   const open = editFor === mo.id;
   const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, isStudent() ? h('h1', { class: 'page', dir: 'auto' }, mo.name) : title),
@@ -1601,7 +1608,6 @@ function viewModule(mo) {
   const supports = list.flatMap(c => supportsOf(c).map(n => ({ c, n }))), next = classOf(mo), pill = (ic, x, cls = '') => h('span', { class: 'cpill ' + cls }, ic ? icon(ic, 14) : null, x);
   const info = open ? h('div', { class: 'metarow editrow' }, subjSel, delBtn)
     : h('div', { class: 'pillrow' }, mo.closed ? pill('lock', 'Clôturé le ' + fmtDate(mo.closedAt), 'st ok') : next ? pill('book', 'Prochain cours ' + inDays(next.wait)) : null, mo.until ? pill('lock', 'Accès jusqu’au ' + day(mo.until)) : null, pill('list', list.length + ' cours' + (isStudent() ? '' : ', ' + done.length + (done.length > 1 ? ' analysés' : ' analysé'))));
-  const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
   const body = [];
   if (sy) {
     if (closedFinal) body.push(h('div', { class: 'card' }, h('h2', {}, 'Vue d’ensemble'), h('p', { class: 'mute small', style: 'margin:-4px 0 14px' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(sy.at)), h('div', { class: 'summary', dir: 'auto' }, rich(sy.overview, modNames))));

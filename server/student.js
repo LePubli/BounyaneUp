@@ -26,7 +26,7 @@ module.exports = function createStudent({ courses, proposals, getMeta, members, 
   function moduleFor(user, mo) {
     return {
       until: user.access.find(a => a.id === mo.id).until,   // fin de l'accès, null sans limite
-      id: mo.id, name: mo.name, subjectId: mo.subjectId, closed: mo.closed, closedAt: mo.closedAt, created: mo.created, days: mo.days, synth: mo.synth, exam: mo.exam,
+      id: mo.id, name: mo.name, subjectId: mo.subjectId, closed: mo.closed, closedAt: mo.closedAt, created: mo.created, book: !!mo.book, days: mo.days, synth: mo.synth, exam: mo.exam,
       status: { stage: 'idle', msg: '' }, terms: (mo.terms || []).filter(t => t.ok).map(({ id, fr, ar, def }) => ({ id, fr, ar, def, ok: true, heard: [] })), scores: members.progress(user.id).exams[mo.id] || []
     };
   }

@@ -123,9 +123,13 @@ Pour une copie automatique, seule la deuxième commande change : `tar -xzf /data
 
 Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur dossier `audio` dans `/data/audio` (`docker cp audio/. cours-studio:/data/audio/`). L'écoute remarche ; une transcription interrompue ne peut plus reprendre là où elle s'était arrêtée.
 
-**PDF** : « Livret du cours », « Fiches en PDF » et « Livret du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF » comme destination ; pour une impression sur papier, garde « Couleur ». Laisse « Graphiques d'arrière-plan » coché.
+**PDF** : « Livret du cours », « Fiches en PDF » et « Livre du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF » comme destination ; pour une impression sur papier, garde « Couleur ». Laisse « Graphiques d'arrière-plan » coché.
 
 Le livret d'un cours contient la couverture, le résumé en cartes, la carte mentale en pleine page, les points clés, le glossaire, les chapitres, les notions, la mise en pratique, les fiches et le quiz avec ses réponses. Une partie sans contenu n'apparaît pas. Chaque branche de la carte mentale a sa couleur, reprise dans le résumé, les points clés, les notions et les fiches ; dans le livret d'un module, chaque cours a la sienne. Un texte qu'aucune branche ne réclame reste gris. Une carte trop dense se répartit sur plusieurs pages. L'impression ne marche pas dans l'appli Android : utilise le navigateur.
+
+**Livre du module** : bouton dans l'onglet « Synthèse » d'un module, proposé tout seul quand tu le clôtures. Le PDF contient un sommaire cliquable, la synthèse et la carte du module, un chapitre par cours, le glossaire et toutes les fiches. Trois ajouts sont à cocher, décochés à chaque ouverture : les notes personnelles, la transcription et les PDF du professeur (150 pages au plus par document, reproduites en images). La même fenêtre donne un PDF par cours, un clic par cours car le navigateur n'enregistre qu'un fichier par fenêtre d'impression, et un livret court sans le détail des cours. Un cours sans analyse n'est pas dans le livre.
+
+Pour les élèves, une case par module dans « Élèves » ouvre le livre, sans les trois ajouts. Elle évite de proposer le livre, mais ne cache pas les cours : un élève les lit déjà dans l'appli et peut télécharger leurs livrets.
 
 **Choix technique** : les pages A4 sont composées dans le navigateur (`public/print.js`, `public/print.css`) au lieu de laisser Chrome découper le texte. Chrome peut supprimer les marges selon le dernier réglage de sa fenêtre et couper une carte en deux. Une bibliothèque PDF aurait ajouté une dépendance et gère mal l'arabe. Seul un bloc plus haut qu'une page entière déborde sur la suivante.
 
@@ -133,7 +137,7 @@ Le livret d'un cours contient la couverture, le résumé en cartes, la carte men
 
 **Carte en paysage** : elle est dessinée dans une page A4 en portrait, tournée d'un quart de tour, et `page-orientation` la remet droite à l'écran dans le PDF. Un format de page différent aurait pu perturber l'impression sur papier.
 
-**Fichiers** : `public/booklet.js` (contenu), `public/print.js` et `public/print.css` (mise en page), `public/fonts/amiri.woff2` (calligraphie, licence OFL dans le même dossier).
+**Fichiers** : `public/booklet.js` (contenu), `public/modulebook.js` (fenêtre du livre), `server/pages.js` (pages des PDF en images, avec poppler), `public/print.js` et `public/print.css` (mise en page), `public/fonts/amiri.woff2` (calligraphie, licence OFL dans le même dossier).
 
 **Nom et logo** : `public/brand.js` pour l'interface et les PDF. À changer avec lui : `public/index.html` (titre), `public/manifest.webmanifest` (site installé sur un téléphone ou un PC), `public/icons/` (les PNG sont des exports des SVG), `mobile/capacitor.config.json`, `mobile/www/index.html` et `mobile/res/` (icône et écran de démarrage Android). L'icône de l'onglet montre le livre seul : à 16 pixels, la calligraphie est illisible. La police arabe (Noto Naskh Arabic, licence OFL) est dans `public/fonts/`.
 

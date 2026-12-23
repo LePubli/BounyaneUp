@@ -101,9 +101,10 @@ function mapPages(map, newArea) {
 }
 
 /* ---------- pages ---------- */
-function compose(box, { title, kind, word, lines, stats, sections, dirOf }) {
+const DOUBT = 'Préparé par une IA : à vérifier avec ton professeur en cas de doute';
+async function compose(box, { title, kind, word, lines, stats, sections, dirOf, onstep }) {
   const named = (tag, cls, text) => { const e = el(tag, cls, text); e.dir = dirOf(text); return e; };
-  const foot = () => el('footer', 'p-foot', el('span', '', image(ICON), named('b', '', title)), el('i', '', 'Préparé par une IA : à vérifier avec ton professeur en cas de doute'), el('strong'));
+  const foot = (origin = DOUBT) => el('footer', 'p-foot', el('span', '', image(ICON), named('b', '', title)), el('i', '', origin), el('strong'));
   const arabic = (cls, text) => { const e = el('bdi', 'ar ' + cls, text); e.lang = 'ar'; e.dir = 'rtl'; return e; };
   const sizeOf = (n, steps) => steps.find(([max]) => n <= max)[1];
 
@@ -113,19 +114,26 @@ function compose(box, { title, kind, word, lines, stats, sections, dirOf }) {
     el('div', 'p-stats', ...stats.map(([n, l]) => el('span', '', el('b', '', String(n)), l))));
   polish(front.querySelector('h1')); box.append(front);
 
-  sections.forEach((s, i) => {
-    const band = more => { const b = more ? el('header', 'p-band p-slim', el('h2', '', s.title, el('small', '', 'suite'))) : el('header', 'p-band', stars(794, 300), word ? arabic('p-mark', word) : null, el('div', '', el('small', '', s.sub), el('h2', '', s.title)), el('strong', '', String(i + 1))); b.style.setProperty('--band', s.tone); return b; };
+  /* Sommaire : un intertitre par groupe, puis une ligne par partie, cliquable dans le PDF. Les numéros de page sont écrits à la fin. */
+  const contents = groups => groups.flatMap(g => {
+    const rows = sections.flatMap((s, i) => s.toc?.group === g ? [Object.assign(el('a', 'p-toc', s.toc.num ? el('i', '', String(s.toc.num)) : null, el('span', '', named('b', '', s.toc.label), s.toc.text ? el('small', '', s.toc.text) : null), el('strong')), { href: '#p-' + i })] : []);
+    return rows.length ? [el('h4', 'p-sub', g), ...rows] : [];
+  });
+
+  const place = (s, i) => {
+    const band = more => { const b = more ? el('header', 'p-band p-slim', el('h2', '', s.title, el('small', '', 'suite'))) : el('header', 'p-band', stars(794, 300), word ? arabic('p-mark', word) : null, el('div', '', el('small', '', s.sub), named('h2', sizeOf(s.title.length, [[26, ''], [52, 'h-m'], [Infinity, 'h-s']]), s.title)), s.num === '' ? null : el('strong', '', String(s.num ?? i + 1))); b.style.setProperty('--band', s.tone); return b; };
     if (s.map) {
       let first = true;
       return mapPages(s.map, () => {
         const area = el('div', 'p-map'); box.append(el('div', 'p-page p-turn', el('div', 'p-land', band(!first && box.lastElementChild.querySelector('.p-map')), area, foot(), el('div', 'p-rainbow')))); first = false; return area;
       });
     }
+    if (s.images) return s.images.forEach((src, k) => { const top = band(true); if (!k) top.querySelector('small').remove(); box.append(el('div', 'p-page', top, el('div', 'p-scan', image(src)), foot(s.origin), el('div', 'p-rainbow'))); });
     const flow = tight => {
       const pages = []; let main;
-      const page = () => { main = el('div', 'p-main'); const p = el('div', 'p-page' + (tight ? ' p-tight' : ''), band(pages.length > 0), main, foot(), el('div', 'p-rainbow')); pages.push(p); box.append(p); };
+      const page = () => { main = el('div', 'p-main'); const p = el('div', 'p-page' + (tight ? ' p-tight' : ''), band(pages.length > 0), main, foot(s.origin), el('div', 'p-rainbow')); pages.push(p); box.append(p); };
       const fits = () => main.scrollHeight <= main.clientHeight, used = () => main.lastElementChild ? main.lastElementChild.getBoundingClientRect().bottom - main.getBoundingClientRect().top : 0;
-      page(); const todo = s.blocks().map(polish);
+      page(); const todo = (s.contents ? contents(s.contents) : s.blocks()).map(polish);
       while (todo.length) {
         const b = todo.shift(); main.append(b); if (fits()) continue;
         b.remove(); const rest = b.classList.contains('p-flow') ? splitCard(b, main, fits) : null, before = main.lastElementChild, heading = !rest && before?.classList.contains('p-sub') ? before : null;
@@ -138,11 +146,16 @@ function compose(box, { title, kind, word, lines, stats, sections, dirOf }) {
       return { pages, last: used() / main.clientHeight };
     };
     const loose = flow(false);
-    if (loose.pages.length > 1 && loose.last < .5) {   // dernière page peu remplie : une version plus serrée, gardée si elle gagne une page
+    if (!s.long && loose.pages.length > 1 && loose.last < .5) {   // dernière page peu remplie : une version plus serrée, gardée si elle gagne une page
       const tight = flow(true); (tight.pages.length < loose.pages.length ? loose : tight).pages.forEach(p => p.remove());
     }
-  });
+  };
+  for (const [i, s] of sections.entries()) {
+    const before = box.childElementCount; place(s, i); if (s.toc) box.children[before].id = 'p-' + i;
+    onstep?.(i + 1, sections.length); await new Promise(r => setTimeout(r));   // un livre complet prend plusieurs secondes : la page reste vivante
+  }
   [...box.children].forEach((p, i) => { const n = p.querySelector('.p-foot strong'); if (n) n.textContent = i + 1; });
+  for (const a of box.querySelectorAll('.p-toc')) a.lastElementChild.textContent = [...box.children].indexOf(box.querySelector(a.hash)) + 1;
 }
 
 /**
@@ -154,16 +167,19 @@ function compose(box, { title, kind, word, lines, stats, sections, dirOf }) {
  * @param {[number, string][]} doc.stats      chiffres de la couverture
  * @param {{ title: string, sub: string, tone: string, blocks?: () => HTMLElement[], notes?: (lines: HTMLElement) => HTMLElement, map?: object }[]} doc.sections
  *   blocks : blocs jamais coupés, sauf les cartes « p-flow » ; recréés à chaque essai de mise en page. notes : carte à remplir dans la place restante.
+ *   num : chiffre du bandeau, '' pour aucun (par défaut, le rang de la partie). origin : mention du pied de page. long : texte suivi, sans essai de version serrée.
+ *   images : adresses d'images, une par page. toc : { group, label, text, num }, ligne du sommaire. contents : noms des groupes, dans l'ordre ; la partie est alors le sommaire.
  *   map : { word, name, branches: [{ name, tone, leaves: [{ name, kids: string[] }] }] }, dessinée sur une page en paysage
  * @param {(text: string) => string} doc.dirOf   sens de lecture d'un texte
+ * @param {(done: number, total: number) => void} [doc.onstep]   avancement de la mise en page
+ * @returns {Promise<void>} quand la fenêtre d'impression est fermée
  */
 export async function printDoc(doc) {
   document.getElementById('print')?.remove();
   const box = el('div'); box.id = 'print'; document.body.append(box);
   await Promise.all(['400 16px Inter', '700 16px Inter', '400 16px Amiri'].map(f => document.fonts.load(f, f.includes('Amiri') ? 'ق' : 'a'))).catch(() => {});
-  compose(box, doc);
-  await Promise.all([...box.querySelectorAll('img')].map(x => x.decode().catch(() => {})));
+  try { await compose(box, doc); await Promise.all([...box.querySelectorAll('img')].map(x => x.decode().catch(() => {}))); } catch (e) { box.remove(); throw e; }
   const old = document.title; document.title = (doc.title + ' - ' + doc.kind).replace(/[\\/:*?"<>|]+/g, ' '); // nom proposé pour le fichier PDF
-  addEventListener('afterprint', () => { document.title = old; box.remove(); }, { once: true });
-  print();
+  const closed = new Promise(r => addEventListener('afterprint', () => { document.title = old; box.remove(); r(); }, { once: true }));
+  print(); return closed;
 }

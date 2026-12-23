@@ -77,6 +77,13 @@ test('un élève voit les cours analysés de son module, sans rien de personnel'
   for (const id of [hidden, draft]) assert.equal((await req('/api/courses/' + id, 'GET', null, sara)).status, 404);
   assert.equal((await req(`/api/courses/${shared}/notes/${support.id}/file`, 'GET', null, sara)).status, 200);
   for (const part of ['file', 'text']) assert.equal((await req(`/api/courses/${shared}/notes/${note.id}/${part}`, 'GET', null, sara)).status, 404);
+  // le livre du module reste fermé aux élèves tant que la case n'est pas cochée ; ses annexes le restent toujours
+  const book = async () => (await req('/api/meta', 'GET', null, sara)).body.modules[0].book;
+  assert.equal(await book(), false);
+  assert.equal((await req('/api/meta/modules/' + mod, 'PATCH', { book: true }, sara)).status, 403);
+  await req('/api/meta/modules/' + mod, 'PATCH', { book: true }); assert.equal(await book(), true);
+  await req('/api/meta/modules/' + mod, 'PATCH', { book: false }); assert.equal(await book(), false);
+  assert.equal((await req(`/api/courses/${shared}/notes/${support.id}/pages`, 'GET', null, sara)).status, 403);
 });
 
 test('tout le reste est refusé à un élève', async () => {

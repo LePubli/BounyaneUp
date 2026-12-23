@@ -504,3 +504,9 @@ body.resizing { cursor: col-resize; user-select: none; }
 }
 .authinv { display: flex; align-items: center; gap: 12px; padding: 13px 15px; border: 1px solid var(--line2); border-radius: 13px; background: var(--panel2); } .authinv .ico { flex: none; color: var(--acc); } .authinv b, .authinv span { display: block; overflow-wrap: anywhere; } .authinv span { color: var(--mute); font-size: 13px; }
 #bnav { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; }   /* quatre entrées pour un élève, cinq sinon */
+
+/* fenêtre « Livre du module » */
+.bookopts { display: grid; gap: 8px; } .bookopt { display: flex; gap: 12px; align-items: flex-start; padding: 11px 14px; border: 1px solid var(--line2); border-radius: 14px; cursor: pointer; } .bookopt:has(:checked) { border-color: var(--acc); } .bookopt.off { opacity: .6; cursor: default; }
+.bookopt input { flex: none; margin-top: 4px; } .bookopt b, .bookopt small { display: block; } .bookmore summary { cursor: pointer; font-weight: 600; } .bookmore[open] summary { margin-bottom: 8px; }
+.bookrows { display: grid; gap: 6px; margin-top: 12px; } .bookrow { display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border: 1px solid var(--line2); border-radius: 12px; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; } .bookrow span { min-width: 0; overflow-wrap: anywhere; } .bookrow small { flex: none; }
+.bookperm { gap: 8px; margin-top: 10px; }

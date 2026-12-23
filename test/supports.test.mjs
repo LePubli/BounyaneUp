@@ -68,3 +68,15 @@ test('support long et tapé : texte repris en entier, sans passer par Claude', {
   const log = fs.readFileSync(LOG, 'utf8');
   assert.match(log, /pages 1 à 15/); assert.match(log, /pages 16 à 20/);
 });
+
+test('livre du module : les pages d’un PDF sortent en images', { skip: spawnSync('pdftoppm', ['-v']).error && 'pdftoppm absent' }, async () => {
+  const c = (await req('/api/courses', 'POST', { source: 'notes' })).body, url = `/api/courses/${c.id}/notes`;
+  const n = (await req(url + '?name=Trois.pdf&role=support', 'POST', pdf(3, line))).body, page = i => fetch(`${B}${url}/${n.id}/pages/${i}`, { headers: { cookie } });
+  assert.deepEqual((await req(`${url}/${n.id}/pages`)).body, { pages: 3, total: 3 });
+  const r = await page(3); assert.equal(r.headers.get('content-type'), 'image/jpeg'); assert.equal(Buffer.from(await r.arrayBuffer()).readUInt16BE(0), 0xffd8);
+  for (const i of [0, 4]) assert.equal((await page(i)).status, 404, 'page ' + i);
+  const t = (await req(url + '/text', 'POST', { text: 'Une note en texte, assez longue pour être gardée.' })).body;
+  assert.equal((await req(`${url}/${t.id}/pages`)).status, 400);
+  const bad = (await req(url + '?name=abime.pdf&role=support', 'POST', Buffer.from('%PDF-1.4 fichier abîmé'))).body;
+  assert.equal((await req(`${url}/${bad.id}/pages`)).body.pages, 0); assert.equal((await fetch(`${B}${url}/${bad.id}/pages/1`, { headers: { cookie } })).status, 404);
+});

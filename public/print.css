@@ -35,6 +35,7 @@
 .p-band { position: relative; flex: none; display: flex; align-items: center; justify-content: space-between; height: 150px; padding: 0 48px; overflow: hidden; color: #fff; background: linear-gradient(105deg, var(--band)); }
 .p-band > div { position: relative; } .p-band small { display: block; font-size: 11.5px; font-weight: 600; letter-spacing: 2.2px; text-transform: uppercase; } #print .p-band h2 { font: 700 36px/1.25 var(--sans); letter-spacing: -.9px; color: #fff; }
 .p-band strong { position: relative; display: grid; place-items: center; width: 58px; height: 58px; font-size: 26px; border: 2px solid #ffffffa0; border-radius: 18px; background: #ffffff22; }
+#print .p-band h2.h-m { font-size: 27px; } #print .p-band h2.h-s { font-size: 21px; } .p-band > div { max-width: 590px; } #print .p-band h2 .ar { color: inherit; }
 #print .p-mark { position: absolute; right: 132px; top: 50%; transform: translateY(-50%); font-size: 104px; line-height: 1.5; white-space: nowrap; opacity: .16; }
 .p-band.p-slim { height: 58px; } #print .p-slim h2 { display: flex; align-items: baseline; gap: 12px; font-size: 18px; letter-spacing: -.2px; } .p-slim small { font-size: 11px; letter-spacing: 1px; text-transform: none; opacity: .9; }
 
@@ -67,6 +68,10 @@
 .p-check { display: flex; align-items: center; gap: 13px; padding: 5px 0; } .p-check i { flex: none; width: 21px; height: 21px; border: 2px solid var(--c); border-radius: 7px; background: #fff; }
 .p-quiz { padding: 14px 18px; background: #fff; border: 1.5px solid color-mix(in srgb, var(--c) 28%, #fff); border-radius: 18px; font-size: 13px; line-height: 1.5; } .p-quiz > b { display: block; margin-bottom: 7px; font-size: 13.5px; color: var(--t); } .p-quiz div { display: flex; gap: 9px; margin-top: 5px; } .p-quiz i { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 7px; background: var(--l); color: var(--t); font-size: 11px; font-weight: 700; }
 #print .p-art .p-answer { font-size: 12.5px; line-height: 20px; } #print .p-art .p-answer + .p-answer { margin-top: 5px; }
+a.p-toc { display: flex; align-items: center; gap: 14px; padding: 11px 16px; border: 1.5px solid #e2def6; border-radius: 14px; background: #fff; color: var(--ink); text-decoration: none; } .p-main > .p-toc + .p-toc { margin-top: 8px !important; }
+.p-toc i { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: linear-gradient(135deg, #6b5cf0, #d94bc0); color: #fff; font-weight: 700; } .p-toc span { flex: 1; min-width: 0; } .p-toc b { display: block; font-size: 14px; line-height: 1.4; } .p-toc small { display: block; font-size: 11.5px; line-height: 1.5; color: var(--soft); } .p-toc strong { color: #5140d6; }
+#print .p-said p, #print .p-said { font-size: 12.5px; line-height: 20px; } .p-said small { margin-right: 8px; font-size: 10.5px; font-weight: 600; color: #5140d6; } .p-main > .p-said + .p-said { margin-top: 9px !important; }
+.p-scan { flex: 1; min-height: 0; display: grid; place-items: center; padding: 18px 34px 4px; } .p-scan img { max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain; border: 1px solid #dedaf0; background: #fff; }
 .p-lines { background: repeating-linear-gradient(transparent 0 35px, #d5cff0 35px 36px); }
 
 /* version resserrée, essayée quand la dernière page d'une partie serait peu remplie */
