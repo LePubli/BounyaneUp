@@ -2,6 +2,7 @@
    Le premier compte est celui de la personne qui gère les cours (server/account.js). Les suivants sont des élèves, inscrits avec un code d'invitation (server/members.js).
    Liens envoyés aux élèves : #/inscription/<code d'invitation> et #/mot-de-passe/<jeton>. */
 import { NAME, NAME_AR, LOGO, MARK } from './brand.js';
+import { ruleText } from './access.js';
 
 const PAGES = { connexion: 'login', inscription: 'signup', 'mot-de-passe': 'reset' };
 const HASH = { login: '#/connexion', signup: '#/inscription', reset: '#/mot-de-passe' };
@@ -45,7 +46,7 @@ export function createAuth({ h, icon, api, onEnter }) {
       const name = field('Nom', { autocomplete: 'name', maxlength: 80 }), mail = field('E-mail', { type: 'email', autocomplete: 'username' }), pw = newPassword('Mot de passe');
       if (state.account) {
         const inv = field('Code d’invitation', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', value: invite?.code || '' }, 'Il est dans le lien que tu as reçu. Tu peux aussi coller le lien entier.');
-        const guest = invite?.module && h('div', { class: 'authinv' }, icon('book', 20), h('div', {}, h('b', { dir: 'auto' }, invite.module), h('span', { dir: 'auto' }, [invite.subject, 'invitation de ' + invite.by].filter(Boolean).join(' · '))));
+        const guest = invite?.module && h('div', { class: 'authinv' }, icon('book', 20), h('div', {}, h('b', { dir: 'auto' }, invite.module), h('span', { dir: 'auto' }, [invite.subject, 'invitation de ' + invite.by, invite.rule?.until ? 'accès ' + ruleText(invite.rule) : invite.rule?.days ? 'accès pendant ' + ruleText(invite.rule) : ''].filter(Boolean).join(' · '))));
         const form = page('Crée ton compte', invite?.module ? 'Tu es invité à rejoindre ce module.' : 'Il faut une invitation : demande le lien à la personne qui gère tes cours.', [...(guest ? [[null, guest]] : []), name, mail, pw, ...(guest ? [] : [inv])], 'M’inscrire',
           async () => { await post('/api/signup', { name: name[0].value, email: mail[0].value, password: pw[0].value, code: guest ? invite.code : inviteCode(inv[0].value) }); invite = null; }, h('p', { class: 'authalt' }, 'Déjà un compte ? ', link('login', 'Se connecter')));
         if (invite?.error) form.querySelector('.autherr').textContent = invite.error;

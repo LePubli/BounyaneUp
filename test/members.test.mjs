@@ -52,7 +52,7 @@ test('invitation et inscription', async () => {
   const old = (await req('/api/members/invites', 'POST', { moduleId: mod })).body.invites[0].code;
   ({ code } = (await req('/api/members/invites', 'POST', { moduleId: mod })).body.invites[0]);
   assert.equal((await req('/api/invites/' + old, 'GET', null, '')).status, 404, 'un nouveau lien annule l’ancien');
-  assert.deepEqual((await req('/api/invites/' + code.toLowerCase(), 'GET', null, '')).body, { moduleId: mod, module: 'Qana’a', subject: '', by: 'Prof' });
+  assert.deepEqual((await req('/api/invites/' + code.toLowerCase(), 'GET', null, '')).body, { moduleId: mod, module: 'Qana’a', subject: '', by: 'Prof', rule: null });
 
   // le code du serveur n'ouvre plus d'inscription, et une adresse ne sert qu'une fois
   for (const bad of ['essai', '', old]) assert.equal((await req('/api/signup', 'POST', { ...SARA, code: bad }, '')).status, 403);
@@ -87,7 +87,7 @@ test('tout le reste est refusé à un élève', async () => {
     ['PATCH', `${c}/notes/${support.id}`, { name: 'x' }], ['DELETE', `${c}/notes/${support.id}`], ['POST', c + '/marks', { id: 'abcdef0124', t: 1, kind: 'key' }], ['DELETE', c + '/marks/abcdef0123'], ['POST', c + '/actions', { text: 'x' }], ['POST', c + '/audio', { kind: 'mic' }],
     ['POST', '/api/meta/modules', { name: 'x' }], ['PATCH', mo, { name: 'x' }], ['DELETE', mo], ...['synthesize', 'close', 'reopen', 'exam', 'prep', 'terms'].map(a => ['POST', mo + '/' + a, { fr: 'x' }]), ['POST', '/api/meta/subjects', { name: 'x' }],
     ['GET', '/api/asks'], ['POST', '/api/asks', { q: 'une question' }], ['GET', '/api/fixes?from=le'], ['POST', '/api/fixes', { from: 'le', to: 'la' }], ['GET', '/api/backups'], ['GET', '/api/backups/full'], ['POST', '/api/claude/test'],
-    ['GET', '/api/members'], ['PATCH', '/api/members', { shareAudio: true }], ['POST', '/api/members/invites', { moduleId: other }]
+    ['GET', '/api/members'], ['PATCH', '/api/members', { shareAudio: true }], ['POST', '/api/members/invites', { moduleId: other }], ['PATCH', '/api/members/modules/' + mod, { rule: { days: 0 } }]
   ]) assert.equal((await req(url, method, body, sara)).status, 403, method + ' ' + url);
   assert.equal(JSON.stringify((await req(c)).body), before);
   assert.equal((await req('/api/courses', 'GET', null, '')).status, 401);
@@ -125,9 +125,10 @@ test('accès aux modules, son, nouveau mot de passe et suppression', async () =>
   assert.equal((await req('/api/join', 'POST', { code: 'FAUX' }, sara)).status, 404);
   assert.equal((await req('/api/join', 'POST', { code: inv }, sara)).body.moduleId, other);
   assert.equal((await req('/api/courses/' + hidden, 'GET', null, sara)).status, 200);
-  await req(url, 'PATCH', { modules: [mod, 'ffffffffff'] });
+  assert.equal((await req(url + '/modules/' + other, 'DELETE')).status, 200);
   assert.equal((await req('/api/courses/' + hidden, 'GET', null, sara)).status, 404);
-  assert.deepEqual((await req('/api/members')).body.members[0].modules, [mod]);
+  assert.deepEqual((await req('/api/members')).body.members[0].access.map(a => a.id), [mod]);
+  assert.equal((await req('/api/join', 'POST', { code: inv }, sara)).status, 403, 'le lien de la classe ne rouvre pas un accès retiré');
 
   // le son reste fermé tant que le compte principal ne l'ouvre pas
   const a = `/api/courses/${shared}/audio`, rec = (await req(a, 'POST', { kind: 'mic' })).body.id;
@@ -153,6 +154,52 @@ test('accès aux modules, son, nouveau mot de passe et suppression', async () =>
   assert.equal((await req(url, 'DELETE')).body.members.length, 0);
   assert.equal((await req('/api/me', 'GET', null, fresh)).status, 401);
   assert.equal(fs.existsSync(path.join(DATA, 'members', me.id + '.json')), false);
+});
+
+test('durée d’accès : celle du module, celle d’un élève, fermeture à la fin', async () => {
+  const DAY = 864e5, file = path.join(DATA, 'members.json'), near = (t, days) => assert.ok(Math.abs(t - Date.now() - days * DAY) < 60e3, 'fin attendue dans ' + days + ' jours');
+  const made = await req('/api/signup', 'POST', { name: 'Ali', email: 'ali@exemple.fr', password: 'motdepasse', code }, ''), ali = made.cookie, get = url => req(url, 'GET', null, ali);
+  const me = async () => (await req('/api/members')).body.members[0], { id } = await me(), url = '/api/members/' + id + '/modules/';
+  assert.deepEqual((await me()).access.map(a => [a.id, a.until, a.active]), [[mod, null, true]], 'sans limite au départ');
+
+  // la durée du module vaut aussi pour les élèves déjà inscrits, et s'affiche sur l'invitation
+  for (const rule of [undefined, { days: -1 }, { days: 1.5 }, { until: Date.now() - 1 }, { until: 'demain' }]) assert.equal((await req('/api/members/modules/' + mod, 'PATCH', { rule })).status, 400);
+  assert.equal((await req('/api/members/modules/ffffffffff', 'PATCH', { rule: { days: 7 } })).status, 404);
+  await req('/api/members/modules/' + mod, 'PATCH', { rule: { days: 90 } });
+  near((await me()).access[0].until, 90); near((await get('/api/meta')).body.modules[0].until, 90);
+  assert.deepEqual((await req('/api/invites/' + code, 'GET', null, '')).body.rule, { days: 90 });
+
+  // un autre module donné à cet élève, avec sa propre durée
+  assert.equal((await get('/api/courses/' + hidden)).status, 404);
+  assert.equal((await req(url + other, 'PATCH', { rule: { days: 7 } })).status, 200);
+  assert.equal((await get('/api/courses/' + hidden)).status, 200);
+  near((await me()).access.find(a => a.id === other).until, 7);
+  assert.equal((await req(url + 'ffffffffff', 'PATCH', {})).status, 404); assert.equal((await req(url + other, 'PATCH', { rule: { days: -3 } })).status, 400);
+  await req(url + mod, 'PATCH', { rule: { days: 0 } });
+  assert.equal((await me()).access.find(a => a.id === mod).until, null, 'sans limite pour lui, malgré la durée du module');
+  await req(url + mod, 'PATCH', { rule: null }); near((await me()).access.find(a => a.id === mod).until, 90);
+  await req(`/api/courses/${shared}/quiz`, 'POST', { score: 1 }, ali);
+
+  // le temps passe : l'accès se ferme, le lien ne le rouvre pas, la progression reste
+  await stop();
+  const db = JSON.parse(fs.readFileSync(file, 'utf8')); db.list[0].modules[mod].since -= 91 * DAY; fs.writeFileSync(file, JSON.stringify(db));
+  await boot();
+  assert.deepEqual((await get('/api/courses')).body.map(c => c.id), [hidden]); assert.equal((await get('/api/courses/' + shared)).status, 404);
+  assert.equal((await req(`/api/meta/modules/${mod}/score`, 'POST', { at: 1, answers: [] }, ali)).status, 404);
+  assert.deepEqual((await get('/api/meta')).body.ended.map(m => m.name), ['Qana’a']);
+  assert.equal((await req('/api/join', 'POST', { code }, ali)).status, 403);
+  await req(url + mod, 'PATCH', { rule: { until: Date.now() + 2 * DAY } });
+  assert.equal((await get('/api/courses/' + shared)).body.quizScores.length, 1);
+
+  // une date de fin passée ferme aussi l'invitation du module ; un compte d'avant les durées garde ses modules
+  await stop();
+  const old = JSON.parse(fs.readFileSync(file, 'utf8')); old.rules[mod] = { until: Date.now() - DAY }; old.list[0].modules = [mod, other]; fs.writeFileSync(file, JSON.stringify(old));
+  await boot();
+  assert.deepEqual((await me()).access.map(a => [a.id, a.active]), [[mod, false], [other, true]]);
+  assert.equal((await req('/api/invites/' + code, 'GET', null, '')).status, 404); assert.equal((await req('/api/members/invites', 'POST', { moduleId: mod })).status, 409);
+  assert.equal((await req(url + mod, 'PATCH', { rule: null })).status, 409);
+  await req('/api/members/modules/' + mod, 'PATCH', { rule: { days: 0 } });
+  assert.equal((await req('/api/invites/' + code, 'GET', null, '')).status, 200);
 });
 
 test('les échecs sont comptés par adresse e-mail, et une réussite ne les efface pas', async () => {
