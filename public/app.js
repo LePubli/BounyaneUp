@@ -54,6 +54,7 @@ const ICONS = {
   book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
   folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  user: '<circle cx="12" cy="8" r="3.6"/><path d="M5 20a7 7 0 0 1 14 0"/>',
   users: '<circle cx="9" cy="8" r="3.4"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.9a3.4 3.4 0 0 1 0 6.2M18 14.2a6.5 6.5 0 0 1 3.5 5.8"/>',
   home: '<path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/>',
   dots: '<circle cx="5" cy="12" r="1.5" fill="currentColor"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><circle cx="19" cy="12" r="1.5" fill="currentColor"/>',
@@ -710,7 +711,8 @@ function renderSide() {
     isStudent() ? null : h('button', { class: 'btn pri newbtn', onclick: () => newCourse('audio') }, icon('mic', 18), 'Enregistrer un cours'),
     h('nav', { class: 'nav', 'aria-label': 'Menu' }, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/courses', 'list', 'Mes matières', IN_SUBJECTS.includes(route.name)),
       nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), isStudent() ? null : nb('#/ask', 'spark', 'Demander', route.name === 'ask'), nb('#/graph', 'graph', 'Graphe', route.name === 'graph'),
-      isStudent() ? null : nb('#/members', 'users', 'Élèves', route.name === 'members')));
+      isStudent() ? null : nb('#/members', 'users', 'Élèves', route.name === 'members')),
+    h('button', { class: 'navbtn outbtn', onclick: logout }, icon('logout'), 'Se déconnecter'));
 }
 
 function renderMain() {
@@ -877,12 +879,27 @@ function buildTop() {
   bar.replaceChildren(h('div', { class: 'tb-title', id: 'tbtitle' }),
     h('div', { class: 'gsearch' }, icon('search', 17), q, h('kbd', {}, 'Ctrl K'), h('div', { id: 'sres', hidden: true })),
     h('button', { class: 'ibtn', 'aria-label': 'Changer de thème', title: 'Clair / sombre', onclick: toggleTheme }, icon('sun', 18)),
-    h('button', { class: 'avatar', id: 'tbav', 'aria-label': 'Mon compte', onclick: () => go('#/account') }));
-  document.addEventListener('click', e => { if (!e.target.closest('.gsearch')) closeDrop(); });
+    h('div', { class: 'usermenu' }, h('button', { class: 'avatar', id: 'tbav', 'aria-label': 'Mon compte et déconnexion', 'aria-expanded': 'false', 'aria-controls': 'umenu', onclick: () => toggleUserMenu() }), h('div', { id: 'umenu', hidden: true })));
+  document.addEventListener('click', e => { if (!e.target.closest('.gsearch')) closeDrop(); if (!e.target.closest('.usermenu')) toggleUserMenu(false); });
+  addEventListener('hashchange', () => toggleUserMenu(false));
   addEventListener('keydown', e => {
+    if (e.key === 'Escape' && !$('#umenu').hidden) { toggleUserMenu(false); $('#tbav').focus(); }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); const i = $('#gq'); i.focus(); i.select(); }
     else if (e.key === '/' && !e.ctrlKey && !e.metaKey && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) { e.preventDefault(); $('#gq').focus(); }
   });
+}
+/** Ferme la session sur cet appareil, une fois le texte en attente enregistré. */
+async function logout() {
+  if (rec.active || imp) return flash('Termine d’abord l’écoute ou l’import en cours.');
+  await saveAll(); if (dirty.size) return flash('Le texte de ton cours n’est pas encore enregistré. Vérifie ta connexion Internet, puis réessaie.');
+  try { await api('/api/logout', { method: 'POST' }); location.hash = '#/connexion'; location.reload(); } catch (e) { flash(e.message); }
+}
+/** Menu ouvert par l'avatar : compte, élèves et déconnexion. */
+function toggleUserMenu(open = $('#umenu').hidden) {
+  const box = $('#umenu'); box.hidden = !open; $('#tbav').setAttribute('aria-expanded', String(open)); if (!open) return;
+  const item = (ic, label, fn, cls = '') => h('button', { class: 'um ' + cls, onclick: () => { toggleUserMenu(false); fn(); } }, icon(ic, 18), label);
+  put(box, h('div', { class: 'umhead' }, h('b', { dir: 'auto' }, account.name), h('small', {}, account.email)),
+    item('user', 'Mon compte', () => go('#/account')), isStudent() ? null : item('users', 'Élèves', () => go('#/members')), item('logout', 'Se déconnecter', logout, 'danger'));
 }
 // Mes matières > matière (ses modules) > module > cours ; null hors de ce parcours
 function pathOf() {
@@ -900,7 +917,7 @@ function pathOf() {
 function paintTop() {
   buildTop();
   const t = $('#tbtitle'), av = $('#tbav'); if (!t || !av) return;
-  const nm = meName(); av.textContent = initialOf(nm || 'M'); av.title = (nm ? nm + ' · ' : '') + 'Mon compte';
+  const nm = meName(); av.textContent = initialOf(nm || 'M'); av.title = (nm ? nm + ' · ' : '') + 'Mon compte et déconnexion';
   const q = $('#gq'); if (route.name === 'search' && q && document.activeElement !== q) q.value = route.q || '';
   const path = pathOf(); t.classList.toggle('path', !!path);
   if (path) return put(t, h('nav', { class: 'crumbs', 'aria-label': 'Fil d’Ariane' }, path.map(([label, hash], i) => [i ? icon('chev', 13) : null, hash ? h('button', { dir: 'auto', onclick: () => go(hash) }, label) : h('b', { dir: 'auto', 'aria-current': 'page' }, label)])));
@@ -1296,7 +1313,7 @@ function accountSecurity() {
   return [accountForm('Mot de passe', 'Le changer déconnecte tes autres appareils.', [fNow, fNext], 'Changer le mot de passe', '/api/account/password', () => ({ current: now.value, password: next.value }), 'Mot de passe changé : tes autres appareils sont déconnectés.'),
     h('div', { class: 'card' }, h('h2', {}, 'Appareils connectés'), h('p', { class: 'mute' }, 'Téléphone perdu ou ordinateur partagé ? Déconnecte tout, sauf l’appareil que tu utilises maintenant.'),
       h('div', { class: 'row' }, h('button', { class: 'btn', onclick: async () => { try { await api('/api/account/sessions', { method: 'POST', body: {} }); flash('Tes autres appareils sont déconnectés.'); } catch (e) { flash(e.message); } } }, icon('lock', 17), 'Déconnecter les autres appareils'),
-        h('button', { class: 'btn ghost danger', onclick: async () => { try { await api('/api/logout', { method: 'POST' }); location.hash = '#/connexion'; location.reload(); } catch (e) { flash(e.message); } } }, icon('logout', 17), 'Se déconnecter ici')))];
+        h('button', { class: 'btn ghost danger', onclick: logout }, icon('logout', 17), 'Se déconnecter ici')))];
 }
 function accountPrefs() {
   const dark = document.documentElement.dataset.theme === 'dark', theme = (on, label) => h('button', { class: 'chipbtn' + (on ? ' on' : ''), 'aria-pressed': String(on), onclick: () => { if (!on) { toggleTheme(); renderMain(); } } }, label);
