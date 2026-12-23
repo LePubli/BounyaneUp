@@ -1,15 +1,19 @@
 /* Pages ouvertes sans être connecté : connexion, inscription et mot de passe oublié. Elles s'affichent dans #login, par-dessus l'appli.
-   Il n'y a qu'un compte (server/account.js) : l'inscription se ferme dès qu'il existe. */
+   Le premier compte est celui de la personne qui gère les cours (server/account.js). Les suivants sont des élèves, inscrits avec un code d'invitation (server/members.js).
+   Liens envoyés aux élèves : #/inscription/<code d'invitation> et #/mot-de-passe/<jeton>. */
 import { NAME, NAME_AR, LOGO, MARK } from './brand.js';
 
-const PAGES = { '#/connexion': 'login', '#/inscription': 'signup', '#/mot-de-passe': 'reset' };
+const PAGES = { connexion: 'login', inscription: 'signup', 'mot-de-passe': 'reset' };
 const HASH = { login: '#/connexion', signup: '#/inscription', reset: '#/mot-de-passe' };
-const POINTS = [['mic', 'Écoute ton cours', 'Il est transcrit en direct, et le son est gardé sur ton serveur.'], ['spark', 'Comprends l’essentiel', 'Résumé, chapitres, glossaire et liens entre les notions.'], ['cards', 'Retiens dans la durée', 'Fiches, quiz et une dose de révision chaque jour.']];
+const place = () => { const [name, code] = location.hash.replace(/^#\/?/, '').split('/'); return { page: Object.hasOwn(PAGES, name) ? PAGES[name] : '', code: code || '' }; };
+/** Code d'invitation, tapé seul ou collé avec tout son lien. */
+export const inviteCode = s => s.trim().split('/').pop().toUpperCase().replace(/[^A-Z0-9]/g, '');
+const POINTS = [['mic', 'Retrouve tes cours', 'Transcrits, résumés et rangés par module.'], ['spark', 'Comprends l’essentiel', 'Résumé, chapitres, glossaire et liens entre les notions.'], ['cards', 'Retiens dans la durée', 'Fiches, quiz et une dose de révision chaque jour.']];
 
 /** @param {{ h: Function, icon: Function, api: Function, onEnter: () => void }} app   onEnter est appelé une fois la session ouverte */
 export function createAuth({ h, icon, api, onEnter }) {
   const box = document.getElementById('login');
-  let back = '', state = null;   // back : page demandée avant la connexion
+  let back = '', state = null, invite = null;   // back : page demandée avant la connexion ; invite : { code, module, subject, by } ou { code, error }
 
   /** Champ avec étiquette ; un mot de passe a un bouton pour l'afficher. */
   function field(label, props, hint) {
@@ -34,20 +38,29 @@ export function createAuth({ h, icon, api, onEnter }) {
   const VIEWS = {
     login() {
       const mail = field('E-mail', { type: 'email', autocomplete: 'username' }), pw = field('Mot de passe', { type: 'password', autocomplete: 'current-password' }), keep = h('input', { type: 'checkbox', checked: true });
-      return page('Content de te revoir', 'Connecte-toi pour retrouver tes cours.', [mail, pw, [keep, h('div', { class: 'authrow' }, h('label', {}, keep, 'Rester connecté'), link('reset', 'Mot de passe oublié ?'))]], 'Se connecter',
-        () => post('/api/login', { email: mail[0].value, password: pw[0].value, keep: keep.checked }));
+      return page('Content de te revoir', invite?.module ? 'Connecte-toi pour rejoindre « ' + invite.module + ' ».' : 'Connecte-toi pour retrouver tes cours.', [mail, pw, [keep, h('div', { class: 'authrow' }, h('label', {}, keep, 'Rester connecté'), link('reset', 'Mot de passe oublié ?'))]], 'Se connecter',
+        () => post('/api/login', { email: mail[0].value, password: pw[0].value, keep: keep.checked }), h('p', { class: 'authalt' }, 'Pas encore de compte ? ', h('a', { href: HASH.signup + (invite?.module ? '/' + invite.code : '') }, 'S’inscrire')));
     },
     signup() {
-      if (state.account) return h('div', { class: 'authform' }, h('h1', {}, 'Inscriptions fermées'), h('p', { class: 'mute' }, 'Cet espace a déjà son compte. Connecte-toi pour retrouver tes cours.'), h('a', { class: 'btn pri wide', href: HASH.login }, 'Se connecter'));
       const name = field('Nom', { autocomplete: 'name', maxlength: 80 }), mail = field('E-mail', { type: 'email', autocomplete: 'username' }), pw = newPassword('Mot de passe');
+      if (state.account) {
+        const inv = field('Code d’invitation', { autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false', value: invite?.code || '' }, 'Il est dans le lien que tu as reçu. Tu peux aussi coller le lien entier.');
+        const guest = invite?.module && h('div', { class: 'authinv' }, icon('book', 20), h('div', {}, h('b', { dir: 'auto' }, invite.module), h('span', { dir: 'auto' }, [invite.subject, 'invitation de ' + invite.by].filter(Boolean).join(' · '))));
+        const form = page('Crée ton compte', invite?.module ? 'Tu es invité à rejoindre ce module.' : 'Il faut une invitation : demande le lien à la personne qui gère tes cours.', [...(guest ? [[null, guest]] : []), name, mail, pw, ...(guest ? [] : [inv])], 'M’inscrire',
+          async () => { await post('/api/signup', { name: name[0].value, email: mail[0].value, password: pw[0].value, code: guest ? invite.code : inviteCode(inv[0].value) }); invite = null; }, h('p', { class: 'authalt' }, 'Déjà un compte ? ', link('login', 'Se connecter')));
+        if (invite?.error) form.querySelector('.autherr').textContent = invite.error;
+        return form;
+      }
       const code = field('Code du serveur', { type: 'password', autocomplete: 'off' }, 'La valeur d’APP_PASSWORD dans DockPanel. Elle prouve que ce serveur est à toi.');
-      return page('Crée ton compte', 'Une seule fois : ensuite, les inscriptions se ferment.', [name, mail, pw, code], 'Créer mon compte',
+      return page('Crée ton compte', 'C’est le compte qui gère les cours. Tes élèves s’inscriront ensuite avec un lien d’invitation.', [name, mail, pw, code], 'Créer mon compte',
         () => post('/api/signup', { name: name[0].value, email: mail[0].value, password: pw[0].value, code: code[0].value }));
     },
     reset() {
+      const token = place().code;
+      if (token) { const next = newPassword('Nouveau mot de passe'); return page('Nouveau mot de passe', 'Choisis ton nouveau mot de passe. Ce lien ne sert qu’une fois.', [next], 'Changer le mot de passe', () => post('/api/reset', { token, password: next[0].value }), h('p', { class: 'authalt' }, link('login', 'Revenir à la connexion'))); }
       const code = field('Nouveau code du serveur', { type: 'password', autocomplete: 'off' }), pw = newPassword('Nouveau mot de passe'), home = h('p', { class: 'authalt' }, link('login', 'Revenir à la connexion'));
       if (state.canReset) return page('Nouveau mot de passe', 'Le code du serveur a changé : entre sa nouvelle valeur, puis choisis ton mot de passe. Tes cours ne bougent pas.', [code, pw], 'Changer le mot de passe', () => post('/api/reset', { code: code[0].value, password: pw[0].value }), home);
-      return h('div', { class: 'authform' }, h('h1', {}, 'Mot de passe oublié'), h('p', { class: 'mute' }, 'Prouve que ce serveur est à toi, puis choisis un nouveau mot de passe. Tes cours ne bougent pas.'),
+      return h('div', { class: 'authform' }, h('h1', {}, 'Mot de passe oublié'), h('p', {}, h('b', {}, 'Tu es élève ? '), 'Demande un lien de nouveau mot de passe à la personne qui t’a invité. Ta progression ne bouge pas.'), h('p', { class: 'mute' }, h('b', {}, 'Tu gères ce serveur ? '), 'Suis ces étapes. Tes cours ne bougent pas.'),
         h('ol', {}, h('li', {}, 'Dans DockPanel, donne une nouvelle valeur à la variable ', h('code', {}, 'APP_PASSWORD'), '.'), h('li', {}, 'Redéploie l’application.'), h('li', {}, 'Reviens sur cette page : elle te demandera ce code et ton nouveau mot de passe.')),
         h('button', { class: 'btn wide', onclick: async () => { state = null; await show(); } }, 'C’est fait, vérifier'), home);
     }
@@ -56,16 +69,22 @@ export function createAuth({ h, icon, api, onEnter }) {
   const isOpen = () => !box.hidden;
   function close() {
     box.hidden = true; box.replaceChildren(); state = null;
-    history.replaceState(null, '', back || '#/'); onEnter();
+    // connecté avec un compte existant après avoir ouvert une invitation : l'appli rejoint le module (route #/inscription/<code>)
+    history.replaceState(null, '', invite?.module ? HASH.signup + '/' + invite.code : back || '#/'); invite = null; onEnter();
   }
   /** Ouvre la page demandée par l'adresse ; sans compte, c'est toujours l'inscription. */
   async function show() {
-    if (!PAGES[location.hash] && !isOpen()) back = location.hash;
+    const at = place();
+    if (!at.page && !isOpen()) back = location.hash;
     box.hidden = false;
     try { state = state || await fetch('/api/session').then(r => { if (!r.ok) throw new Error(); return r.json(); }); }
     catch { state = null; box.replaceChildren(h('div', { class: 'authcard one' }, h('div', { class: 'authform' }, h('h1', {}, 'Serveur injoignable'), h('p', { class: 'mute' }, 'Vérifie ta connexion Internet, puis réessaie.'), h('button', { class: 'btn pri wide', onclick: show }, 'Réessayer')))); return; }
-    const view = state.account ? PAGES[location.hash] || 'login' : 'signup';
-    if (location.hash !== HASH[view]) history.replaceState(null, '', HASH[view]);
+    const view = state.account ? at.page || 'login' : 'signup';
+    if (at.page !== view) history.replaceState(null, '', HASH[view]);
+    if (view === 'signup' && state.account && at.code && at.code !== invite?.code) {
+      invite = await api('/api/invites/' + encodeURIComponent(at.code)).then(r => ({ code: at.code, ...r }), e => ({ code: at.code, error: e.message }));
+      if (place().code !== at.code) return;   // une autre page a été ouverte entre-temps
+    }
     box.replaceChildren(h('div', { class: 'authcard' },
       h('aside', { class: 'authside' }, h('img', { class: 'authmark', src: MARK, alt: '' }), h('b', { class: 'authname' }, NAME, h('span', { lang: 'ar', dir: 'rtl' }, NAME_AR)), h('p', {}, 'Le voyage vers le savoir, un cours après l’autre.'),
         h('ul', {}, POINTS.map(([ic, t, d]) => h('li', {}, icon(ic, 20), h('div', {}, h('b', {}, t), h('span', {}, d)))))),

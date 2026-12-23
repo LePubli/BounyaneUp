@@ -1,0 +1,165 @@
+// Tests des comptes élèves : invitation, inscription, ce qu'un élève voit, ce qui lui est refusé, sa progression. Lancement : npm test
+import test, { before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const ROOT = path.join(import.meta.dirname, '..'), PORT = 30000 + process.pid % 2000, B = `http://127.0.0.1:${PORT}`;
+const DATA = fs.mkdtempSync(path.join(os.tmpdir(), 'eleves-'));
+let child, owner = '', ip = 0;
+// « as » : cookie du compte qui parle ; chaque appel vient d'une autre adresse, sauf si « from » est donné
+const req = async (url, method = 'GET', body, as = owner, from = '10.0.0.' + ++ip) => {
+  const r = await fetch(B + url, { method, headers: { cookie: as, 'x-forwarded-for': from }, body: body && (Buffer.isBuffer(body) ? body : JSON.stringify(body)) }), text = await r.text();
+  let json = null; try { json = JSON.parse(text); } catch {}
+  return { status: r.status, text, body: json, cookie: (r.headers.get('set-cookie') || '').split(';')[0] };
+};
+const until = async (read, ok) => { for (let i = 0; i < 100; i++) { const v = await read(); if (ok(v)) return v; await new Promise(r => setTimeout(r, 100)); } throw new Error('délai dépassé'); };
+const SECRET = 'PHRASEPRIVEE';
+const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(40)]);
+const SARA = { name: 'Sara', email: 'Sara@exemple.fr', password: 'motdepasse' };
+let mod, other, shared, hidden, draft, support, note, sara, code;
+
+async function boot() {
+  child = spawn(process.execPath, ['server/server.js'], { cwd: ROOT, env: { ...process.env, PORT, DATA_DIR: DATA, HOME: path.join(DATA, 'home'), APP_PASSWORD: 'essai', CLAUDE_BIN: `${process.execPath} ${path.join(ROOT, 'test/fake-claude.js')}` } });
+  await new Promise((ok, ko) => { child.stdout.once('data', ok); child.once('exit', () => ko(new Error('Le serveur ne démarre pas'))); });
+}
+const stop = () => new Promise(r => { child.removeAllListeners('exit'); child.once('exit', r); child.kill('SIGKILL'); });
+async function course(moduleId, analysed = true) {
+  const c = (await req('/api/courses', 'POST', { source: 'notes', moduleId, title: 'Cours' })).body, url = '/api/courses/' + c.id;
+  support = (await req(url + '/notes?name=support.png&role=support', 'POST', PNG)).body;
+  note = (await req(url + '/notes/text', 'POST', { name: SECRET + '.txt', text: SECRET + ' dans mes notes personnelles, assez longues pour être gardées.' })).body;
+  await req(url, 'PATCH', { transcript: '[00:00] Le contentement est un trésor qui ne s’épuise pas, dit le professeur au début de ce cours.' });
+  await req(url + '/marks', 'POST', { id: 'abcdef0123', t: 3, kind: 'doubt' });
+  if (analysed) { await req(url + '/analyze', 'POST'); await until(async () => (await req(url)).body, x => x.status.stage === 'done'); }
+  return c.id;
+}
+
+before(async () => {
+  await boot();
+  owner = (await req('/api/signup', 'POST', { name: 'Prof', email: 'prof@exemple.fr', password: 'motdepasse', code: 'essai' }, '')).cookie;
+  [mod, other] = await Promise.all(['Qana’a', 'Autre'].map(async name => (await req('/api/meta/modules', 'POST', { name })).body.id));
+  hidden = await course(other); draft = await course(mod, false); shared = await course(mod);
+  await req(`/api/courses/${shared}/quiz`, 'POST', { score: 1 });
+  await req(`/api/meta/modules/${mod}/exam`, 'POST');
+  await until(async () => (await req('/api/meta')).body.modules.find(m => m.id === mod), m => m.examStatus?.stage === 'done');
+});
+after(async () => { await stop(); fs.rmSync(DATA, { recursive: true, force: true }); });
+
+test('invitation et inscription', async () => {
+  assert.equal((await req('/api/members/invites', 'POST', { moduleId: 'ffffffffff' })).status, 404);
+  const old = (await req('/api/members/invites', 'POST', { moduleId: mod })).body.invites[0].code;
+  ({ code } = (await req('/api/members/invites', 'POST', { moduleId: mod })).body.invites[0]);
+  assert.equal((await req('/api/invites/' + old, 'GET', null, '')).status, 404, 'un nouveau lien annule l’ancien');
+  assert.deepEqual((await req('/api/invites/' + code.toLowerCase(), 'GET', null, '')).body, { moduleId: mod, module: 'Qana’a', subject: '', by: 'Prof' });
+
+  // le code du serveur n'ouvre plus d'inscription, et une adresse ne sert qu'une fois
+  for (const bad of ['essai', '', old]) assert.equal((await req('/api/signup', 'POST', { ...SARA, code: bad }, '')).status, 403);
+  for (const bad of [{ email: 'PROF@exemple.fr' }, { password: 'court' }, { name: '' }]) assert.equal((await req('/api/signup', 'POST', { ...SARA, code, ...bad }, '')).status, 400);
+  const made = await Promise.all([1, 2].map(() => req('/api/signup', 'POST', { ...SARA, code }, '')));
+  assert.deepEqual(made.map(r => r.status).sort(), [201, 400]);
+  sara = made.find(r => r.status === 201).cookie;
+  assert.deepEqual((await req('/api/me', 'GET', null, sara)).body, { name: 'Sara', email: 'sara@exemple.fr', role: 'student' });
+  assert.ok(!fs.readFileSync(path.join(DATA, 'members.json'), 'utf8').includes('motdepasse'));
+  assert.equal((await req('/api/account', 'POST', { name: 'Prof', email: 'sara@exemple.fr', current: 'motdepasse' })).status, 400, 'pas deux comptes avec la même adresse');
+});
+
+test('un élève voit les cours analysés de son module, sans rien de personnel', async () => {
+  const list = (await req('/api/courses', 'GET', null, sara)).body, meta = (await req('/api/meta', 'GET', null, sara)).body, full = (await req('/api/courses/' + shared, 'GET', null, sara)).body;
+  assert.deepEqual(list.map(c => c.id), [shared]); assert.deepEqual(meta.modules.map(m => m.id), [mod]);
+  assert.match(full.transcript, /trésor/); assert.deepEqual(full.notes.map(n => n.id), [support.id]);
+  assert.deepEqual([full.quizScores, full.recordings, full.marks], [[], [], undefined]);
+  const search = (await req('/api/search?q=' + SECRET, 'GET', null, sara)).body; assert.equal(search.total, 0);
+  assert.ok((await req('/api/search?q=' + SECRET)).body.total > 0);
+  assert.ok((await req('/api/search?q=contentement', 'GET', null, sara)).body.results.every(r => [shared, mod].includes(r.id)));
+  for (const x of [list, meta, full, search.results]) assert.ok(!JSON.stringify(x).includes(SECRET));
+  for (const id of [hidden, draft]) assert.equal((await req('/api/courses/' + id, 'GET', null, sara)).status, 404);
+  assert.equal((await req(`/api/courses/${shared}/notes/${support.id}/file`, 'GET', null, sara)).status, 200);
+  for (const part of ['file', 'text']) assert.equal((await req(`/api/courses/${shared}/notes/${note.id}/${part}`, 'GET', null, sara)).status, 404);
+});
+
+test('tout le reste est refusé à un élève', async () => {
+  const c = '/api/courses/' + shared, mo = '/api/meta/modules/' + mod;
+  const before = JSON.stringify((await req(c)).body);
+  for (const [method, url, body] of [
+    ['POST', '/api/courses', {}], ['PATCH', c, { title: 'x', transcript: '' }], ['DELETE', c], ['POST', c + '/analyze'], ['POST', c + '/chapters'], ['POST', c + '/notes/text', { text: 'un texte assez long pour passer' }], ['POST', c + '/notes?name=a.png', PNG],
+    ['PATCH', `${c}/notes/${support.id}`, { name: 'x' }], ['DELETE', `${c}/notes/${support.id}`], ['POST', c + '/marks', { id: 'abcdef0124', t: 1, kind: 'key' }], ['DELETE', c + '/marks/abcdef0123'], ['POST', c + '/actions', { text: 'x' }], ['POST', c + '/audio', { kind: 'mic' }],
+    ['POST', '/api/meta/modules', { name: 'x' }], ['PATCH', mo, { name: 'x' }], ['DELETE', mo], ...['synthesize', 'close', 'reopen', 'exam', 'prep', 'terms'].map(a => ['POST', mo + '/' + a, { fr: 'x' }]), ['POST', '/api/meta/subjects', { name: 'x' }],
+    ['GET', '/api/asks'], ['POST', '/api/asks', { q: 'une question' }], ['GET', '/api/fixes?from=le'], ['POST', '/api/fixes', { from: 'le', to: 'la' }], ['GET', '/api/backups'], ['GET', '/api/backups/full'], ['POST', '/api/claude/test'],
+    ['GET', '/api/members'], ['PATCH', '/api/members', { shareAudio: true }], ['POST', '/api/members/invites', { moduleId: other }]
+  ]) assert.equal((await req(url, method, body, sara)).status, 403, method + ' ' + url);
+  assert.equal(JSON.stringify((await req(c)).body), before);
+  assert.equal((await req('/api/courses', 'GET', null, '')).status, 401);
+});
+
+test('la progression de chacun est séparée, et survit à une nouvelle analyse et à un redémarrage', async () => {
+  const c = '/api/courses/' + shared, get = async as => (await req(c, 'GET', null, as)).body;
+  assert.equal((await req(c + '/cards/0/review', 'POST', { ok: true }, sara)).body.card.box, 1);
+  assert.equal((await req(c + '/cards/1/review', 'POST', { ok: false }, sara)).body.card.miss, 1);
+  assert.equal((await req(c + '/cards/999/review', 'POST', { ok: true }, sara)).status, 404);
+  assert.equal((await req(c + '/quiz', 'POST', { score: 99 }, sara)).status, 400);
+  assert.equal((await req(c + '/quiz', 'POST', { score: 0 }, sara)).body.length, 1);
+  const [act] = (await get(sara)).actions;
+  assert.equal((await req(`${c}/actions/${act.id}`, 'PATCH', { day: 'hier', on: true }, sara)).status, 400);
+  assert.deepEqual((await req(`${c}/actions/${act.id}`, 'PATCH', { day: '2026-12-22', on: true }, sara)).body[0].days, ['2026-12-22']);
+  const { exam } = (await req('/api/meta', 'GET', null, sara)).body.modules[0], url = `/api/meta/modules/${mod}/score`;
+  assert.equal((await req(url, 'POST', { at: 1, answers: [] }, sara)).status, 409);
+  assert.equal((await req(url, 'POST', { at: exam.at, answers: exam.questions.map(q => q.answer) }, sara)).body.score, exam.questions.length);
+
+  const mine = await get(owner);
+  assert.ok(mine.cards.every(k => !k.box && !k.miss)); assert.deepEqual(mine.actions[0].days, []); assert.equal(mine.quizScores[0].score, 1);
+  assert.ok(!(await req('/api/meta')).body.modules.find(m => m.id === mod).scores);
+
+  await req(c + '/analyze', 'POST'); await until(() => get(owner), x => x.status.stage === 'done');
+  await stop(); await boot();
+  const again = await get(sara);
+  assert.deepEqual([again.cards[0].box, again.cards[1].miss, again.quizScores.length], [1, 1, 1]);
+  assert.equal(Object.values((await req('/api/meta', 'GET', null, sara)).body.activity)[0], 2);
+});
+
+test('accès aux modules, son, nouveau mot de passe et suppression', async () => {
+  const [me] = (await req('/api/members')).body.members, url = '/api/members/' + me.id;
+  // un second module, par invitation puis retiré
+  const inv = (await req('/api/members/invites', 'POST', { moduleId: other })).body.invites.find(x => x.moduleId === other).code;
+  assert.equal((await req('/api/join', 'POST', { code: 'FAUX' }, sara)).status, 404);
+  assert.equal((await req('/api/join', 'POST', { code: inv }, sara)).body.moduleId, other);
+  assert.equal((await req('/api/courses/' + hidden, 'GET', null, sara)).status, 200);
+  await req(url, 'PATCH', { modules: [mod, 'ffffffffff'] });
+  assert.equal((await req('/api/courses/' + hidden, 'GET', null, sara)).status, 404);
+  assert.deepEqual((await req('/api/members')).body.members[0].modules, [mod]);
+
+  // le son reste fermé tant que le compte principal ne l'ouvre pas
+  const a = `/api/courses/${shared}/audio`, rec = (await req(a, 'POST', { kind: 'mic' })).body.id;
+  await req(`${a}/${rec}?offset=0&from=0&to=5`, 'POST', Buffer.from('OggS et la suite')); await req(`${a}/${rec}`, 'PATCH', {});
+  assert.equal((await req(`${a}/${rec}`, 'GET', null, sara)).status, 403);
+  await req('/api/members', 'PATCH', { shareAudio: true });
+  assert.equal((await req(`${a}/${rec}`, 'GET', null, sara)).status, 200);
+  assert.equal((await req('/api/courses/' + shared, 'GET', null, sara)).body.recordings.length, 1);
+  assert.equal((await req(`${a}/${rec}`, 'DELETE', null, sara)).status, 403);
+
+  // lien de nouveau mot de passe : une seule fois, et les anciennes sessions se ferment
+  const { token } = (await req(url + '/reset', 'POST')).body;
+  assert.equal((await req('/api/reset', 'POST', { token: 'FAUX', password: 'nouveaumot' }, '')).status, 403);
+  assert.equal((await req('/api/reset', 'POST', { token, password: 'court' }, '')).status, 400);
+  const fresh = (await req('/api/reset', 'POST', { token, password: 'nouveaumot' }, '')).cookie;
+  assert.equal((await req('/api/reset', 'POST', { token, password: 'encoreunautre' }, '')).status, 403);
+  assert.equal((await req('/api/me', 'GET', null, sara)).status, 401); assert.equal((await req('/api/me', 'GET', null, fresh)).body.name, 'Sara');
+  assert.equal((await req('/api/login', 'POST', { email: 'sara@exemple.fr', password: 'nouveaumot' }, '')).status, 200);
+
+  // une session d'élève ne devient pas celle du compte principal en changeant le jeton
+  assert.equal((await req('/api/me', 'GET', null, fresh.replace('-' + me.id, ''))).status, 401);
+
+  assert.equal((await req(url, 'DELETE')).body.members.length, 0);
+  assert.equal((await req('/api/me', 'GET', null, fresh)).status, 401);
+  assert.equal(fs.existsSync(path.join(DATA, 'members', me.id + '.json')), false);
+});
+
+test('les échecs sont comptés par adresse e-mail, et une réussite ne les efface pas', async () => {
+  const tries = await Promise.all(Array.from({ length: 34 }, () => req('/api/login', 'POST', { email: 'prof@exemple.fr', password: 'faux' }, '')));
+  assert.ok(tries.some(r => r.status === 429), 'même depuis des adresses IP différentes');
+  for (let i = 0; i < 19; i++) await req('/api/login', 'POST', { email: 'x@exemple.fr', password: 'faux' }, '', '10.9.9.9');
+  assert.equal((await req('/api/invites/' + code, 'GET', null, '', '10.9.9.9')).status, 200);
+  assert.equal((await req('/api/login', 'POST', { email: 'x@exemple.fr', password: 'faux' }, '', '10.9.9.9')).status, 401);
+  assert.equal((await req('/api/login', 'POST', { email: 'x@exemple.fr', password: 'faux' }, '', '10.9.9.9')).status, 429);
+});

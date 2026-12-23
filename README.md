@@ -25,7 +25,7 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 **Se repérer** : Mes matières > mes modules > nom du module > cours. Le chemin s'affiche en haut de chaque page, et chaque niveau est cliquable.
 
 - **Accueil** : une seule action en avant selon le jour (enregistrer le cours, terminer un cours resté en plan, préparer celui de demain, réviser, cocher ta pratique), puis la suite et tes statistiques. L'ordre est fixé dans `public/today.js`.
-- **Mes matières** : tes matières et leurs modules, avec **Mes enregistrements** et **Organiser** juste en dessous. **Mon compte** est sous ton initiale, en haut à droite.
+- **Mes matières** : tes matières et leurs modules, avec **Mes enregistrements** et **Organiser** juste en dessous. **Mon compte** est sous ton initiale, en haut à droite, et **Élèves** dans le menu.
 - **Un module** : Cours, Prochain cours, Synthèse, Examen et glossaire.
 - **Un cours** : Comprendre (résumé, chapitres, carte mentale, mise en pratique), Réviser (fiches, quiz) et Source (son, texte, supports, notes). Le lecteur reste en bas quand tu changes de page.
 - **Pendant un enregistrement** : un écran épuré avec le temps, l'état du son, « Important », « Pas compris » et « Terminer le cours ». « Revenir à l'appli » n'arrête rien.
@@ -129,13 +129,29 @@ Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur do
 
 ## Mon compte
 
-- **S'inscrire** : à la première ouverture, choisis ton nom, ton e-mail et un mot de passe, et entre le code du serveur (`APP_PASSWORD`). Il n'y a qu'un compte : les inscriptions se ferment ensuite, et `APP_PASSWORD` ne permet pas d'entrer.
+- **Créer le compte principal** : à la première ouverture, choisis ton nom, ton e-mail et un mot de passe, et entre le code du serveur (`APP_PASSWORD`). Ce compte gère les cours. Ensuite, `APP_PASSWORD` ne permet ni d'entrer ni de s'inscrire : les élèves passent par une invitation (voir « Élèves »).
 - **Se connecter** : e-mail et mot de passe. « Rester connecté » garde la session 30 jours ; sinon elle s'arrête avec le navigateur, au plus tard après un jour.
 - **Les paramètres** (ton initiale, en haut à droite) : Profil, Sécurité, Préférences, Claude et Sauvegardes. Changer l'e-mail ou le mot de passe demande le mot de passe actuel. Changer le mot de passe, ou « Déconnecter les autres appareils », ferme les autres sessions.
 - **Mot de passe oublié** : change `APP_PASSWORD`, redéploie, puis ouvre « Mot de passe oublié » pour entrer ce nouveau code et choisir un mot de passe. Tes cours ne bougent pas. Un code ne sert qu'une fois.
 - **Connexion à Claude** : « Tester la connexion » vérifie que Claude répond. Le jeton reste dans la variable `CLAUDE_CODE_OAUTH_TOKEN` du serveur : pour le changer, lance `claude setup-token` sur ton PC, remplace la variable et redéploie.
 
-**Choix technique** : un seul compte (`server/account.js`, fichier `/data/account.json`, mot de passe haché avec scrypt), sans invitations, car l'appli n'a qu'un utilisateur. Le jeton Claude n'est jamais saisi dans l'appli : Anthropic interdit de collecter les jetons d'abonnement d'autres personnes.
+**Choix technique** : comptes maison (`server/password.js`, scrypt), dans deux fichiers séparés : `/data/account.json` pour le compte principal (`server/account.js`), `/data/members.json` pour les élèves (`server/members.js`). Un service de connexion externe aurait ajouté une dépendance et sorti les adresses du serveur. Le jeton Claude n'est jamais saisi dans l'appli : Anthropic interdit de collecter les jetons d'abonnement d'autres personnes.
+
+## Élèves
+
+1. Dans « Élèves », clique sur « Créer un lien » à côté d'un module, puis envoie ce lien à ta classe. Il marche 30 jours, pour plusieurs élèves. « Nouveau lien » annule l'ancien, « Arrêter » le ferme.
+2. L'élève ouvre le lien, choisit son nom, son e-mail et son mot de passe, et arrive dans le module. S'il a déjà un compte, il se connecte et le module s'ajoute.
+3. Dans la même page, touche un module pour l'ouvrir ou le fermer à un élève, ou supprime son compte (sa progression est effacée).
+
+- **Ce qu'il voit** : les cours analysés de ses modules, avec résumé, transcription, supports du professeur, fiches, quiz, examen, glossaire et graphe. Un cours pas encore analysé reste invisible.
+- **Ce qu'il ne voit pas** : tes notes personnelles, tes marqueurs, tes scores, « Demander », les réglages. L'analyse a lu tes notes : le résumé peut donc en reprendre des idées et citer leur auteur.
+- **Le son** est fermé au départ. Une case l'ouvre à tous les élèves : demande d'abord l'accord du professeur.
+- **Sa progression** (fiches, quiz, examens, jours cochés) est la sienne, et ne change pas la tienne.
+- **Mot de passe oublié** : l'appli n'envoie pas d'e-mail. Clique sur « Nouveau mot de passe » à côté de l'élève et envoie-lui le lien, valable une fois pendant 2 jours.
+
+Vingt échecs par adresse IP ou trente par adresse e-mail en dix minutes bloquent les essais. La progression des élèves est dans les sauvegardes, pas leurs comptes : sur un serveur neuf, copie aussi `/data/members.json`, sinon ils devront se réinscrire.
+
+**Choix technique** : les élèves ont leurs propres routes (`server/student.js`), et tout ce qui n'y figure pas leur est refusé. Vérifier le rôle dans chaque route existante aurait demandé moins de code, mais un oubli aurait ouvert un accès. Aucune de ces routes n'appelle Claude : ton abonnement ne sert que tes propres demandes.
 
 ## Enregistrements audio
 

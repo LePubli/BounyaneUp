@@ -6,6 +6,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
 const createAccount = require('./account');
+const createMembers = require('./members');
+const createStudent = require('./student');
+const { gradeCard, countReview, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
 const createAudio = require('./audio');
 const glossary = require('./glossary');
 const createAsk = require('./ask');
@@ -63,6 +66,8 @@ function subjectByName(name) {
   }
   if (changed) saveMeta();
 }
+// Migration : chaque fiche a un identifiant, auquel se rattache la progression des élèves.
+for (const c of courses.values()) if ((c.cards || []).some(k => !k.id)) { c.cards = c.cards.map(k => k.id ? k : { ...k, id: newId() }); persistLater(c); }
 function persistLater(c) { const file = path.join(COURSES_DIR, c.id + '.json'); fs.writeFileSync(file, JSON.stringify(c)); }
 const moduleOf = id => meta.modules.find(x => x.id === id);
 const moduleCourses = mo => [...courses.values()].filter(c => c.moduleId === mo.id).sort((a, b) => (a.number || 1e9) - (b.number || 1e9) || a.created - b.created);
@@ -102,6 +107,11 @@ function sniff(b) {
   if (b.slice(1, 4).toString('latin1') === 'PNG') return 'png';
   if (b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP') return 'webp';
   return null;
+}
+function sendNote(res, c, n) {
+  if (n.kind === 'text') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(n.text || ''); }
+  let data; try { data = fs.readFileSync(noteFile(c, n)); } catch { return send(res, 404, { error: 'Fichier introuvable' }); }
+  res.writeHead(200, { 'Content-Type': (Object.values(FILE_TYPES).find(t => t[1] === n.ext) || ['application/octet-stream'])[0], 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600' }); return res.end(data);
 }
 const isSupport = n => n.role === 'support';   // document donné par le professeur ; sinon, notes d'un élève
 const authorOf = n => (meta.students.find(x => x.id === n.studentId) || {}).name || 'un élève';
@@ -228,7 +238,7 @@ async function pump() {
     await fixCourse(r, meta.fixes); // { title, analysis, cards }
     // une fiche dont la question n'a pas changé garde sa progression
     const known = new Map((c.cards || []).map(k => [k.q, k]));
-    c.analysis = r.analysis; c.cards = r.cards.map(k => { const o = known.get(k.q); return o ? { ...k, box: o.box, due: o.due, miss: o.miss } : k; });
+    c.analysis = r.analysis; c.cards = r.cards.map(k => { const o = known.get(k.q); return o ? { ...k, id: o.id, box: o.box, due: o.due, miss: o.miss } : { ...k, id: newId() }; });
     if (c.autoTitle && r.title) c.title = r.title;
     set('done', 'Analyse terminée');
     if (c.moduleId) touchModule(c.moduleId);
@@ -242,15 +252,17 @@ for (const c of courses.values()) if (c.status && ['queued', 'analyzing'].includ
 for (const mo of meta.modules) for (const job in JOBS) if (['queued', 'analyzing'].includes((mo[JOBS[job].field] || {}).stage)) enqueueModule(mo.id, job);
 
 /* ------------------------------ authentification ------------------------------ */
-const sign = v => crypto.createHmac('sha256', account.secret()).update(v).digest('hex');
-// Jeton de session : « échéance[k].signature » ; « k » pour « rester connecté ».
-function newToken(keep) { const v = Date.now() + (keep ? 30 : 1) * 864e5 + (keep ? 'k' : ''); return v + '.' + sign(v); }
-function validToken(t) {
-  const [v, sig] = String(t || '').split('.'); if (!v || !sig || !(parseInt(v, 10) > Date.now())) return false;
-  const a = Buffer.from(sig), b = Buffer.from(sign(v)); return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
+const members = createMembers({ dataDir: DATA, sessionSecret: process.env.SESSION_SECRET, newId, hasModule: id => !!moduleOf(id), isOwnerEmail: b => account.isEmail(b) });
+const sign = (user, v) => crypto.createHmac('sha256', user.secret()).update(v).digest('hex');
+// Jeton de session : « échéance[k][-élève].signature » ; « k » pour « rester connecté », sans élève pour le compte principal.
+function newToken(user, keep) { const v = Date.now() + (keep ? 30 : 1) * 864e5 + (keep ? 'k' : '') + (user.id && '-' + user.id); return v + '.' + sign(user, v); }
 const cookies = req => Object.fromEntries((req.headers.cookie || '').split(';').map(s => s.trim().split('=')).filter(p => p[0]).map(([k, ...v]) => [k, v.join('=')]));
-const isAuthed = req => account.exists && validToken(cookies(req).cs);
+/** Compte connecté : le compte principal (account.js), celui d'un élève (members.js) ou null. */
+function sessionUser(req) {
+  const [v, sig] = String(cookies(req).cs || '').split('.'); if (!v || !sig || !(parseInt(v, 10) > Date.now())) return null;
+  const id = v.split('-')[1], user = id ? members.user(id) : account.exists ? account : null; if (!user) return null;
+  const a = Buffer.from(sig), b = Buffer.from(sign(user, v)); return a.length === b.length && crypto.timingSafeEqual(a, b) ? user : null;
+}
 const attempts = new Map();
 const ipOf = req => (req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
 
@@ -305,12 +317,12 @@ function snip(text, f, terms) {
   const a = Math.max(0, at - 70), b = Math.min(text.length, at + 150);
   return (a > 0 ? '… ' : '') + text.slice(a, b).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim() + (b < text.length ? ' …' : '');
 }
-function search(q) {
+function search(q, list, modules) {
   const terms = fold(q).split(/\s+/).filter(Boolean).slice(0, 6);
   if (!terms.length || fold(q).length < 2) return { q, terms, total: 0, counts: {}, results: [] };
   const res = [];
   const hit = (txt, w, base) => { if (!txt) return; const t = String(txt).replace(/\*\*/g, ''), f = fold(t); if (terms.every(x => f.includes(x))) res.push({ ...base, score: w + (f.startsWith(terms[0]) ? 2 : 0), text: base.show != null ? base.show : snip(t, f, terms) }); };
-  for (const c of courses.values()) {
+  for (const c of list) {
     const mo = c.moduleId && moduleOf(c.moduleId), tc = meta.teachers.find(t => t.id === c.teacherId);
     const place = [c.subject || 'Sans matière', mo && mo.name].filter(Boolean).join(' › ');
     const base = (kind, tab) => ({ kind, id: c.id, title: (c.number ? c.number + '. ' : '') + c.title, place, tab });
@@ -326,7 +338,7 @@ function search(q) {
     (c.notes || []).forEach(n => hit(n.text, 3, { ...base('note', 'notes'), note: n.name }));
     hit(plain(c.transcript), 2, base('transcript', 'atelier'));
   }
-  for (const mo of meta.modules) {
+  for (const mo of modules) {
     const sy = mo.synth, sj = meta.subjects.find(x => x.id === mo.subjectId);
     const base = { kind: 'module', id: mo.id, title: mo.name, place: sj ? sj.name : 'Sans matière' };
     hit(mo.name, 12, base);
@@ -347,25 +359,29 @@ function search(q) {
 }
 
 const ask = createAsk({ dataDir: DATA, courses, getMeta: () => meta, fold, newId });
+const student = createStudent({ courses, getMeta: () => meta, members, send, readBody, audio, sendNote, search, light });
 const backup = createBackup({ dataDir: DATA });
 const fixes = createFixes({ courses, getMeta: () => meta, persist, saveMeta, newId, ask });
 
 /* ------------------------------ API ------------------------------ */
 const MAX_ACTIONS = 10;
-const STEP = [1, 2, 4, 8, 16, 32];
 async function api(req, res, url) {
   const m = req.method, p = url.pathname.replace(/\/+$/, '');
   const secure = (req.headers['x-forwarded-proto'] || '').split(',')[0] === 'https';
 
   // « Rester connecté » : 30 jours ; sinon la session s'arrête avec le navigateur, et au plus tard après un jour.
-  const sessionCookie = keep => ({ 'Set-Cookie': `cs=${newToken(keep)}; HttpOnly; SameSite=Lax; Path=/${keep ? '; Max-Age=' + 30 * 86400 : ''}${secure ? '; Secure' : ''}` });
-  // Vérifie un mot de passe en limitant les essais par adresse ; répond elle-même en cas d'échec.
-  const checkPassword = async (verify, failure, code) => {
-    const ip = ipOf(req), a = attempts.get(ip) || { n: 0, t: Date.now() };
-    if (Date.now() - a.t > 10 * 60e3) { a.n = 0; a.t = Date.now(); }
-    if (a.n >= 8) { send(res, 429, { error: 'Trop d\'essais, réessaie dans quelques minutes.' }); return false; }
-    a.n++; attempts.set(ip, a); // compté avant la vérification, qui est asynchrone
-    if (await verify()) { attempts.delete(ip); return true; }
+  const sessionCookie = (user, keep) => ({ 'Set-Cookie': `cs=${newToken(user, keep)}; HttpOnly; SameSite=Lax; Path=/${keep ? '; Max-Age=' + 30 * 86400 : ''}${secure ? '; Secure' : ''}` });
+  // Vérifie un mot de passe ou un code en limitant les échecs par adresse IP et, si elle est donnée, par adresse e-mail ; répond elle-même en cas d'échec.
+  const checkPassword = async (verify, failure, code, email) => {
+    if (attempts.size > 5000) for (const [key, a] of attempts) if (Date.now() - a.t > 10 * 60e3) attempts.delete(key);
+    const marks = [[ipOf(req), 20], ...(email ? [['@' + String(email).trim().toLowerCase().slice(0, 200), 30]] : [])].map(([key, max]) => {
+      let a = attempts.get(key); if (!a || Date.now() - a.t > 10 * 60e3) attempts.set(key, a = { n: 0, t: Date.now() });
+      return { a, max };
+    });
+    if (marks.some(({ a, max }) => a.n >= max)) { send(res, 429, { error: 'Trop d\'essais, réessaie dans quelques minutes.' }); return false; }
+    marks.forEach(({ a }) => a.n++); // compté avant la vérification, qui est asynchrone
+    // une réussite retire son propre essai, pas les échecs d'avant : un élève connecté ne peut pas remettre le compteur à zéro
+    if (await verify()) { marks.forEach(({ a }) => a.n--); return true; }
     send(res, code, { error: failure }); return false;
   };
 
@@ -379,37 +395,58 @@ async function api(req, res, url) {
   };
 
   if (p === '/api/session' && m === 'GET') return send(res, 200, { account: account.exists, canReset: account.canReset });
-  if (p === '/api/signup' && m === 'POST') {
-    const b = await readBody(req, 4096);
-    if (account.exists) return send(res, 403, { error: 'Les inscriptions sont fermées : le compte existe déjà.' });
-    if (!await checkPassword(() => account.isCode(b.code), 'Le code du serveur est incorrect.', 403)) return;
-    const error = await account.signup(b); if (error) return send(res, 400, { error });
-    syncMe(); return send(res, 201, account.info(), sessionCookie(true));
-  }
-  if (p === '/api/login' && m === 'POST') {
-    const b = await readBody(req, 4096);
-    if (await checkPassword(async () => await account.isPassword(b.password) && account.isEmail(b), 'E-mail ou mot de passe incorrect.', 401)) send(res, 200, { ok: true }, sessionCookie(!!b.keep));
+  const NO_INVITE = 'Cette invitation n’est pas valable ou a expiré. Demande un nouveau lien.', inviteView = inv => { const mo = moduleOf(inv.moduleId); return { moduleId: mo.id, module: mo.name, subject: (meta.subjects.find(x => x.id === mo.subjectId) || {}).name || '', by: account.info().name }; };
+  const im = p.match(/^\/api\/invites\/([A-Za-z0-9-]{1,40})$/);
+  if (im && m === 'GET') { // ce que montre la page d'inscription avant de créer un compte
+    if (await checkPassword(() => members.invite(im[1]), NO_INVITE, 404)) send(res, 200, inviteView(members.invite(im[1])));
     return;
   }
-  if (p === '/api/reset' && m === 'POST') {
+  if (p === '/api/signup' && m === 'POST') { // le premier compte gère les cours et demande le code du serveur ; les suivants sont des élèves invités
     const b = await readBody(req, 4096);
-    if (!await checkPassword(() => account.canReset && account.isCode(b.code), 'Ce code ne convient pas. Change APP_PASSWORD, redéploie, puis entre sa nouvelle valeur.', 403)) return;
-    const error = await account.setPassword(b.password); if (error) return send(res, 400, { error });
-    return send(res, 200, account.info(), sessionCookie(true));
+    if (!account.exists) {
+      if (!await checkPassword(() => account.isCode(b.code), 'Le code du serveur est incorrect.', 403)) return;
+      const error = await account.signup(b); if (error) return send(res, 400, { error });
+      syncMe(); return send(res, 201, account.info(), sessionCookie(account, true));
+    }
+    if (!await checkPassword(() => members.invite(b.code), NO_INVITE, 403)) return;
+    const { error, user } = await members.signup(b, members.invite(b.code)); if (error) return send(res, 400, { error });
+    return send(res, 201, user.info(), sessionCookie(user, true));
+  }
+  if (p === '/api/login' && m === 'POST') {
+    const b = await readBody(req, 4096), user = account.isEmail(b) ? account : members.byEmail(b);
+    // adresse inconnue : le même calcul est fait, pour ne pas la révéler par le temps de réponse
+    if (await checkPassword(async () => await (user || account).isPassword(b.password) && !!user, 'E-mail ou mot de passe incorrect.', 401, b.email)) send(res, 200, { ok: true }, sessionCookie(user, !!b.keep));
+    return;
+  }
+  if (p === '/api/reset' && m === 'POST') { // élève : lien reçu ; compte principal : nouveau code du serveur
+    const b = await readBody(req, 4096), user = b.token ? members.resetUser(b.token) : account;
+    if (!await checkPassword(() => b.token ? !!user : account.canReset && account.isCode(b.code), b.token ? 'Ce lien a déjà servi ou a expiré. Demande un nouveau lien.' : 'Ce code ne convient pas. Change APP_PASSWORD, redéploie, puis entre sa nouvelle valeur.', 403)) return;
+    const error = await user.setPassword(b.password); if (error) return send(res, 400, { error });
+    return send(res, 200, user.info(), sessionCookie(user, true));
   }
   if (p === '/api/logout' && m === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': 'cs=; HttpOnly; Path=/; Max-Age=0' });
-  if (!isAuthed(req)) return send(res, 401, { error: 'Connexion requise.' });
-  if (p === '/api/me') return send(res, 200, account.info());
+  const user = sessionUser(req);
+  if (!user) return send(res, 401, { error: 'Connexion requise.' });
+  if (p === '/api/me') return send(res, 200, user.info());
   const own = p.match(/^\/api\/account(?:\/(password|sessions))?$/);
   if (own && m === 'POST') {
-    const b = await readBody(req, 4096), confirm = () => checkPassword(() => account.isPassword(b.current), 'Le mot de passe actuel est incorrect.', 403);
-    if (own[1] === 'sessions') account.closeSessions();
-    else if ((own[1] || !account.isEmail(b)) && !await confirm()) return;   // le nom seul se change sans mot de passe
-    const error = own[1] === 'sessions' ? '' : own[1] ? await account.setPassword(b.password) : account.setIdentity(b);
+    const b = await readBody(req, 4096), confirm = () => checkPassword(() => user.isPassword(b.current), 'Le mot de passe actuel est incorrect.', 403);
+    if (own[1] === 'sessions') user.closeSessions();
+    else if ((own[1] || !user.isEmail(b)) && !await confirm()) return;   // le nom seul se change sans mot de passe
+    const error = own[1] === 'sessions' ? '' : own[1] ? await user.setPassword(b.password) : user === account && members.byEmail(b) ? 'Cette adresse e-mail est déjà celle d’un élève.' : user.setIdentity(b);
     if (error) return send(res, 400, { error });
-    if (!own[1]) syncMe();
-    return send(res, 200, account.info(), sessionCookie(/^\d+k\./.test(cookies(req).cs)));
+    if (!own[1] && user === account) syncMe();
+    return send(res, 200, user.info(), sessionCookie(user, /^\d+k/.test(cookies(req).cs)));
   }
+  if (user !== account) {
+    user.touch();
+    if (p !== '/api/join' || m !== 'POST') return student(req, res, url, p, user);
+    const { code } = await readBody(req, 1024); if (!await checkPassword(() => members.invite(code), NO_INVITE, 404)) return;
+    const inv = members.invite(code); user.join(inv.moduleId); return send(res, 200, inviteView(inv));
+  }
+  /* ---------- à partir d'ici : compte principal seulement ---------- */
+  const em = p.match(/^\/api\/members(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+))?)?$/);
+  if (em) return send(res, ...members.handle(m, em.slice(1), ['POST', 'PATCH'].includes(m) ? await readBody(req, 16384) : {}));
   if (p === '/api/claude/test' && m === 'POST') {
     try { await testClaude(); return send(res, 200, { ok: true }); }
     catch (e) { if (!(e instanceof ClaudeError)) throw e; return send(res, 200, { ok: false, error: e.message }); }
@@ -421,7 +458,7 @@ async function api(req, res, url) {
   if (fm) return send(res, ...await fixes.handle(m, fm[1], url.searchParams, m === 'POST' ? await readBody(req, 4096) : {}));
   const bm = p.match(/^\/api\/backups(?:\/([a-z0-9.-]+))?$/);
   if (bm && m === 'GET') return backup.handle(res, bm[1], url.searchParams.get('audio') === '1', send);
-  if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || ''));
+  if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || '', courses.values(), meta.modules));
   if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
   const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score|prep))?)?$/);
   if (mdm) {
@@ -465,10 +502,7 @@ async function api(req, res, url) {
     if (act === 'prep') { enqueueModule(mo.id, 'prep'); return send(res, 202, mo); }
     if (act === 'exam') { enqueueModule(mo.id, 'exam'); return send(res, 202, mo); }
     if (act === 'score') {
-      const b = await readBody(req, 8192), qs = (mo.exam && mo.exam.questions) || [];
-      if (b.at !== (mo.exam && mo.exam.at) || !Array.isArray(b.answers) || b.answers.length !== qs.length) return send(res, 409, { error: 'Cet examen a été remplacé par un autre : recommence.' });
-      const wrong = qs.filter((q, i) => q.answer !== b.answers[i]);
-      const entry = { at: Date.now(), score: qs.length - wrong.length, total: qs.length, wrong: wrong.map(q => ({ q: q.q, course: q.course })) };
+      const entry = examEntry(mo, await readBody(req, 8192)); if (!entry) return send(res, 409, { error: 'Cet examen a été remplacé par un autre : recommence.' });
       mo.scores = [...(mo.scores || []), entry].slice(-50); saveMeta(); return send(res, 201, entry);
     }
     if (act === 'close') {
@@ -552,11 +586,7 @@ async function api(req, res, url) {
     }
     const n = c.notes.find(x => x.id === nm[2]); if (!n) return send(res, 404, { error: 'Fichier introuvable' });
     if (nm[3] === 'text' && m === 'GET') return send(res, 200, { text: n.text || '' });
-    if (nm[3] && m === 'GET' && n.kind === 'text') { res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(n.text || ''); }
-    if (nm[3] && m === 'GET') {
-      let data; try { data = fs.readFileSync(noteFile(c, n)); } catch { return send(res, 404, { error: 'Fichier introuvable' }); }
-      res.writeHead(200, { 'Content-Type': (Object.values(FILE_TYPES).find(t => t[1] === n.ext) || ['application/octet-stream'])[0], 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=3600' }); return res.end(data);
-    }
+    if (nm[3] && m === 'GET') return sendNote(res, c, n);
     if (m === 'PATCH') {
       const b = await readBody(req, 4096);
       if ('studentId' in b || 'role' in b) { // changer d'auteur : l'analyse est à refaire avec ce document
@@ -581,8 +611,8 @@ async function api(req, res, url) {
     if (m === 'DELETE' && it) c.actions = list.filter(a => a !== it);
     else if (m === 'PATCH' && it) {
       const b = await readBody(req, 1024);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(b.day)) return send(res, 400, { error: 'Jour invalide.' });
-      it.days = [...it.days.filter(d => d !== b.day), ...(b.on ? [b.day] : [])].sort().slice(-400);
+      if (!DAY_RE.test(b.day)) return send(res, 400, { error: 'Jour invalide.' });
+      it.days = setDay(it.days, b);
     } else if (m === 'POST' && !it) {
       const text = String((await readBody(req, 4096)).text || '').replace(/\s+/g, ' ').trim().slice(0, 200);
       if (!text) return send(res, 400, { error: 'Écris l’action.' });
@@ -626,17 +656,13 @@ async function api(req, res, url) {
     enqueue(c.id, true); return send(res, 202, { ok: true });
   }
   if (mm[2] === 'quiz' && m === 'POST') {
-    const b = await readBody(req, 1024), total = ((c.analysis && c.analysis.quiz) || []).length, score = b.score;
-    if (!total || !Number.isInteger(score) || score < 0 || score > total) return send(res, 400, { error: 'Score invalide.' });
-    c.quizScores = [...(c.quizScores || []), { at: Date.now(), score, total }].slice(-50);
+    const entry = quizEntry(c, await readBody(req, 1024)); if (!entry) return send(res, 400, { error: 'Score invalide.' });
+    c.quizScores = [...(c.quizScores || []), entry].slice(-50);
     persist(c); return send(res, 201, c.quizScores);
   }
   if (mm[3] !== undefined && m === 'POST') {
     const card = (c.cards || [])[+mm[3]]; if (!card) return send(res, 404, { error: 'Fiche introuvable' });
-    const b = await readBody(req, 1024);
-    { const d = new Date(), k = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); meta.activity[k] = (meta.activity[k] || 0) + 1; const keys = Object.keys(meta.activity).sort(); while (keys.length > 120) delete meta.activity[keys.shift()]; saveMeta(); }
-    if (b.ok) { card.box = Math.min(5, (card.box || 0) + 1); card.due = Date.now() + STEP[card.box] * 864e5; }
-    else { card.box = 0; card.miss = (card.miss || 0) + 1; card.due = Date.now() + 864e5; }
+    gradeCard(card, !!(await readBody(req, 1024)).ok); countReview(meta.activity); saveMeta();
     persist(c); return send(res, 200, { ok: true, card });
   }
   return send(res, 405, { error: 'Méthode non permise' });
