@@ -86,7 +86,7 @@ test('tout le reste est refusé à un élève', async () => {
     ['POST', '/api/courses', {}], ['PATCH', c, { title: 'x', transcript: '' }], ['DELETE', c], ['POST', c + '/analyze'], ['POST', c + '/chapters'], ['POST', c + '/notes/text', { text: 'un texte assez long pour passer' }], ['POST', c + '/notes?name=a.png', PNG],
     ['PATCH', `${c}/notes/${support.id}`, { name: 'x' }], ['DELETE', `${c}/notes/${support.id}`], ['POST', c + '/marks', { id: 'abcdef0124', t: 1, kind: 'key' }], ['DELETE', c + '/marks/abcdef0123'], ['POST', c + '/actions', { text: 'x' }], ['POST', c + '/audio', { kind: 'mic' }],
     ['POST', '/api/meta/modules', { name: 'x' }], ['PATCH', mo, { name: 'x' }], ['DELETE', mo], ...['synthesize', 'close', 'reopen', 'exam', 'prep', 'terms'].map(a => ['POST', mo + '/' + a, { fr: 'x' }]), ['POST', '/api/meta/subjects', { name: 'x' }],
-    ['GET', '/api/asks'], ['POST', '/api/asks', { q: 'une question' }], ['GET', '/api/fixes?from=le'], ['POST', '/api/fixes', { from: 'le', to: 'la' }], ['GET', '/api/backups'], ['GET', '/api/backups/full'], ['POST', '/api/claude/test'],
+    ['GET', '/api/asks'], ['POST', '/api/asks', { q: 'une question' }], ['GET', '/api/fixes?from=le'], ['POST', '/api/fixes', { from: 'le', to: 'la' }], ['GET', '/api/backups'], ['GET', '/api/backups/full'], ['GET', '/api/ai'], ['POST', '/api/ai/deepseek', { key: 'x' }], ['PATCH', '/api/ai/claude', { active: true }], ['POST', '/api/ai/claude/test'],
     ['GET', '/api/members'], ['PATCH', '/api/members', { shareAudio: true }], ['POST', '/api/members/invites', { moduleId: other }], ['PATCH', '/api/members/modules/' + mod, { rule: { days: 0 } }]
   ]) assert.equal((await req(url, method, body, sara)).status, 403, method + ' ' + url);
   assert.equal(JSON.stringify((await req(c)).body), before);
@@ -200,6 +200,14 @@ test('durée d’accès : celle du module, celle d’un élève, fermeture à la
   assert.equal((await req(url + mod, 'PATCH', { rule: null })).status, 409);
   await req('/api/members/modules/' + mod, 'PATCH', { rule: { days: 0 } });
   assert.equal((await req('/api/invites/' + code, 'GET', null, '')).status, 200);
+});
+
+test('un élève efface son compte, pas celui qui gère les cours', async () => {
+  const zed = (await req('/api/signup', 'POST', { name: 'Zed', email: 'zed@exemple.fr', password: 'motdepasse', code }, '')).cookie, id = (await req('/api/members')).body.members.find(x => x.name === 'Zed').id;
+  assert.equal((await req('/api/account/delete', 'POST', { current: 'motdepasse' })).status, 403);
+  assert.equal((await req('/api/account/delete', 'POST', { current: 'faux' }, zed)).status, 403); assert.equal((await req('/api/me', 'GET', null, zed)).status, 200);
+  assert.equal((await req('/api/account/delete', 'POST', { current: 'motdepasse' }, zed)).status, 200);
+  assert.equal((await req('/api/me', 'GET', null, zed)).status, 401); assert.ok(!(await req('/api/members')).body.members.some(x => x.id === id));
 });
 
 test('les échecs sont comptés par adresse e-mail, et une réussite ne les efface pas', async () => {

@@ -1,10 +1,12 @@
 'use strict';
-// Serveur : fichiers statiques + API JSON + file d'analyse (Claude). Aucune dépendance npm.
+// Serveur : fichiers statiques + API JSON + file d'analyse (server/ai.js). Aucune dépendance npm.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain, testClaude, ClaudeError } = require('./pipeline');
+const { analyze, explore, makeExam, prepare, markedPassages, extractNote, summarizeModule, plain } = require('./pipeline');
+const ai = require('./ai');
+const { AIError } = ai;
 const createAccount = require('./account');
 const createMembers = require('./members');
 const createStudent = require('./student');
@@ -156,7 +158,7 @@ async function runModule(mid) {
     }
   } catch (e) {
     console.error('Synthèse du module échouée :', e.message);
-    mo.stale = true; set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant la synthèse : ' + e.message);
+    mo.stale = true; set('error', e instanceof AIError ? e.message : 'Erreur pendant la synthèse : ' + e.message);
   }
   running = false;
   if (mo.stale && !mo.closed && mo.status.stage === 'done') enqueueModule(mid); else pump();
@@ -167,8 +169,8 @@ async function runExam(mid) {
   const set = (stage, msg) => { mo.examStatus = { stage, msg }; saveMeta(); };
   try {
     const list = moduleCourses(mo).filter(c => c.analysis);
-    if (!list.length) throw new ClaudeError('Il faut au moins un cours analysé dans ce module.');
-    set('analyzing', 'Claude prépare les questions…');
+    if (!list.length) throw new AIError('Il faut au moins un cours analysé dans ce module.');
+    set('analyzing', ai.name() + ' prépare les questions…');
     const old = (mo.asked || []).slice(-60);
     mo.exam = { at: Date.now(), questions: await makeExam(mo, list, old) };
     await fixModule(mo, meta.fixes);
@@ -176,7 +178,7 @@ async function runExam(mid) {
     set('done', '');
   } catch (e) {
     console.error('Examen échoué :', e.message);
-    set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant la préparation : ' + e.message);
+    set('error', e instanceof AIError ? e.message : 'Erreur pendant la préparation : ' + e.message);
   }
   running = false; pump();
 }
@@ -186,8 +188,8 @@ async function runPrep(mid) {
   const set = (stage, msg) => { mo.prepStatus = { stage, msg }; saveMeta(); };
   try {
     const list = moduleCourses(mo).filter(c => c.analysis), last = list[list.length - 1];
-    if (!last) throw new ClaudeError('Il faut au moins un cours analysé dans ce module.');
-    set('analyzing', 'Claude prépare ton prochain cours…');
+    if (!last) throw new AIError('Il faut au moins un cours analysé dans ce module.');
+    set('analyzing', ai.name() + ' prépare ton prochain cours…');
     const missed = list.flatMap(c => (c.cards || []).filter(k => k.miss)).sort((a, b) => (a.box || 0) - (b.box || 0) || b.miss - a.miss).slice(0, 12).map(k => `- ${k.q} (réponse : ${k.a})`);
     const exam = (mo.scores || []).slice(-1).flatMap(s => s.wrong).slice(0, 8).map(w => '- ' + w.q);
     const doubts = (await Promise.all(list.slice(-2).map(c => markedPassages(c, 'doubt')))).flat();
@@ -196,7 +198,7 @@ async function runPrep(mid) {
     set('done', '');
   } catch (e) {
     console.error('Préparation échouée :', e.message);
-    set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant la préparation : ' + e.message);
+    set('error', e instanceof AIError ? e.message : 'Erreur pendant la préparation : ' + e.message);
   }
   running = false; pump();
 }
@@ -215,7 +217,7 @@ async function pump() {
         const label = 'Lecture ' + (isSupport(n) ? 'du support' : 'des notes de ' + authorOf(n)) + ' (' + n.name + ')';
         set('analyzing', label + '…');
         try { Object.assign(n, await extractNote(fs.readFileSync(noteFile(c, n)), n.ext, isSupport(n) ? 'un support de cours donné par le professeur' : 'des notes de cours écrites par ' + authorOf(n), c, part => set('analyzing', label + ', ' + part + '…')), { error: '' }); }
-        catch (e) { if (e instanceof ClaudeError && /connecté|Limite/.test(e.message)) throw e; n.error = (e.message || 'Lecture impossible').slice(0, 200); }
+        catch (e) { if (e.fatal) throw e; n.error = (e.message || 'Lecture impossible').slice(0, 200); }
         persist(c);
       }
     }
@@ -230,7 +232,7 @@ async function pump() {
       const kept = (c.actions || []).filter(a => a.own || a.days.length);
       c.actions = [...kept, ...found.actions.filter(t => !kept.some(a => a.text === t)).map(text => ({ id: newId(), text, days: [] }))].slice(0, MAX_ACTIONS);
       if (mo) { glossary.merge(mo, found.terms, c.id, newId); saveMeta(); }
-    } catch (e) { if (c.only || !(e instanceof ClaudeError) || /connecté|Limite/.test(e.message)) throw e; console.error('Chapitres et glossaire non mis à jour :', e.message); }
+    } catch (e) { if (c.only || !(e instanceof AIError) || e.fatal) throw e; console.error('Chapitres et glossaire non mis à jour :', e.message); }
     await fixCourse(c, meta.fixes);
     if (c.only) { set('done', 'Chapitres prêts'); running = false; return pump(); }
     const r = await analyze({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, [...new Set(names)], m => set('analyzing', m), notes);
@@ -244,7 +246,7 @@ async function pump() {
     if (c.moduleId) touchModule(c.moduleId);
   } catch (e) {
     console.error('Analyse échouée :', e.message);
-    set('error', e instanceof ClaudeError ? e.message : 'Erreur pendant l\'analyse : ' + e.message);
+    set('error', e instanceof AIError ? e.message : 'Erreur pendant l\'analyse : ' + e.message);
   }
   running = false; pump();
 }
@@ -361,6 +363,7 @@ function search(q, list, modules) {
 const ask = createAsk({ dataDir: DATA, courses, getMeta: () => meta, fold, newId });
 const student = createStudent({ courses, getMeta: () => meta, members, send, readBody, audio, sendNote, search, light });
 const backup = createBackup({ dataDir: DATA });
+ai.init({ dataDir: DATA });
 const fixes = createFixes({ courses, getMeta: () => meta, persist, saveMeta, newId, ask });
 
 /* ------------------------------ API ------------------------------ */
@@ -424,13 +427,19 @@ async function api(req, res, url) {
     const error = await user.setPassword(b.password); if (error) return send(res, 400, { error });
     return send(res, 200, user.info(), sessionCookie(user, true));
   }
-  if (p === '/api/logout' && m === 'POST') return send(res, 200, { ok: true }, { 'Set-Cookie': 'cs=; HttpOnly; Path=/; Max-Age=0' });
+  const CLOSED = { 'Set-Cookie': 'cs=; HttpOnly; Path=/; Max-Age=0' };
+  if (p === '/api/logout' && m === 'POST') return send(res, 200, { ok: true }, CLOSED);
   const user = sessionUser(req);
   if (!user) return send(res, 401, { error: 'Connexion requise.' });
   if (p === '/api/me') return send(res, 200, user.info());
-  const own = p.match(/^\/api\/account(?:\/(password|sessions))?$/);
+  const own = p.match(/^\/api\/account(?:\/(password|sessions|delete))?$/);
   if (own && m === 'POST') {
     const b = await readBody(req, 4096), confirm = () => checkPassword(() => user.isPassword(b.current), 'Le mot de passe actuel est incorrect.', 403);
+    if (own[1] === 'delete') { // un élève efface son compte ; celui qui gère les cours n'est pas effaçable d'ici
+      if (user === account) return send(res, 403, { error: 'Le compte qui gère les cours ne s’efface pas ici.' });
+      if (!await confirm()) return;
+      user.remove(); return send(res, 200, { ok: true }, CLOSED);
+    }
     if (own[1] === 'sessions') user.closeSessions();
     else if ((own[1] || !user.isEmail(b)) && !await confirm()) return;   // le nom seul se change sans mot de passe
     const error = own[1] === 'sessions' ? '' : own[1] ? await user.setPassword(b.password) : user === account && members.byEmail(b) ? 'Cette adresse e-mail est déjà celle d’un élève.' : user.setIdentity(b);
@@ -447,10 +456,8 @@ async function api(req, res, url) {
   /* ---------- à partir d'ici : compte principal seulement ---------- */
   const em = p.match(/^\/api\/members(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+))?)?)?$/);
   if (em) return send(res, ...members.handle(m, em.slice(1), ['POST', 'PATCH'].includes(m) ? await readBody(req, 16384) : {}));
-  if (p === '/api/claude/test' && m === 'POST') {
-    try { await testClaude(); return send(res, 200, { ok: true }); }
-    catch (e) { if (!(e instanceof ClaudeError)) throw e; return send(res, 200, { ok: false, error: e.message }); }
-  }
+  const aim = p.match(/^\/api\/ai(?:\/([a-z]{2,20})(?:\/(test))?)?$/);
+  if (aim) return send(res, ...await ai.handle(m, aim[1], aim[2], ['POST', 'PATCH'].includes(m) ? await readBody(req, 4096) : {}));
 
   const am = p.match(/^\/api\/asks(?:\/([a-f0-9]{10}))?$/);
   if (am) return send(res, ...ask.handle(m, am[1], m === 'POST' ? await readBody(req, 4096) : {}));
@@ -459,7 +466,7 @@ async function api(req, res, url) {
   const bm = p.match(/^\/api\/backups(?:\/([a-z0-9.-]+))?$/);
   if (bm && m === 'GET') return backup.handle(res, bm[1], url.searchParams.get('audio') === '1', send);
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || '', courses.values(), meta.modules));
-  if (p === '/api/meta' && m === 'GET') return send(res, 200, meta);
+  if (p === '/api/meta' && m === 'GET') return send(res, 200, { ...meta, ai: ai.name() });
   const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score|prep))?)?$/);
   if (mdm) {
     const id = mdm[1], act = mdm[2];

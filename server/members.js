@@ -53,6 +53,7 @@ module.exports = function createMembers({ dataDir, sessionSecret, newId, hasModu
     isEmail: b => mailOf(b) === it.email,
     setIdentity(b) { const error = badIdentity(b) || (taken(b, it) ? 'Cette adresse e-mail est déjà utilisée.' : ''); if (!error) { it.name = nameOf(b); it.email = mailOf(b); save(); } return error; },
     async setPassword(p) { const error = badPassword(p); if (!error) { Object.assign(it, await hashPassword(p), { reset: null }); save(); } return error; },
+    remove() { remove(it); },
     closeSessions() { it.epoch = newEpoch(); save(); },
     /** Entre dans un module avec une invitation. Un accès terminé ou retiré ne se rouvre pas ainsi. */
     join(moduleId) {
@@ -74,6 +75,8 @@ module.exports = function createMembers({ dataDir, sessionSecret, newId, hasModu
     }
     return cache.get(id);
   }
+  /** Efface le compte et tout ce que l'élève a fait. */
+  function remove(it) { db.list = db.list.filter(x => x !== it); cache.delete(it.id); fs.rmSync(path.join(DIR, it.id + '.json'), { force: true }); save(); }
   const saveProgress = id => { if (find(id)) write(path.join(DIR, id + '.json'), progress(id)); };
 
   /* ---------- invitations ---------- */
@@ -138,9 +141,8 @@ module.exports = function createMembers({ dataDir, sessionSecret, newId, hasModu
       else return [405, { error: 'Méthode non permise' }];
       save(); return [200, view()];
     }
-    if (!b && method === 'DELETE') { db.list = db.list.filter(x => x !== it); cache.delete(it.id); fs.rmSync(path.join(DIR, it.id + '.json'), { force: true }); }
-    else return [405, { error: 'Méthode non permise' }];
-    save(); return [200, view()];
+    if (b || method !== 'DELETE') return [405, { error: 'Méthode non permise' }];
+    remove(it); return [200, view()];
   }
 
   return {

@@ -37,7 +37,7 @@ module.exports = function createStudent({ courses, getMeta, members, send, readB
     return {
       subjects: meta.subjects.filter(s => mods.some(mo => mo.subjectId === s.id) || list.some(c => c.subjectId === s.id)),
       teachers: meta.teachers.filter(t => list.some(c => c.teacherId === t.id)).map(({ id, name }) => ({ id, name })),
-      students: [{ id: user.id, name: user.info().name, me: true }], modules: mods.map(mo => moduleFor(user, mo)), activity: members.progress(user.id).activity, fixes: [],
+      students: [{ id: user.id, name: user.info().name, me: true }], modules: mods.map(mo => moduleFor(user, mo)), activity: members.progress(user.id).activity, fixes: [], ai: require('./ai').name(),
       ended: user.access.filter(a => !a.active).map(a => ({ id: a.id, name: nameOf(a.id), until: a.until }))
     };
   }
