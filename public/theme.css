@@ -59,6 +59,11 @@ main#main { flex: 1; min-height: 0; overflow: auto; }
 .ibtn { width: 42px; height: 42px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); color: var(--soft); box-shadow: var(--shadow); transition: .18s; }
 .ibtn:hover { color: var(--acc); border-color: var(--acc); }
 .avatar { width: 42px; height: 42px; flex: none; display: inline-grid; place-items: center; border-radius: 50%; border: 0; background: linear-gradient(135deg, #ff668c, #ff9a6b); color: #fff; font: 700 15px var(--sans); box-shadow: 0 8px 18px -8px #ff668c; }
+.usermenu { position: relative; flex: none; }
+#umenu { position: absolute; top: calc(100% + 8px); right: 0; width: 250px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 28px 70px -22px rgba(30, 30, 80, .45); z-index: 60; } #umenu[hidden] { display: none; }
+.umhead { padding: 10px 12px; margin-bottom: 6px; border-bottom: 1px solid var(--line); } .umhead b, .umhead small { display: block; overflow-wrap: anywhere; } .umhead small { color: var(--mute); }
+.um { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: var(--ink); font-weight: 600; text-align: left; } .um:hover, .um:focus-visible { background: var(--panel2); } .um.danger { color: var(--bad); }
+.outbtn { margin-top: auto; }
 .avatar.sm { width: 34px; height: 34px; font-size: 13px; box-shadow: none; }
 
 /* recherche : liste déroulante */

@@ -25,7 +25,7 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 **Se repérer** : Mes matières > mes modules > nom du module > cours. Le chemin s'affiche en haut de chaque page, et chaque niveau est cliquable.
 
 - **Accueil** : une seule action en avant selon le jour (enregistrer le cours, terminer un cours resté en plan, préparer celui de demain, réviser, cocher ta pratique), puis la suite et tes statistiques. L'ordre est fixé dans `public/today.js`.
-- **Mes matières** : tes matières et leurs modules, avec **Mes enregistrements** et **Organiser** juste en dessous. **Mon compte** est sous ton initiale, en haut à droite, et **Élèves** dans le menu.
+- **Mes matières** : tes matières et leurs modules, avec **Mes enregistrements** et **Organiser** juste en dessous. **Mon compte**, **Élèves** et **Se déconnecter** s'ouvrent avec ton initiale, en haut à droite. Sur ordinateur, « Se déconnecter » est aussi en bas du menu.
 - **Un module** : Cours, Prochain cours, Synthèse, Examen et glossaire.
 - **Un cours** : Comprendre (résumé, chapitres, carte mentale, mise en pratique), Réviser (fiches, quiz) et Source (son, texte, supports, notes). Le lecteur reste en bas quand tu changes de page.
 - **Pendant un enregistrement** : un écran épuré avec le temps, l'état du son, « Important », « Pas compris » et « Terminer le cours ». « Revenir à l'appli » n'arrête rien.
