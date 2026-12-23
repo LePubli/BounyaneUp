@@ -11,6 +11,7 @@ const createAccount = require('./account');
 const createMembers = require('./members');
 const createStudent = require('./student');
 const createProposals = require('./proposals');
+const pages = require('./pages');
 const { gradeCard, countReview, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
 const createAudio = require('./audio');
 const glossary = require('./glossary');
@@ -517,6 +518,7 @@ async function api(req, res, url) {
         const sid = 'subjectId' in b ? (meta.subjects.some(x => x.id === b.subjectId) ? b.subjectId : '') : mo.subjectId;
         if (sameName(name, sid, mo)) return send(res, 409, { error: 'Ce module existe déjà dans cette matière.' });
         if (Array.isArray(b.days)) mo.days = [...new Set(b.days)].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+        if (typeof b.book === 'boolean') mo.book = b.book;   // les élèves peuvent télécharger le livre
         const moved = sid !== mo.subjectId;
         mo.name = name; mo.subjectId = sid;
         if (moved) { const s = meta.subjects.find(x => x.id === sid); for (const c of moduleCourses(mo)) { c.subjectId = s ? s.id : ''; c.subject = s ? s.name : ''; persist(c); } }
@@ -612,7 +614,7 @@ async function api(req, res, url) {
     const c = courses.get(pm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
     const out = await proposals.owner(req, res, c, pm[2], pm[3]); return out && send(res, ...out);
   }
-  const nm = p.match(/^\/api\/courses\/([a-f0-9]{12})\/notes(?:\/([a-f0-9]{10})(?:\/(file|text))?)?$/);
+  const nm = p.match(/^\/api\/courses\/([a-f0-9]{12})\/notes(?:\/([a-f0-9]{10})(?:\/(file|text|pages)(?:\/(\d{1,3}))?)?)?$/);
   if (nm) {
     const c = courses.get(nm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
     c.notes = c.notes || [];
@@ -624,6 +626,12 @@ async function api(req, res, url) {
     }
     const n = c.notes.find(x => x.id === nm[2]); if (!n) return send(res, 404, { error: 'Fichier introuvable' });
     if (nm[3] === 'text' && m === 'GET') return send(res, 200, { text: n.text || '' });
+    if (nm[3] === 'pages' && m === 'GET') { // PDF en images, pour le livre du module
+      if (n.ext !== 'pdf') return send(res, 400, { error: 'Ce document n’est pas un PDF.' });
+      if (!nm[4]) return send(res, 200, await pages.count(noteFile(c, n)));
+      const img = await pages.render(noteFile(c, n), +nm[4]); if (!img) return send(res, 404, { error: 'Page illisible' });
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=3600' }); return res.end(img);
+    }
     if (nm[3] && m === 'GET') return sendNote(res, c, n);
     if (m === 'PATCH') {
       const b = await readBody(req, 4096);

@@ -1,4 +1,4 @@
-/* Contenu des PDF : livret d'un cours, livret d'un module, fiches seules. Chaque thème (branche de la carte mentale, ou cours dans un module) garde sa couleur partout.
+/* Contenu des PDF : livret d'un cours, livret court et livre complet d'un module, fiches seules. Chaque thème (branche de la carte mentale, ou cours dans un module) garde sa couleur partout.
    Mise en page : print.js et print.css. Lien entre les textes et les thèmes : themes.js. */
 import { printDoc } from './print.js';
 import { themeFinder, coverWord } from './themes.js';
@@ -62,7 +62,7 @@ export function createBooklets({ h, inline, paragraphs, dirOf, stamp }) {
   const quiz = (list, find) => list.length ? [sub('Quiz'), ...grid(list.map((q, i) => h('div', { class: 'p-quiz', style: tone(find([q.q, q.choices[q.answer], q.explain].join(' '))) }, text('b', '', i + 1 + '. ' + q.q), q.choices.map((c, j) => h('div', { dir: 'auto' }, h('i', {}, letter(j)), h('span', {}, c)))))),
     card(-1, 'Réponses du quiz', list.map((q, i) => text('p', 'p-answer', h('b', {}, i + 1 + '. ' + letter(q.answer)), q.explain ? ' · ' + q.explain : '')), 'check')] : [];
   const notes = lines => h('article', { class: 'p-art', style: tone(0) }, h('h3', {}, h('i', { class: 'p-ic' }, svg('pen')), 'Mes notes'), lines);
-  const print = doc => printDoc({ ...doc, dirOf, lines: doc.lines.filter(Boolean), stats: doc.stats.filter(([n]) => n), sections: doc.sections.filter(s => s && (s.map ? s.map.branches.length : s.blocks().length)) });
+  const print = doc => printDoc({ ...doc, dirOf, lines: doc.lines.filter(Boolean), stats: doc.stats.filter(([n]) => n), sections: doc.sections.filter(s => s && (s.images ? s.images.length : s.map ? s.map.branches.length : s.blocks().length)) });
   const longDate = t => new Date(t).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
   const joined = (...list) => list.filter(Boolean).join(' · ');
 
@@ -72,22 +72,22 @@ export function createBooklets({ h, inline, paragraphs, dirOf, stamp }) {
     const a = c.analysis, branches = a.mindmap.c.filter(b => b.t && b.t !== '…'), themes = branches.map(b => ({ name: cap(b.t), text: deepText(b) }));
     return { branches, themes, find: themeFinder(themes, a.concepts, c.title + ' ' + a.mindmap.t) };
   }
+  const mapOf = (c, word, branches) => ({ word, name: c.analysis.mindmap.t && c.analysis.mindmap.t !== '…' ? c.analysis.mindmap.t : c.title, branches: branches.map((b, i) => ({ name: cap(b.t), tone: tone(i), leaves: leavesOf(b) })) });
   const facts = (c, info) => ({ title: c.title, word: coverWord({ title: c.title, module: info.module, terms: info.terms, text: c.analysis.summary }), lines: [info.teacher, joined(c.subject, info.module, longDate(c.created))] });
+  const practice = c => (c.actions || []).length ? [h('article', { class: 'p-art', style: tone(2) }, h('h3', {}, h('i', { class: 'p-ic' }, svg('sprout')), 'Ma pratique de la semaine'), c.actions.map(x => h('div', { class: 'p-check' }, h('i'), text('span', '', x.text))))] : [];
   /** @param {{ module: string, terms: object[], teacher: string, supports: string[] }} info */
   function course(c, info) {
-    const a = c.analysis, names = a.concepts.map(k => k.name), { branches, themes, find } = courseThemes(c), head = facts(c, info), actions = c.actions || [], chapters = c.chapters || [];
-    const root = a.mindmap.t && a.mindmap.t !== '…' ? a.mindmap.t : c.title;
+    const a = c.analysis, names = a.concepts.map(k => k.name), { branches, themes, find } = courseThemes(c), head = facts(c, info), chapters = c.chapters || [];
     return print({ ...head, kind: 'Livret du cours' + (c.number ? ' n°' + c.number : ''), stats: [[a.keyPoints.length, 'points clés'], [a.concepts.length, 'notions'], [c.cards.length, 'fiches']], sections: [
       { title: 'L’essentiel', sub: 'Le cours en résumé', tone: BANDS.essential, blocks: () => [quote(a.keyPoints), ...story(a.summary, names, themes, find)].filter(Boolean) },
-      { title: 'La carte mentale', sub: 'Tout le cours d’un coup d’œil', tone: BANDS.map, map: { word: head.word, name: root, branches: branches.map((b, i) => ({ name: cap(b.t), tone: tone(i), leaves: leavesOf(b) })) } },
+      { title: 'La carte mentale', sub: 'Tout le cours d’un coup d’œil', tone: BANDS.map, map: mapOf(c, head.word, branches) },
       { title: info.terms.some(t => t.ok) ? 'Points clés et glossaire' : 'Points clés', sub: 'Les idées à garder', tone: BANDS.points, blocks: () => [legend(themes, new Set(a.keyPoints.map(find))), ...points(a.keyPoints, names, find), ...terms(info.terms, find)].filter(Boolean) },
       { title: 'Comprendre en détail', sub: 'Chapitres et notions', tone: BANDS.detail, blocks: () => [
         ...(chapters.length ? [sub('Le fil du cours'), ...steps(chapters.map(k => ({ ...k, at: find(k.title + ' ' + k.gist), time: k.t != null && !k.note ? stamp(k.t) : '' })))] : []),
         ...(a.concepts.length ? [sub('Toutes les notions'), ...grid(a.concepts.map(k => h('div', { class: 'p-note', style: tone(find(k.name + ' ' + k.def)) }, text('b', '', k.name), k.def ? text('p', '', k.def) : null, k.links.length ? h('div', {}, k.links.map(l => h('span', { dir: 'auto' }, (l.rel ? l.rel + ' : ' : '') + l.to))) : null)))] : []),
         ...(info.supports.length ? [sub('Supports du professeur'), h('ul', { class: 'p-list' }, info.supports.map(n => h('li', { dir: 'auto' }, n)))] : [])] },
       { title: 'Réviser et pratiquer', sub: 'À toi de jouer', tone: BANDS.practice, notes, blocks: () => [
-        ...(actions.length ? [h('article', { class: 'p-art', style: tone(2) }, h('h3', {}, h('i', { class: 'p-ic' }, svg('sprout')), 'Ma pratique de la semaine'), actions.map(x => h('div', { class: 'p-check' }, h('i'), text('span', '', x.text))))] : []),
-        ...(c.cards.length ? [sub('Fiches de révision'), ...cards(c.cards, find)] : []), ...quiz(a.quiz, find)] }] });
+        ...practice(c), ...(c.cards.length ? [sub('Fiches de révision'), ...cards(c.cards, find)] : []), ...quiz(a.quiz, find)] }] });
   }
   function fiches(c, info) {
     const { themes, find } = courseThemes(c);
@@ -96,17 +96,55 @@ export function createBooklets({ h, inline, paragraphs, dirOf, stamp }) {
   }
 
   /* ---------- module : ici, un thème est un cours ---------- */
-  /** @param {object[]} list   cours analysés du module, dans l'ordre */
-  function module(mo, list, info) {
+  function moduleParts(mo, list) {
     const s = mo.synth || {}, themes = list.map(c => ({ name: c.title, text: [deepText(c.analysis.mindmap), ...c.analysis.concepts.map(k => k.name)].join(' ') })), find = themeFinder(themes, [], mo.name), names = [...new Set(list.flatMap(c => c.analysis.concepts.map(k => k.name)))];
     const word = coverWord({ title: mo.name, terms: mo.terms || [], text: [s.overview, ...list.map(c => c.analysis.summary)].join('\n') }), all = s.keyPoints || [], only = i => () => i;
-    return print({ title: mo.name, word, kind: 'Livret du module', lines: [info.subject, mo.closed ? 'Module clôturé' : 'Module en cours'], stats: [[list.length, 'cours'], [names.length, 'notions'], [list.reduce((n, c) => n + c.cards.length, 0), 'fiches']], sections: [
-      { title: 'L’essentiel', sub: 'Le module en résumé', tone: BANDS.essential, blocks: () => [quote(s.retain || []), ...story(s.overview || '', names, themes, find), ...((s.retain || []).length > 1 ? [card(0, 'À retenir absolument', s.retain.map(k => text('p', 'p-item', inline(k, names, 2))), 'star')] : [])].filter(Boolean) },
-      { title: 'La carte du module', sub: 'Tous les cours d’un coup d’œil', tone: BANDS.map, map: { word, name: mo.name, branches: list.map((c, i) => ({ name: c.title, tone: tone(i), leaves: c.analysis.mindmap.c.map(b => ({ name: cap(b.t), kids: [] })) })) } },
-      { title: 'Cours après cours', sub: 'Le chemin parcouru', tone: BANDS.detail, blocks: () => [...steps((s.progression || []).map((k, i) => ({ title: k.course, gist: k.gist, at: Math.min(i, list.length - 1) }))), ...((s.themes || []).length ? [sub('Les fils rouges'), ...grid(s.themes.map(t => h('div', { class: 'p-note', style: tone(-1) }, text('b', '', t.name), text('p', '', inline(t.text, names, 2)))))] : [])] },
-      { title: (mo.terms || []).some(t => t.ok) ? 'Points essentiels et glossaire' : 'Points essentiels', sub: 'Les idées à garder', tone: BANDS.points, blocks: () => [legend(themes, new Set(all.map(find))), ...points(all, names, find), ...terms(mo.terms || [], find)].filter(Boolean) },
-      { title: 'Bilan', sub: 'Ce que le module a permis de comprendre', tone: BANDS.essential, blocks: () => s.conclusion ? story(s.conclusion, names, themes, find) : [] },
-      { title: 'Fiches de révision', sub: 'À toi de jouer', tone: BANDS.practice, notes, blocks: () => list.flatMap((c, i) => c.cards.length ? [sub(c.title), ...cards(c.cards, only(i))] : []) }] });
+    const head = { title: mo.name, word, stats: [[list.length, 'cours'], [names.length, 'notions'], [list.reduce((n, c) => n + c.cards.length, 0), 'fiches']] };
+    return { head,
+      essential: { title: 'L’essentiel', sub: 'Le module en résumé', tone: BANDS.essential, blocks: () => [quote(s.retain || []), ...story(s.overview || '', names, themes, find), ...((s.retain || []).length > 1 ? [card(0, 'À retenir absolument', s.retain.map(k => text('p', 'p-item', inline(k, names, 2))), 'star')] : [])].filter(Boolean) },
+      map: { title: 'La carte du module', sub: 'Tous les cours d’un coup d’œil', tone: BANDS.map, map: { word, name: mo.name, branches: list.map((c, i) => ({ name: c.title, tone: tone(i), leaves: c.analysis.mindmap.c.map(b => ({ name: cap(b.t), kids: [] })) })) } },
+      path: { title: 'Cours après cours', sub: 'Le chemin parcouru', tone: BANDS.detail, blocks: () => [...steps((s.progression || []).map((k, i) => ({ title: k.course, gist: k.gist, at: Math.min(i, list.length - 1) }))), ...((s.themes || []).length ? [sub('Les fils rouges'), ...grid(s.themes.map(t => h('div', { class: 'p-note', style: tone(-1) }, text('b', '', t.name), text('p', '', inline(t.text, names, 2)))))] : [])] },
+      points: { title: 'Points essentiels', sub: 'Les idées à garder', tone: BANDS.points, blocks: () => all.length ? [legend(themes, new Set(all.map(find))), ...points(all, names, find)].filter(Boolean) : [] },
+      glossary: { title: 'Glossaire', sub: 'Les mots du module', tone: BANDS.points, blocks: () => terms(mo.terms || [], find).slice(1) },
+      review: { title: 'Bilan', sub: 'Ce que le module a permis de comprendre', tone: BANDS.essential, blocks: () => s.conclusion ? story(s.conclusion, names, themes, find) : [] },
+      cards: { title: 'Fiches de révision', sub: 'À toi de jouer', tone: BANDS.practice, notes, blocks: () => list.flatMap((c, i) => c.cards.length ? [sub(c.title), ...cards(c.cards, only(i))] : []) } };
   }
-  return { course, fiches, module };
+  const moduleLines = (mo, info) => [info.subject, mo.closed ? 'Module clôturé' : 'Module en cours'];
+  /** Livret court : le module sans le détail de ses cours. @param {object[]} list   cours analysés, dans l'ordre */
+  function module(mo, list, info) {
+    const { head, essential, map, path, points: key, glossary, review, cards: all } = moduleParts(mo, list), both = key.blocks().length && glossary.blocks().length;
+    const keys = both ? [{ ...key, title: 'Points essentiels et glossaire', blocks: () => [...key.blocks(), sub('Les mots du module'), ...glossary.blocks()] }] : [key, glossary];
+    return print({ ...head, kind: 'Livret du module', lines: moduleLines(mo, info), sections: [essential, map, path, ...keys, review, all] });
+  }
+
+  /**
+   * Livre complet du module : sommaire, module, un chapitre par cours, glossaire, fiches, puis les annexes demandées.
+   * @param {{ subject: string, teachers: string[], onstep: Function }} info
+   * @param {{ c: object, info: object, notes: object[], passages: { t: number, text: string }[], docs: object[] }[]} chapters
+   *   un par cours analysé, dans l'ordre ; info : comme pour course(). notes et docs : { name, by, text } ou { name, by, images }, vides si l'annexe n'est pas demandée ; passages : la transcription
+   */
+  function book(mo, chapters, info) {
+    const { head, ...m } = moduleParts(mo, chapters.map(x => x.c)), own = 'Le module', lessons = 'Les cours', review = 'Réviser', extra = 'Annexes';
+    const entry = (s, group, label = s.title, more = {}) => ({ num: '', ...s, toc: { group, label, ...more } });
+    const lesson = ({ c, info: i }, k) => {
+      const a = c.analysis, names = a.concepts.map(x => x.name), { branches, themes, find } = courseThemes(c), num = c.number || k + 1, todo = practice(c).length > 0;
+      const parts = [
+        { title: c.title, sub: joined('Cours n°' + num, i.teacher, longDate(c.created)), tone: BANDS.detail, blocks: () => [quote(a.keyPoints), ...story(a.summary, names, themes, find)].filter(Boolean) },
+        { title: 'Carte mentale', sub: c.title, tone: BANDS.map, map: mapOf(c, facts(c, i).word, branches) },
+        { title: todo ? 'Points clés et pratique' : 'Points clés', sub: c.title, tone: BANDS.points, blocks: () => [a.keyPoints.length ? legend(themes, new Set(a.keyPoints.map(find))) : null, ...points(a.keyPoints, names, find), ...practice(c)].filter(Boolean) }];
+      const gist = ['Résumé', branches.length && 'carte mentale', a.keyPoints.length && 'points clés', todo && 'mise en pratique'].filter(Boolean).join(', ');
+      return parts.map((s, j) => ({ ...s, num, ...(j ? {} : { toc: { group: lessons, label: c.title, text: gist, num } }) }));
+    };
+    const label = (c, k) => 'Cours n°' + (c.number || k + 1);
+    /** Documents d'un cours : le texte en page courante, un PDF ou une photo en pleine page. */
+    const annex = (list, kind, tint) => chapters.flatMap(({ c, ...x }, k) => x[list].map(n => ({ title: n.name, sub: joined(kind, label(c, k), n.by), tone: tint, origin: joined(kind, n.by), num: '', toc: { group: extra, label: n.name, text: joined(kind, label(c, k), n.by) },
+      ...(n.images ? { images: n.images } : { long: true, blocks: () => n.text.split(/\n\s*\n/).filter(t => t.trim()).map(t => h('div', { class: 'p-flow p-said' }, text('p', '', t.trim()))) }) })));
+    const said = chapters.flatMap(({ c, passages }, k) => passages.length ? [{ title: 'Transcription', sub: joined(label(c, k), c.title), tone: BANDS.detail, origin: 'Transcription automatique : des mots peuvent être mal reconnus', num: '', long: true, toc: { group: extra, label: 'Transcription du cours n°' + (c.number || k + 1), text: c.title },
+      blocks: () => passages.map(x => h('div', { class: 'p-flow p-said' }, text('p', '', x.t == null ? null : h('small', {}, stamp(x.t)), x.text))) }] : []);
+    return print({ ...head, kind: 'Livre du module', lines: [info.teachers.join(', '), joined(...moduleLines(mo, info))], onstep: info.onstep, sections: [
+      { title: 'Sommaire', sub: mo.name, tone: BANDS.essential, num: '', contents: [own, lessons, review, extra], blocks: () => [1] },
+      entry(m.essential, own), entry(m.map, own), entry(m.path, own), entry(m.points, own), entry(m.review, own),
+      ...chapters.flatMap(lesson), entry(m.glossary, review), entry(m.cards, review), ...annex('notes', 'Notes', BANDS.essential), ...said, ...annex('docs', 'Document du professeur', BANDS.practice)] });
+  }
+  return { course, fiches, module, book };
 }

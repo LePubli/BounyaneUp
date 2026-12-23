@@ -26,6 +26,9 @@ export function createMembers({ h, icon, api, flash, modal, meta, toValidate, re
     return b;
   }
 
+  /** Case « livre du module » : décochée, l'élève garde le livret court et les livrets de cours. */
+  const bookBox = mo => h('label', { class: 'row small bookperm' }, h('input', { type: 'checkbox', checked: !!mo.book, onchange: async e => {
+    try { mo.book = (await api('/api/meta/modules/' + mo.id, { method: 'PATCH', body: { book: e.target.checked } })).book; flash(mo.book ? 'Les élèves peuvent télécharger le livre de ce module.' : 'Livre fermé aux élèves.'); } catch (er) { e.target.checked = !!mo.book; flash(er.message); } } }), 'Les élèves peuvent télécharger le livre du module');
   function moduleCard() {
     const row = mo => {
       const inv = data.invites.find(x => x.moduleId === mo.id), sj = meta.subjects.find(s => s.id === mo.subjectId), make = () => call('/invites', 'POST', { moduleId: mo.id });
@@ -34,7 +37,7 @@ export function createMembers({ h, icon, api, flash, modal, meta, toValidate, re
           h('span', { class: 'mute small' }, 'Accès'), durationPicker({ h, label: 'Durée d’accès à ' + mo.name, rule: data.rules[mo.id] || null, onpick: rule => call('/modules/' + mo.id, 'PATCH', { rule }) }),
           inv ? null : h('button', { class: 'btn sm', onclick: make }, icon('plus', 15), 'Créer un lien')),
         inv ? [linkBox(linkTo('inscription', inv.code), 'Rejoins le module « ' + mo.name + ' » sur Rihla :'),
-          h('div', { class: 'row linkfoot' }, h('span', { class: 'mute small grow' }, 'Lien ouvert jusqu’au ' + day(inv.until)), h('button', { class: 'btn sm ghost', onclick: make }, 'Nouveau lien'), h('button', { class: 'btn sm ghost danger', onclick: () => call('/invites/' + inv.code, 'DELETE') }, 'Arrêter'))] : null);
+          h('div', { class: 'row linkfoot' }, h('span', { class: 'mute small grow' }, 'Lien ouvert jusqu’au ' + day(inv.until)), h('button', { class: 'btn sm ghost', onclick: make }, 'Nouveau lien'), h('button', { class: 'btn sm ghost danger', onclick: () => call('/invites/' + inv.code, 'DELETE') }, 'Arrêter'))] : null, bookBox(mo));
     };
     const open = meta.modules.filter(m => !m.closed), shut = meta.modules.filter(m => m.closed);
     return h('div', { class: 'card' }, h('h2', {}, 'Modules'),
