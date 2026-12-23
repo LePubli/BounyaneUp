@@ -26,7 +26,7 @@ module.exports = function createAsk({ dataDir, courses, getMeta, fold, newId }) 
       if (moduleId && c.moduleId !== moduleId) continue;
       const add = (label, spot, text) => { if (text && text.trim()) out.push({ course: c, label, spot, text: text.replace(/\*\*/g, '').trim() }); };
       readable(c.transcript).forEach(p => add(p.t == null ? 'transcription' : 'transcription à ' + stamp(p.t), { note: '', t: p.t, quote: quoteOf(p.text) }, p.text));
-      (c.notes || []).forEach(n => readable(n.text).forEach(p => add('note « ' + n.name + ' »', { note: n.id, t: null, quote: quoteOf(p.text) }, p.text)));
+      (c.notes || []).forEach(n => readable(n.text).forEach(p => add((n.role === 'support' ? 'support' : 'note') + ' « ' + n.name + ' »', { note: n.id, t: null, quote: quoteOf(p.text) }, p.text)));
       const a = c.analysis;
       if (a) {
         a.summary.split(/\n{2,}/).forEach(x => add('résumé', null, x));

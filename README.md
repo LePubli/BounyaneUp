@@ -27,7 +27,7 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 - **Accueil** : une seule action en avant selon le jour (enregistrer le cours, terminer un cours resté en plan, préparer celui de demain, réviser, cocher ta pratique), puis la suite et tes statistiques. L'ordre est fixé dans `public/today.js`.
 - **Mes matières** : tes matières et leurs modules, avec **Mes enregistrements** et **Organiser** juste en dessous. **Mon compte** est sous ton initiale, en haut à droite.
 - **Un module** : Cours, Prochain cours, Synthèse, Examen et glossaire.
-- **Un cours** : Comprendre (résumé, chapitres, carte mentale, mise en pratique), Réviser (fiches, quiz) et Source (son, texte, notes). Le lecteur reste en bas quand tu changes de page.
+- **Un cours** : Comprendre (résumé, chapitres, carte mentale, mise en pratique), Réviser (fiches, quiz) et Source (son, texte, supports, notes). Le lecteur reste en bas quand tu changes de page.
 - **Pendant un enregistrement** : un écran épuré avec le temps, l'état du son, « Important », « Pas compris » et « Terminer le cours ». « Revenir à l'appli » n'arrête rien.
 - **Sur téléphone** : la barre du bas donne Accueil, Matières, Enregistrer, Réviser et Demander. Le graphe s'ouvre depuis un module ou un cours.
 
@@ -37,6 +37,10 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 2. **Écoute** : pour Zoom ou un replay dans un onglet, coche **Partager l'audio de l'onglet** ; pour l'appli Zoom, choisis « Écran entier » et l'audio du système.
 3. **Transcription** : le texte apparaît au fil du cours.
 4. **Analyse** : à l'arrêt, le résumé, les fiches, la mindmap et le quiz sont générés automatiquement.
+
+**Supports du professeur** : dans l'onglet « Source » d'un cours, dépose les PDF (ou photos) donnés par ton professeur, puis lance l'analyse. Claude s'en sert comme référence, au même titre que la transcription. Ils se rouvrent depuis « Comprendre » et depuis la page du module, et les chapitres et les réponses de « Demander » peuvent y renvoyer. Un PDF déjà importé dans tes notes devient un support : change son auteur en « Professeur (support) ». Limites : 40 Mo par fichier, 20 supports et notes par cours.
+
+**Lecture d'un PDF** : jusqu'à 15 pages, Claude le lit lui-même, schémas compris. Au-delà, un PDF tapé sans arabe est repris tel quel (`pdftotext`), sans consommer ton abonnement pour la lecture. Un long PDF scanné ou avec de l'arabe est lu par Claude 15 pages à la fois, dans la limite de 150 pages : compte plusieurs minutes.
 
 **Importer un cours déjà enregistré** : « Enregistrer un cours », puis « Fichier audio ou vidéo » (ou glisse-le dans l'onglet « Source » d'un cours) : mp3, m4a, wav, ogg, mp4, webm… Le fichier est décodé et transcrit dans ton navigateur, plus vite que le temps réel avec une carte graphique, puis analysé automatiquement. Une version compressée du son est gardée sur ton serveur ; la vidéo et le fichier d'origine restent sur ton PC.
 

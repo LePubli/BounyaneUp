@@ -103,6 +103,7 @@ function sniff(b) {
   if (b.slice(0, 4).toString('latin1') === 'RIFF' && b.slice(8, 12).toString('latin1') === 'WEBP') return 'webp';
   return null;
 }
+const isSupport = n => n.role === 'support';   // document donné par le professeur ; sinon, notes d'un élève
 const authorOf = n => (meta.students.find(x => x.id === n.studentId) || {}).name || 'un élève';
 
 /* ------------------------------ file d'analyse ------------------------------ */
@@ -201,14 +202,16 @@ async function pump() {
     const names = []; courses.forEach(o => { if (o.id !== id && o.analysis) o.analysis.concepts.forEach(k => names.push(k.name)); });
     for (const n of (c.notes || [])) {
       if (!n.text) {
-        set('analyzing', 'Lecture des notes de ' + authorOf(n) + ' (' + n.name + ')…');
-        try { n.text = await extractNote(fs.readFileSync(noteFile(c, n)), n.ext, authorOf(n), c); n.error = ''; }
+        const label = 'Lecture ' + (isSupport(n) ? 'du support' : 'des notes de ' + authorOf(n)) + ' (' + n.name + ')';
+        set('analyzing', label + '…');
+        try { Object.assign(n, await extractNote(fs.readFileSync(noteFile(c, n)), n.ext, isSupport(n) ? 'un support de cours donné par le professeur' : 'des notes de cours écrites par ' + authorOf(n), c, part => set('analyzing', label + ', ' + part + '…')), { error: '' }); }
         catch (e) { if (e instanceof ClaudeError && /connecté|Limite/.test(e.message)) throw e; n.error = (e.message || 'Lecture impossible').slice(0, 200); }
         persist(c);
       }
     }
     await fixCourse(c, meta.fixes);
-    const notes = (c.notes || []).filter(n => n.text).map(n => ({ id: n.id, author: authorOf(n), name: n.name, text: n.text }));
+    // les supports d'abord : sans transcription, les chapitres suivent leur ordre
+    const notes = (c.notes || []).filter(n => n.text).sort((a, b) => isSupport(b) - isSupport(a)).map(n => ({ id: n.id, name: n.name, text: n.text, ...(isSupport(n) ? { title: 'SUPPORT DU PROFESSEUR', of: 'du support' } : { title: 'NOTES DE ' + authorOf(n).toUpperCase(), of: 'des notes de ' + authorOf(n) }) }));
     set('analyzing', 'Chapitres et termes arabes…');
     try {
       const found = await explore({ ...c, glossary: glossary.toText(moduleOf(c.moduleId)) }, notes), mo = moduleOf(c.moduleId);
@@ -528,7 +531,7 @@ async function api(req, res, url) {
   if (tm && m === 'POST') {
     const c = courses.get(tm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
     c.notes = c.notes || [];
-    if (c.notes.length >= 20) return send(res, 400, { error: 'Maximum 20 fichiers de notes par cours.' });
+    if (c.notes.length >= 20) return send(res, 400, { error: 'Maximum 20 supports et notes par cours.' });
     const b = await readBody(req, 2 * 1024 * 1024), text = String(b.text || '').trim();
     if (text.length < 20) return send(res, 400, { error: 'Colle au moins quelques phrases.' });
     const n = { id: newId(), name: String(b.name || '').trim().slice(0, 120) || 'Notes collées', ext: 'txt', kind: 'text', studentId: meta.students.some(x => x.id === b.studentId) ? b.studentId : ((meta.students.find(x => x.me) || {}).id || ''), size: Buffer.byteLength(text), added: Date.now(), text: text.slice(0, 90000), error: '' };
@@ -539,11 +542,11 @@ async function api(req, res, url) {
     const c = courses.get(nm[1]); if (!c) return send(res, 404, { error: 'Cours introuvable' });
     c.notes = c.notes || [];
     if (!nm[2] && m === 'POST') {
-      if (c.notes.length >= 20) return send(res, 400, { error: 'Maximum 20 fichiers de notes par cours.' });
+      if (c.notes.length >= 20) return send(res, 400, { error: 'Maximum 20 supports et notes par cours.' });
       const buf = await readRaw(req, 40 * 1024 * 1024), kind = sniff(buf);
       if (!kind) return send(res, 400, { error: 'Format non pris en charge : envoie un PDF ou une image (JPG, PNG, WEBP).' });
       const q = url.searchParams, student = q.get('student') || '';
-      const n = { id: newId(), name: (q.get('name') || 'notes.' + kind).replace(/[\u0000-\u001f\\/]/g, ' ').trim().slice(0, 120) || 'notes.' + kind, ext: FILE_TYPES[kind][1], kind: kind === 'pdf' ? 'pdf' : 'image', studentId: meta.students.some(x => x.id === student) ? student : ((meta.students.find(x => x.me) || {}).id || ''), size: buf.length, added: Date.now(), text: '', error: '' };
+      const n = { id: newId(), name: (q.get('name') || 'notes.' + kind).replace(/[\u0000-\u001f\\/]/g, ' ').trim().slice(0, 120) || 'notes.' + kind, ext: FILE_TYPES[kind][1], kind: kind === 'pdf' ? 'pdf' : 'image', studentId: meta.students.some(x => x.id === student) ? student : ((meta.students.find(x => x.me) || {}).id || ''), size: buf.length, added: Date.now(), text: '', error: '', ...(q.get('role') === 'support' ? { role: 'support', studentId: '' } : {}) };
       fs.mkdirSync(path.join(NOTES_DIR, c.id), { recursive: true }); fs.writeFileSync(noteFile(c, n), buf);
       c.notes.push(n); persist(c); const { text, ...out } = n; return send(res, 201, out);
     }
@@ -556,7 +559,10 @@ async function api(req, res, url) {
     }
     if (m === 'PATCH') {
       const b = await readBody(req, 4096);
-      if ('studentId' in b) { n.studentId = meta.students.some(x => x.id === b.studentId) ? b.studentId : ''; if (c.analysis && c.analysis.notesUsed) c.analysis.notesUsed = c.analysis.notesUsed.filter(x => x !== n.id); }
+      if ('studentId' in b || 'role' in b) { // changer d'auteur : l'analyse est à refaire avec ce document
+        n.role = b.role === 'support' ? 'support' : ''; n.studentId = !isSupport(n) && meta.students.some(x => x.id === b.studentId) ? b.studentId : '';
+        if (c.analysis && c.analysis.notesUsed) c.analysis.notesUsed = c.analysis.notesUsed.filter(x => x !== n.id);
+      }
       if (typeof b.name === 'string' && b.name.trim()) n.name = b.name.trim().slice(0, 120);
       persist(c); const { text, ...out } = n; return send(res, 200, out);
     }
@@ -612,7 +618,7 @@ async function api(req, res, url) {
     }
   }
   if (mm[2] === 'analyze' && m === 'POST') {
-    if (plain(c.transcript).trim().length < 80 && !(c.notes || []).length) return send(res, 400, { error: 'Ajoute une transcription (au moins quelques phrases) ou des notes (PDF, photos) pour lancer l’analyse.' });
+    if (plain(c.transcript).trim().length < 80 && !(c.notes || []).length) return send(res, 400, { error: 'Ajoute une transcription (au moins quelques phrases) un support ou des notes (PDF, photos) pour lancer l’analyse.' });
     enqueue(c.id); return send(res, 202, { ok: true });
   }
   if (mm[2] === 'chapters' && m === 'POST') {

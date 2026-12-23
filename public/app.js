@@ -194,7 +194,7 @@ const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 
 /* ============================== routage ============================== */
 const COURSE_TABS = [['resume', 'Comprendre'], ['fiches', 'Réviser'], ['atelier', 'Source']];
-const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
+const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier', supports: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
 const MODULE_TABS = [['cours', 'Cours'], ['prochain', 'Prochain cours'], ['synthese', 'Synthèse'], ['examen', 'Examen et glossaire']];
 const ACCOUNT_TABS = [['profil', 'Profil'], ['securite', 'Sécurité'], ['preferences', 'Préférences'], ['claude', 'Claude'], ['sauvegardes', 'Sauvegardes']];
 function parseHash() {
@@ -609,9 +609,9 @@ function newCourse(source, moduleId) {
     canTab ? src('monitor', 'Zoom, onglet ou ordinateur', 'Capte le son que tu entends', () => start('audio', { kind: 'tab' })) : null,
     src('mic', 'Micro', 'Cours en salle ou dictée', () => start('audio', { kind: 'mic' })),
     src('upload', 'Fichier audio ou vidéo', 'Un cours déjà enregistré', () => file.click()),
-    src('book', 'Notes seulement', 'PDF, photos ou texte collé', () => start('notes')),
+    src('book', 'Support ou notes', 'PDF, photos ou texte collé', () => start('notes')),
     h('button', { class: 'btn ghost', onclick: () => show(1) }, 'Retour'));
-  const show = n => showModal(n === 1 ? 'Où ranger ce cours ?' : 'D’où vient le cours ?', source === 'notes' ? 'Cours à partir de notes' : 'Étape ' + n + ' sur 4 · ensuite : écoute, puis analyse', n === 1 ? step1 : step2);
+  const show = n => showModal(n === 1 ? 'Où ranger ce cours ?' : 'D’où vient le cours ?', source === 'notes' ? 'Cours à partir d’un support ou de notes' : 'Étape ' + n + ' sur 4 · ensuite : écoute, puis analyse', n === 1 ? step1 : step2);
   show(1);
 }
 let saveTimers = {};
@@ -706,7 +706,7 @@ function renderMain() {
 function viewWelcome() {
   return h('div', { class: 'hero' }, h('div', { class: 'eyebrow' }, 'Bienvenue'), h('h2', {}, 'Profite du cours. Je m’occupe du reste.'),
     h('p', { class: 'soft', style: 'max-width:640px;color:var(--soft)' }, 'Lance l’écoute d’un cours Zoom ou d’un replay : il est transcrit en direct, puis Claude prépare le résumé, les points clés, les fiches de révision, la mindmap et relie les notions entre tous tes cours.'),
-    h('p', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Cours avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'Cours à partir de notes')));
+    h('p', { class: 'row' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio') }, icon('plus'), 'Cours avec audio ou vidéo'), h('button', { class: 'btn', onclick: () => newCourse('notes') }, icon('book'), 'Cours à partir d’un support ou de notes')));
 }
 
 /* ============================== accueil : tableau de bord ============================== */
@@ -981,7 +981,7 @@ function titleBox(c) {
 }
 /* ============================== mes matières, puis les modules d'une matière ============================== */
 const courseStat = c => isBusy(c) ? ['busy', 'Analyse en cours'] : c.status?.stage === 'error' ? ['err', 'Erreur']
-  : c.analysis ? (notesPending(c).length ? ['warn', 'Notes à intégrer'] : ['ok', 'Analysé']) : arr(c.notes).length ? ['warn', 'Notes à analyser'] : ['', 'Pas analysé'];
+  : c.analysis ? (notesPending(c).length ? ['warn', 'Document à intégrer'] : ['ok', 'Analysé']) : arr(c.notes).length ? ['warn', 'À analyser'] : ['', 'Pas analysé'];
 const plural = (n, one, many) => n + ' ' + (n > 1 ? many : one);
 function courseRow(c) {
   const st = courseStat(c);
@@ -1066,51 +1066,94 @@ function viewCourse(c) {
     h('div', { class: 'grow' }, titleBox(c)),
     h('div', { class: 'row' }, editBtn, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe')));
     const content = tab === 'atelier' ? viewSource(c)
-    : !c.analysis ? h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Ajoute le son, le texte ou tes notes dans « Source », puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => go('#/c/' + c.id + '/atelier') }, 'Ouvrir la source'))
+    : !c.analysis ? h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? 'Claude y travaille…' : 'Ajoute le son, le texte, un support ou tes notes dans « Source », puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => go('#/c/' + c.id + '/atelier') }, 'Ouvrir la source'))
     : tab === 'fiches' ? tabReviser(c) : tabComprendre(c);
   const side = courseAside(c);
   return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2, h('div', { class: 'cvgrid' + (side ? '' : ' solo') },
     h('div', { class: 'cvmain' }, tabBar(COURSE_TABS, tab, k => '#/c/' + c.id + '/' + k, { fiches: arr(c.cards).length }), content), side ? resizer('cvside-w', () => side) : null, side));
 }
 
-/* ============================== notes (PDF, photos) ============================== */
+/* ============================== supports du professeur et notes (PDF, photos) ============================== */
 const fmtSize = n => n > 1e6 ? (n / 1e6).toFixed(1) + ' Mo' : Math.max(1, Math.round(n / 1e3)) + ' Ko';
-let noteAuthor = '', uploading = 0, textOpen = false;
+let noteAuthor = '', uploading = '', textOpen = false;   // uploading : 'support' ou 'note' pendant un envoi
+const isSupport = n => n.role === 'support';
+const supportsOf = c => arr(c.notes).filter(isSupport);
+const fileUrl = (c, n) => '/api/courses/' + c.id + '/notes/' + n.id + '/file';
 function myId() { return (meta.students.find(s => s.me) || {}).id || ''; }
-async function uploadNotes(c, files) {
+async function uploadDocs(c, files, role) {
   const okType = f => /pdf|image\/(jpeg|png|webp)/.test(f.type) || /\.(pdf|jpe?g|png|webp)$/i.test(f.name);
   const list = [...files].filter(okType);
   if (!list.length) { flash('Formats acceptés : PDF, JPG, PNG, WEBP.'); return; }
-  if (arr(c.notes).length + list.length > 20) { flash('Maximum 20 fichiers de notes par cours.'); return; }
-  const author = noteAuthor || myId();
+  if (arr(c.notes).length + list.length > 20) { flash('Maximum 20 supports et notes par cours.'); return; }
+  const who = role === 'support' ? '&role=support' : '&student=' + encodeURIComponent(noteAuthor || myId());
+  uploading = role; if (route.name === 'course' && tab === 'atelier') renderMain();
+  let sent = 0;
   for (const f of list) {
     if (f.size > 40e6) { flash('« ' + f.name + ' » dépasse 40 Mo.'); continue; }
-    uploading++; if (route.name === 'course' && tab === 'atelier') renderMain();
     try {
-      const r = await fetch('/api/courses/' + c.id + '/notes?name=' + encodeURIComponent(f.name) + '&student=' + encodeURIComponent(author), { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f, credentials: 'same-origin' });
+      const r = await fetch('/api/courses/' + c.id + '/notes?name=' + encodeURIComponent(f.name) + who, { method: 'POST', headers: { 'Content-Type': f.type || 'application/octet-stream' }, body: f, credentials: 'same-origin' });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error || 'Envoi impossible (' + r.status + ')');
-      c.notes = [...arr(c.notes), j];
+      c.notes = [...arr(c.notes), j]; sent++;
     } catch (e) { flash(e.message); }
-    uploading--;
   }
-  render();
-  flash('Notes ajoutées. Clique sur « Mettre à jour avec les notes » pour que Claude les intègre.');
+  uploading = ''; render();
+  if (sent) flash((role === 'support' ? 'Support ajouté' : 'Notes ajoutées') + '. Lance l’analyse pour que Claude en tienne compte.');
 }
+/** Liens vers les supports du professeur ; « from » donne le cours de chacun quand la liste en couvre plusieurs. */
+const supportLinks = (list, from) => h('div', { class: 'doclist' }, list.map(({ c, n }) => h('a', { class: 'doc', href: fileUrl(c, n), target: '_blank', rel: 'noopener' }, icon('book', 18), h('span', { dir: 'auto' }, n.name, from ? h('small', {}, (c.number ? 'Cours ' + c.number + ' · ' : '') + c.title) : null), icon('chev', 14))));
 function notesPending(c) { const used = new Set(arr(c.analysis?.notesUsed)); return arr(c.notes).filter(n => !used.has(n.id)); }
 function textForm(c) {
   const name = h('input', { class: 'sub-in grow', dir: 'auto', placeholder: 'Titre (ex. Notes de Sara, cours 3)', 'aria-label': 'Titre des notes' });
   const ta = h('textarea', { class: 'transcript', dir: 'auto', placeholder: 'Colle ici des notes tapées : un document, un message, un résumé d’un camarade…', 'aria-label': 'Texte des notes', style: 'min-height:180px' });
   const add = async () => {
     if (ta.value.trim().length < 20) { flash('Colle au moins quelques phrases.'); return; }
-    try { const n = await api('/api/courses/' + c.id + '/notes/text', { method: 'POST', body: { name: name.value, text: ta.value, studentId: noteAuthor || myId() } }); c.notes = [...arr(c.notes), n]; textOpen = false; render(); flash('Texte ajouté. Clique sur « Mettre à jour » pour que Claude l’intègre.'); }
+    try { const n = await api('/api/courses/' + c.id + '/notes/text', { method: 'POST', body: { name: name.value, text: ta.value, studentId: noteAuthor || myId() } }); c.notes = [...arr(c.notes), n]; textOpen = false; render(); flash('Texte ajouté. Lance l’analyse pour que Claude en tienne compte.'); }
     catch (e) { flash(e.message); }
   };
   return h('div', { class: 'card' }, h('h2', { style: 'margin:0 0 12px;font:600 20px var(--serif)' }, 'Coller des notes en texte'), h('div', { class: 'row', style: 'margin-bottom:10px' }, name), ta,
     h('div', { class: 'row', style: 'margin-top:12px' }, h('button', { class: 'btn pri', onclick: add }, icon('plus'), 'Ajouter ces notes'), h('button', { class: 'btn ghost', onclick: () => { textOpen = false; renderMain(); } }, 'Annuler')));
 }
+function dropzone(c, role, label, hint) {
+  const input = h('input', { type: 'file', accept: 'application/pdf,image/jpeg,image/png,image/webp,.pdf', multiple: true, hidden: true, onchange: e => { uploadDocs(c, e.target.files, role); e.target.value = ''; } });
+  const drop = h('div', { class: 'dropzone', tabindex: 0, role: 'button', 'aria-label': label,
+    onclick: () => input.click(), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
+    ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
+    ondrop: e => { e.preventDefault(); e.stopPropagation(); /* la page importe elle-même les fichiers audio déposés ailleurs */ drop.classList.remove('over'); uploadDocs(c, e.dataTransfer.files, role); } },
+    h('div', { class: 'dzico' }, icon('upload', 26)), h('b', {}, uploading === role ? 'Envoi en cours…' : label), h('span', { class: 'mute small' }, hint), input);
+  return drop;
+}
+function docRow(c, n) {
+  const students = meta.students, st = students.find(s => s.id === n.studentId), used = !notesPending(c).includes(n);
+  const state = n.error ? h('span', { class: 'chip bad', title: n.error }, 'Lecture impossible') : used ? h('span', { class: 'chip ok' }, isSupport(n) ? 'Intégré' : 'Intégrée') : h('span', { class: 'chip' }, n.chars ? 'À intégrer' : 'À lire');
+  let del = null;
+  const url = '/api/courses/' + c.id + '/notes/' + n.id;
+  const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
+    if (!del) { delBtn.textContent = 'Confirmer'; del = setTimeout(() => { del = null; delBtn.textContent = 'Retirer'; }, 3000); return; }
+    try { await api(url, { method: 'DELETE' }); c.notes = c.notes.filter(x => x.id !== n.id); render(); } catch (e) { flash(e.message); } } }, 'Retirer');
+  const who = h('select', { class: 'sel mini', 'aria-label': 'Auteur', onchange: async e => {
+    const role = e.target.value === 'support' ? 'support' : '';
+    try { Object.assign(n, await api(url, { method: 'PATCH', body: { role, studentId: role ? '' : e.target.value } })); if (c.analysis) c.analysis.notesUsed = arr(c.analysis.notesUsed).filter(x => x !== n.id); renderMain(); flash('Auteur modifié. Relance l’analyse pour que Claude en tienne compte.'); } catch (er) { flash(er.message); renderMain(); } } },
+    h('option', { value: 'support', selected: isSupport(n) }, 'Professeur (support)'), h('option', { value: '', selected: !isSupport(n) && !st }, 'Auteur inconnu'), students.map(s => h('option', { value: s.id, selected: s === st }, s.name + (s.me ? ' (moi)' : ''))));
+  return h('div', { class: 'note' }, h('div', { class: 'nico', style: '--sc:' + (isSupport(n) ? subjColor(c.subject) : st?.color || '#8fa39d') }, icon(n.kind === 'pdf' ? 'book' : n.kind === 'text' ? 'spark' : 'upload', 20)),
+    h('div', { class: 'ninfo' }, h('a', { class: 'nname', href: fileUrl(c, n), target: '_blank', rel: 'noopener', dir: 'auto' }, n.name),
+      h('div', { class: 'row small mute', style: 'gap:8px;flex-wrap:wrap' }, who, fmtSize(n.size), state, n.cut ? h('span', { class: 'chip warn' }, 'Trop long : la fin n’est pas lue') : null)), delBtn);
+}
+/** Bouton qui (re)lance l'analyse avec les supports et les notes, sous la liste où il reste un document à intégrer. */
+function integrate(c, list) {
+  const wait = notesPending(c).filter(n => list.includes(n)).length;
+  return h('div', { class: 'row', style: 'margin-top:16px' }, h('button', { class: 'btn' + (wait ? ' pri' : ''), disabled: isBusy(c), onclick: () => runAnalyze(c.id) }, icon('spark'), isBusy(c) ? 'Claude travaille…' : !c.analysis ? 'Analyser avec Claude' : wait ? 'Mettre à jour l’analyse (' + wait + (wait > 1 ? ' nouveaux)' : ' nouveau)') : 'Relancer l’analyse'),
+    h('span', { class: 'mute small' }, str(tx.get(c.id)).length >= 80 ? 'Le résumé, les fiches, la mindmap et le graphe sont recalculés.' : 'Pas de transcription : l’analyse part de tes supports et de tes notes.'));
+}
+function viewSupports(c) {
+  const list = supportsOf(c);
+  return h('div', { class: 'card', id: 'sec-supports' }, h('h2', {}, 'Supports du professeur'),
+    h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Les documents donnés par ton professeur. Claude s’en sert comme référence, au même titre que la transcription, et tu peux les rouvrir depuis le cours et le module.'),
+    dropzone(c, 'support', 'Dépose les PDF du professeur ici', 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun'),
+    list.length ? [h('div', { class: 'nlist', style: 'margin-top:14px' }, list.map(n => docRow(c, n))), integrate(c, list)] : null);
+}
 function viewNotes(c) {
-  const students = meta.students;
+  const students = meta.students, list = arr(c.notes).filter(n => !isSupport(n));
   const authorSel = h('select', { class: 'sel pick', 'aria-label': 'Auteur des notes', onchange: async e => {
     if (e.target.value === '__new') {
       const name = (prompt('Nom de l’élève ?') || '').trim(); e.target.value = noteAuthor || myId(); if (!name) return;
@@ -1119,35 +1162,13 @@ function viewNotes(c) {
     }
     noteAuthor = e.target.value; } },
     students.map(s => h('option', { value: s.id, selected: s.id === (noteAuthor || myId()) }, s.name + (s.me ? ' (moi)' : ''))), h('option', { value: '' , selected: !students.length }, students.length ? 'Auteur inconnu' : 'Auteur : moi'), h('option', { value: '__new' }, '+ Nouvel élève'));
-  const input = h('input', { type: 'file', accept: 'application/pdf,image/jpeg,image/png,image/webp,.pdf', multiple: true, hidden: true, onchange: e => { uploadNotes(c, e.target.files); e.target.value = ''; } });
-  const drop = h('div', { class: 'dropzone', tabindex: 0, role: 'button', 'aria-label': 'Ajouter des fichiers de notes',
-    onclick: () => input.click(), onkeydown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); } },
-    ondragover: e => { e.preventDefault(); drop.classList.add('over'); }, ondragleave: () => drop.classList.remove('over'),
-    ondrop: e => { e.preventDefault(); e.stopPropagation(); /* la page importe elle-même les fichiers audio déposés ailleurs */ drop.classList.remove('over'); uploadNotes(c, e.dataTransfer.files); } },
-    h('div', { class: 'dzico' }, icon('upload', 26)), h('b', {}, uploading ? 'Envoi en cours…' : 'Dépose tes PDF ou photos de notes ici'), h('span', { class: 'mute small' }, 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par Claude · tu peux aussi coller du texte'), input);
-  const pend = notesPending(c), busy = isBusy(c);
-  const rows = arr(c.notes).map(n => {
-    const st = students.find(s => s.id === n.studentId), used = !pend.includes(n);
-    const state = n.error ? h('span', { class: 'chip bad', title: n.error }, 'Lecture impossible') : used ? h('span', { class: 'chip ok' }, 'Intégrée') : n.chars ? h('span', { class: 'chip' }, 'Lue · à intégrer') : h('span', { class: 'chip' }, 'À lire');
-    let del = null;
-    const delBtn = h('button', { class: 'btn sm ghost danger', onclick: async () => {
-      if (!del) { delBtn.textContent = 'Confirmer'; del = setTimeout(() => { del = null; delBtn.textContent = 'Retirer'; }, 3000); return; }
-      try { await api('/api/courses/' + c.id + '/notes/' + n.id, { method: 'DELETE' }); c.notes = c.notes.filter(x => x.id !== n.id); render(); } catch (e) { flash(e.message); } } }, 'Retirer');
-    const who = h('select', { class: 'sel mini', 'aria-label': 'Auteur', onchange: async e => { try { await api('/api/courses/' + c.id + '/notes/' + n.id, { method: 'PATCH', body: { studentId: e.target.value } }); n.studentId = e.target.value; if (c.analysis) c.analysis.notesUsed = arr(c.analysis.notesUsed).filter(x => x !== n.id); flash('Auteur modifié : prends « Mettre à jour » pour que Claude en tienne compte.'); } catch (er) { flash(er.message); } } },
-      h('option', { value: '' }, 'Auteur inconnu'), students.map(s => h('option', { value: s.id, selected: s.id === n.studentId }, s.name + (s.me ? ' (moi)' : ''))));
-    return h('div', { class: 'note' }, h('div', { class: 'nico', style: '--sc:' + (st?.color || '#8fa39d') }, icon(n.kind === 'pdf' ? 'book' : n.kind === 'text' ? 'spark' : 'upload', 20)),
-      h('div', { class: 'ninfo' }, h('a', { class: 'nname', href: '/api/courses/' + c.id + '/notes/' + n.id + '/file', target: '_blank', rel: 'noopener', dir: 'auto' }, n.name),
-        h('div', { class: 'row small mute', style: 'gap:8px;flex-wrap:wrap' }, who, fmtSize(n.size), state)), delBtn);
-  });
-  const go2 = h('button', { class: 'btn pri', disabled: busy || (!arr(c.notes).length), onclick: () => runAnalyze(c.id) }, icon('spark'),
-    busy ? 'Claude travaille…' : c.analysis ? 'Mettre à jour avec les notes' + (pend.length ? ' (' + pend.length + ' nouvelle' + (pend.length > 1 ? 's' : '') + ')' : '') : 'Analyser avec les notes');
   return h('div', { id: 'sec-notes' },
     h('div', { class: 'card' }, h('h2', {}, 'Mes notes'),
       h('p', { class: 'mute small', style: 'margin:0 0 14px' }, 'Tes notes (même manuscrites) et celles de tes camarades. Claude les lit, les compare à la transcription, complète le cours, corrige les erreurs et signale les divergences en citant l’élève.'),
-      h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute small' }, 'Auteur des prochains fichiers :'), authorSel, h('button', { class: 'btn sm', onclick: () => { textOpen = !textOpen; renderMain(); } }, 'Coller du texte')), drop),
+      h('div', { class: 'row', style: 'margin-bottom:12px' }, h('span', { class: 'mute small' }, 'Auteur des prochains fichiers :'), authorSel, h('button', { class: 'btn sm', onclick: () => { textOpen = !textOpen; renderMain(); } }, 'Coller du texte')),
+      dropzone(c, 'note', 'Dépose tes PDF ou photos de notes ici', 'ou touche pour choisir · PDF, JPG, PNG · 40 Mo max chacun · l’écriture manuscrite est lue par Claude · tu peux aussi coller du texte')),
     textOpen ? textForm(c) : null,
-    arr(c.notes).length ? h('div', { class: 'card' }, h('div', { class: 'nlist' }, rows), h('div', { class: 'row', style: 'margin-top:16px' }, go2,
-      h('span', { class: 'mute small' }, !(str(tx.get(c.id)).length >= 80) ? 'Pas de transcription : l’analyse se fera uniquement à partir des notes.' : 'Le résumé, les fiches, la mindmap et le graphe sont recalculés.'))) : null);
+    list.length ? h('div', { class: 'card' }, h('div', { class: 'nlist' }, list.map(n => docRow(c, n))), integrate(c, list)) : null);
 }
 
 /* ============================== matières, professeurs, élèves ============================== */
@@ -1519,7 +1540,7 @@ function viewModule(mo) {
   const head = h('div', { class: 'head' }, h('div', { class: 'grow' }, title),
     h('div', { class: 'row' }, h('button', { class: 'btn sm', onclick: () => { editFor = open ? '' : mo.id; renderMain(); } }, open ? 'Terminé' : 'Modifier'),
       h('button', { class: 'btn sm ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 16), 'Graphe')));
-  const next = classOf(mo), pill = (ic, x, cls = '') => h('span', { class: 'cpill ' + cls }, ic ? icon(ic, 14) : null, x);
+  const supports = list.flatMap(c => supportsOf(c).map(n => ({ c, n }))), next = classOf(mo), pill = (ic, x, cls = '') => h('span', { class: 'cpill ' + cls }, ic ? icon(ic, 14) : null, x);
   const info = open ? h('div', { class: 'metarow editrow' }, subjSel, delBtn)
     : h('div', { class: 'pillrow' }, mo.closed ? pill('lock', 'Clôturé le ' + fmtDate(mo.closedAt), 'st ok') : next ? pill('book', 'Prochain cours ' + inDays(next.wait)) : null, pill('list', list.length + ' cours, ' + done.length + (done.length > 1 ? ' analysés' : ' analysé')));
   const closedFinal = !!(mo.closed && sy && sy.final && sy.conclusion);
@@ -1539,8 +1560,9 @@ function viewModule(mo) {
       sy ? h('span', { class: 'mute small' }, 'Basée sur ' + sy.count + ' cours analysé' + (sy.count > 1 ? 's' : '') + ' · mise à jour le ' + fmtDate(closedFinal ? mo.closedAt : sy.at)) : null),
     sy ? h('div', { class: 'summary', dir: 'auto' }, rich(closedFinal ? sy.conclusion : sy.overview, modNames)) : working ? null : h('p', { class: 'mute' }, done.length ? 'La synthèse n’est pas encore écrite.' : 'Dès qu’un cours du module est analysé, la synthèse se crée toute seule, puis se met à jour à chaque nouveau cours.'), acts);
   const part = {
-    cours: () => [mo.closed ? null : h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio', mo.id) }, icon('mic', 18), 'Enregistrer un cours'), h('button', { class: 'btn', onclick: () => newCourse('notes', mo.id) }, icon('book', 17), 'À partir de notes')),
-      list.length ? courseRows(list) : h('div', { class: 'card empty' }, h('h2', {}, 'Aucun cours dans ce module'), h('p', {}, 'Enregistre ton premier cours, ou pars de tes notes.')),
+    cours: () => [mo.closed ? null : h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio', mo.id) }, icon('mic', 18), 'Enregistrer un cours'), h('button', { class: 'btn', onclick: () => newCourse('notes', mo.id) }, icon('book', 17), 'À partir d’un support ou de notes')),
+      list.length ? courseRows(list) : h('div', { class: 'card empty' }, h('h2', {}, 'Aucun cours dans ce module'), h('p', {}, 'Enregistre ton premier cours, ou pars d’un support ou de tes notes.')),
+      supports.length ? h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'Supports du professeur'), supportLinks(supports, true)) : null,
       done.length ? h('div', { class: 'stats' }, t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')) : null],
     prochain: () => prepCard(mo, done),
     synthese: () => [hero, body],
@@ -1635,7 +1657,7 @@ function captureHero(c) {
         h('span', { class: 'mute small' }, 'Chrome ou Edge sur ordinateur.')),
       h('div', { class: 'bar', hidden: true }, h('i', { id: 'modelbar' })));
 }
-/* Onglet Source : le son, le texte et les notes d'un cours. Les consignes d'enregistrement ne s'affichent que pour un cours encore vide. */
+/* Onglet Source : le son, le texte, les supports et les notes d'un cours. Les consignes d'enregistrement ne s'affichent que pour un cours encore vide. */
 function viewSource(c) {
   const importing = imp?.id === c.id, hasText = !!str(tx.get(c.id)), hasSound = savedRecs(c).length > 0, canRead = !importing && hasText;
   const empty = !hasText && !hasSound && !arr(c.notes).length && c.source !== 'notes';
@@ -1648,10 +1670,10 @@ function viewSource(c) {
       h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
       h('button', { class: 'btn', onmousedown: e => e.preventDefault(), onclick: () => openRule(pickedText()) }, icon('check', 17), 'Corriger un mot partout'),
       fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null));
-  const sound = [text, importing ? null : marksCard(c)], notes = viewNotes(c);
+  const sound = [text, importing ? null : marksCard(c)], supports = viewSupports(c), notes = viewNotes(c);
   return h('div', {}, importing ? importHero(c) : empty ? captureHero(c) : null, c.analysis ? null : stepper(c), statusBanner(c),
     importing ? null : savedRecs(c).filter(isPartial).map(r => resumeBanner(c, r)),
-    c.source === 'notes' && !hasText ? [notes, sound] : [sound, notes],
+    c.source === 'notes' && !hasText ? [supports, notes, sound] : [sound, supports, notes],
     importing || empty ? null : h('details', { class: 'how2 more' }, h('summary', {}, hasSound || hasText ? 'Ajouter un autre enregistrement ou un fichier' : 'Ajouter un enregistrement ou un fichier'), captureHero(c)));
 }
 let ptT; function patchTranscriptSoon(id) { clearTimeout(ptT); ptT = setTimeout(saveAll, 900); }
@@ -1704,11 +1726,11 @@ function renderDock() {
   const shown = !dockPlayer.hidden || !dockRec.hidden; $('#dock').hidden = !shown; document.body.classList.toggle('docked', shown);
 }
 async function openNoteText(c, spot) {
-  const n = arr(c.notes).find(x => x.id === spot.note); if (!n) { flash('Cette note a été retirée du cours.'); return; }
+  const n = arr(c.notes).find(x => x.id === spot.note); if (!n) { flash('Ce document a été retiré du cours.'); return; }
   try {
     const list = readable((await api('/api/courses/' + c.id + '/notes/' + n.id + '/text')).text), at = locate(list, spot);
     const rows = list.map((p, i) => h('p', { dir: 'auto', class: i === at ? 'here' : '' }, p.text));
-    showModal(n.name, c.title, h('div', { class: 'notetext' }, rows)); rows[at]?.scrollIntoView({ block: 'center' });
+    showModal(n.name, c.title, h('div', {}, n.kind === 'text' ? null : h('p', { style: 'margin:0 0 12px' }, h('a', { class: 'btn sm', href: fileUrl(c, n), target: '_blank', rel: 'noopener' }, icon('book', 15), 'Ouvrir le document')), h('div', { class: 'notetext' }, rows))); rows[at]?.scrollIntoView({ block: 'center' });
   } catch (e) { flash(e.message); }
 }
 function listenView(c) {
@@ -1745,7 +1767,7 @@ function viewRecordings() {
 
 /* ---------- import de fichiers audio / vidéo ---------- */
 let imp = null;
-function notesTile(c) { return h('button', { class: 'source', onclick: () => go('#/c/' + c.id + '/notes') }, h('span', { class: 'ic' }, icon('book', 24)), h('b', {}, 'Mes notes'), h('span', {}, 'Pas d’audio ? Pars de notes : PDF, photos (même manuscrites) ou texte collé.')); }
+function notesTile(c) { return h('button', { class: 'source', onclick: () => go('#/c/' + c.id + '/notes') }, h('span', { class: 'ic' }, icon('book', 24)), h('b', {}, 'Support ou notes'), h('span', {}, 'Pas d’audio ? Pars d’un support du professeur ou de tes notes : PDF, photos (même manuscrites) ou texte collé.')); }
 function importTile() {
   const inp = h('input', { type: 'file', accept: MEDIA, hidden: true, onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) importAudio(f); } });
   return h('button', { class: 'source drop', onclick: () => inp.click() }, inp, h('span', { class: 'ic' }, icon('upload', 24)), h('b', {}, 'Importer un fichier'), h('span', {}, 'Audio ou vidéo du cours (mp3, m4a, wav, mp4…). Tu peux aussi le glisser ici.'));
@@ -1825,7 +1847,7 @@ function chaptersCard(c) {
   const recs = savedRecs(c), sound = k => !k.note && k.t != null && recs.some(r => k.t >= r.base && k.t < r.base + r.dur);
   return h('div', { class: 'card' }, h('h2', {}, 'Chapitres'), h('div', { class: 'chaps' }, list.map((k, i) => h('button', { class: 'chap', onclick: () => sound(k) ? playAt(c, k.t) : openAt(c, k) },
     h('span', { class: 'n' }, i + 1), h('span', { class: 't', dir: 'auto' }, h('b', {}, k.title), h('small', {}, k.gist)),
-    h('span', { class: 'chip' }, icon(sound(k) ? 'play' : 'book', 13), sound(k) ? stamp(k.t) : k.note ? 'Notes' : 'Texte')))));
+    h('span', { class: 'chip' }, icon(sound(k) ? 'play' : 'book', 13), sound(k) ? stamp(k.t) : k.note ? (supportsOf(c).some(n => n.id === k.note) ? 'Support' : 'Notes') : 'Texte')))));
 }
 /* ---------- mise en pratique ---------- */
 // une ligne par action, avec les jours de la semaine à cocher
@@ -1855,6 +1877,7 @@ function tabComprendre(c) {
   const a = c.analysis;
   return h('div', {}, isBusy(c) ? statusBanner(c) : null,
     h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, rich(a.summary, richNames(a)))),
+    supportsOf(c).length ? h('div', { class: 'card' }, h('h2', {}, 'Supports du professeur'), supportLinks(supportsOf(c).map(n => ({ c, n })))) : null,
     chaptersCard(c),
     h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(a), 2)))))),
     h('div', { class: 'card', id: 'sec-mindmap' }, h('h2', {}, 'Carte mentale'), mindmap(c)),
