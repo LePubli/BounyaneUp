@@ -123,9 +123,17 @@ Pour une copie automatique, seule la deuxième commande change : `tar -xzf /data
 
 Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur dossier `audio` dans `/data/audio` (`docker cp audio/. cours-studio:/data/audio/`). L'écoute remarche ; une transcription interrompue ne peut plus reprendre là où elle s'était arrêtée.
 
-**PDF** : « Livret du cours », « Fiches en PDF » et « Livret du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF » comme destination ; pour une impression sur papier, garde « Couleur ». Les documents reprennent le design du site (couverture, cartes, mots surlignés, couleur de la matière), toujours en couleurs claires, avec des marges et des numéros de page. L'impression ne marche pas dans l'appli Android : utilise le navigateur.
+**PDF** : « Livret du cours », « Fiches en PDF » et « Livret du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF » comme destination ; pour une impression sur papier, garde « Couleur ». Laisse « Graphiques d'arrière-plan » coché.
+
+Le livret d'un cours contient la couverture, le résumé en cartes, la carte mentale en pleine page, les points clés, le glossaire, les chapitres, les notions, la mise en pratique, les fiches et le quiz avec ses réponses. Une partie sans contenu n'apparaît pas. Chaque branche de la carte mentale a sa couleur, reprise dans le résumé, les points clés, les notions et les fiches ; dans le livret d'un module, chaque cours a la sienne. Un texte qu'aucune branche ne réclame reste gris. Une carte trop dense se répartit sur plusieurs pages. L'impression ne marche pas dans l'appli Android : utilise le navigateur.
 
 **Choix technique** : les pages A4 sont composées dans le navigateur (`public/print.js`, `public/print.css`) au lieu de laisser Chrome découper le texte. Chrome peut supprimer les marges selon le dernier réglage de sa fenêtre et couper une carte en deux. Une bibliothèque PDF aurait ajouté une dépendance et gère mal l'arabe. Seul un bloc plus haut qu'une page entière déborde sur la suivante.
+
+**Couleurs par thème** : l'analyse ne dit pas à quelle branche appartient un point clé. `public/themes.js` le retrouve par les mots en commun. L'autre choix, le demander à l'IA, aurait obligé à relancer l'analyse des cours existants. En contrepartie, un rapprochement peut être approximatif.
+
+**Carte en paysage** : elle est dessinée dans une page A4 en portrait, tournée d'un quart de tour, et `page-orientation` la remet droite à l'écran dans le PDF. Un format de page différent aurait pu perturber l'impression sur papier.
+
+**Fichiers** : `public/booklet.js` (contenu), `public/print.js` et `public/print.css` (mise en page), `public/fonts/amiri.woff2` (calligraphie, licence OFL dans le même dossier).
 
 **Nom et logo** : `public/brand.js` pour l'interface et les PDF. À changer avec lui : `public/index.html` (titre), `public/manifest.webmanifest` (site installé sur un téléphone ou un PC), `public/icons/` (les PNG sont des exports des SVG), `mobile/capacitor.config.json`, `mobile/www/index.html` et `mobile/res/` (icône et écran de démarrage Android). L'icône de l'onglet montre le livre seul : à 16 pixels, la calligraphie est illisible. La police arabe (Noto Naskh Arabic, licence OFL) est dans `public/fonts/`.
 
