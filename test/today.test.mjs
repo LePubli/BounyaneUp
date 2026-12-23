@@ -28,5 +28,6 @@ test('sans rien de prévu : pratique, puis dernier cours modifié, puis nouveau 
   const courses = [course('a', '', 3, { updated: +now }), course('b', '', 1)];
   assert.deepEqual(kinds({ courses, practice: true }), ['practice', 'continue']);
   assert.equal(todayActions({ modules: [], courses, pending: () => null, due: 0, practice: false }, now)[0].course.id, 'a');
+  assert.deepEqual(kinds({ proposed: 2, due: 3 }).slice(0, 2), ['validate', 'review'], 'les notes des élèves passent avant les fiches');
   assert.deepEqual(kinds({}), ['new']);
 });

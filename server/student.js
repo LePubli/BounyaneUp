@@ -1,10 +1,10 @@
 'use strict';
 // Tout ce qu'un élève peut voir et faire. Une route absente d'ici lui est refusée : une nouvelle route de l'appli reste donc fermée aux élèves par défaut.
-// Il voit les cours analysés de ses modules, sans les notes personnelles, les marqueurs ni les scores du compte principal. Sa progression est la sienne.
+// Il peut proposer des notes (proposals.js). Il voit les cours analysés de ses modules, sans les notes personnelles, les marqueurs ni les scores du compte principal. Sa progression est la sienne.
 // Aucune de ces routes ne fait appel à Claude : l'abonnement ne sert que les demandes de son titulaire.
 const { gradeCard, countReview, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
 
-module.exports = function createStudent({ courses, getMeta, members, send, readBody, audio, sendNote, search, light }) {
+module.exports = function createStudent({ courses, proposals, getMeta, members, send, readBody, audio, sendNote, search, light }) {
   const canSee = (user, c) => !!c && !!c.analysis && user.modules.includes(c.moduleId);
   const isSupport = n => n.role === 'support';
 
@@ -20,7 +20,7 @@ module.exports = function createStudent({ courses, getMeta, members, send, readB
       chapters: (c.chapters || []).map(k => k.note && !supports.some(n => n.id === k.note) ? { title: k.title, gist: k.gist, locked: true } : k),
       cards: cardsOf(c, p), actions: actionsOf(c, p), quizScores: p.quiz[c.id] || [],
       recordings: members.shareAudio ? (c.recordings || []).filter(r => r.done && !r.deleted).map(({ id, kind, created, last, base: from, dur, size }) => ({ id, kind, created, last, base: from, dur, size, tr: dur, done: true })) : [],
-      notes: full ? supports : base.notes, ...(full ? { transcript: c.transcript } : {})
+      proposals: proposals.mine(c, user), notes: full ? supports : base.notes, ...(full ? { transcript: c.transcript } : {})
     };
   }
   function moduleFor(user, mo) {
@@ -42,7 +42,7 @@ module.exports = function createStudent({ courses, getMeta, members, send, readB
     };
   }
 
-  const COURSE = /^\/api\/courses\/([a-f0-9]{12})(?:\/(quiz|cards\/(\d+)\/review|actions\/([a-f0-9]{10})|notes\/([a-f0-9]{10})\/(file|text)|audio\/[a-f0-9]{10}))?$/;
+  const COURSE = /^\/api\/courses\/([a-f0-9]{12})(?:\/(quiz|cards\/(\d+)\/review|actions\/([a-f0-9]{10})|notes\/([a-f0-9]{10})\/(file|text)|audio\/[a-f0-9]{10}|proposals(?:\/(text|[a-f0-9]{10})(?:\/(file))?)?))?$/;
   /** Traite toutes les requêtes d'un élève connecté, sauf son compte et les invitations (server.js). */
   return async function handle(req, res, url, path, user) {
     const m = req.method, p = members.progress(user.id), done = (code, out) => { members.saveProgress(user.id); return send(res, code, out); };
@@ -59,7 +59,7 @@ module.exports = function createStudent({ courses, getMeta, members, send, readB
 
     const k = path.match(COURSE);
     if (!k) return send(res, 403, { error: 'Cette action est réservée à la personne qui gère les cours.' });
-    const c = courses.get(k[1]), [, , act, card, action, note, part] = k;
+    const c = courses.get(k[1]), [, , act, card, action, note, part, asked, file] = k;
     if (!canSee(user, c)) return send(res, 404, { error: 'Cours introuvable' });
     if (!act && m === 'GET') return send(res, 200, courseFor(user, c, true));
     if (act === 'quiz' && m === 'POST') {
@@ -82,6 +82,7 @@ module.exports = function createStudent({ courses, getMeta, members, send, readB
       const n = (c.notes || []).find(x => x.id === note && isSupport(x)); if (!n) return send(res, 404, { error: 'Fichier introuvable' });
       return part === 'text' ? send(res, 200, { text: n.text || '' }) : sendNote(res, c, n);
     }
+    if (act && act.startsWith('proposals')) { const out = await proposals.student(req, res, url, c, user, asked, file); return out && send(res, ...out); }
     if (act && act.startsWith('audio/') && m === 'GET' && members.shareAudio) return audio.handle(req, res, url, path);
     return send(res, 403, { error: 'Cette action est réservée à la personne qui gère les cours.' });
   };

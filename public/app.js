@@ -6,6 +6,7 @@ import { NAME, NAME_AR, ICON } from './brand.js';
 import { createAuth, inviteCode } from './auth.js';
 import { createMembers } from './members.js';
 import { createAI } from './ai.js';
+import { createProposals } from './proposals.js';
 import { day } from './access.js';
 import * as pc from './pcbackup.js';
 import { conceptState, weekOf } from './progress.js';
@@ -201,7 +202,7 @@ const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 
 /* ============================== routage ============================== */
 const COURSE_TABS = [['resume', 'Comprendre'], ['fiches', 'Réviser'], ['atelier', 'Source']];
-const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier', supports: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
+const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier', supports: 'atelier', proposals: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
 const MODULE_TABS = [['cours', 'Cours'], ['prochain', 'Prochain cours'], ['synthese', 'Synthèse'], ['examen', 'Examen et glossaire']];
 const ACCOUNT_TABS = [['profil', 'Profil'], ['securite', 'Sécurité'], ['preferences', 'Préférences'], ['ia', 'IA'], ['sauvegardes', 'Sauvegardes']];
 const accountTabs = () => isStudent() ? ACCOUNT_TABS.slice(0, 3) : ACCOUNT_TABS;
@@ -226,7 +227,7 @@ async function onRoute() {
   parseHash(); quiz = null; closeModal();
   if (route.name === 'join') return joinModule(route.code);
   if (isStudent() && ['ask', 'manage', 'recordings', 'members'].includes(route.name)) return go('#/');
-  if (route.name === 'members') members.refresh();
+  if (route.name === 'members') { members.refresh(); refreshList().then(render).catch(e => flash(e.message)); }
   if (route.name === 'account') aiPage.refresh();
   if ($('#main').dataset.at !== location.hash) $('#main').scrollTo({ top: 0, behavior: 'instant' });
   if (route.name === 'course') {
@@ -267,7 +268,9 @@ const auth = createAuth({ h, icon, api, onEnter: async () => {
   // un autre compte s'est connecté sur cette page : rien du précédent ne doit rester en mémoire
   try { if ((await api('/api/me')).email !== account.email) location.reload(); else onRoute(); } catch (e) { flash(e.message); }
 } });
-const members = createMembers({ h, icon, api, flash, modal: (...a) => showModal(...a), meta, redraw: () => { if (route.name === 'members') renderMain(); } });
+const proposals = createProposals({ h, icon, api, flash, fmtSize: n => fmtSize(n), go: x => go(x), sync: () => Promise.all([refreshList(), loadMeta()]), redraw: () => render() });
+const toValidate = () => isStudent() ? 0 : [...courses.values()].reduce((n, c) => n + arr(c.proposals).length, 0);   // notes d'élèves qui attendent une réponse
+const members = createMembers({ h, icon, api, flash, toValidate: () => proposals.review([...courses.values()], true), modal: (...a) => showModal(...a), meta, redraw: () => { if (route.name === 'members') renderMain(); } });
 
 const aiPage = createAI({ h, icon, api, flash, field: auth.field, meta, redraw: () => { if (route.name === 'account' && route.tab === 'ia') renderMain(); } });
 
@@ -716,7 +719,7 @@ function renderSide() {
     isStudent() ? null : h('button', { class: 'btn pri newbtn', onclick: () => newCourse('audio') }, icon('mic', 18), 'Enregistrer un cours'),
     h('nav', { class: 'nav', 'aria-label': 'Menu' }, nb('#/', 'home', 'Accueil', route.name === 'home'), nb('#/courses', 'list', 'Mes matières', IN_SUBJECTS.includes(route.name)),
       nb('#/review', 'cards', 'Réviser', route.name === 'review', due || null), isStudent() ? null : nb('#/ask', 'spark', 'Demander', route.name === 'ask'), nb('#/graph', 'graph', 'Graphe', route.name === 'graph'),
-      isStudent() ? null : nb('#/members', 'users', 'Élèves', route.name === 'members')),
+      isStudent() ? null : nb('#/members', 'users', 'Élèves', route.name === 'members', toValidate() || null)),
     h('button', { class: 'navbtn outbtn', onclick: logout }, icon('logout'), 'Se déconnecter'));
 }
 
@@ -809,6 +812,7 @@ function actionOf(a) {
     resume: () => ({ icon: 'mic', tag: 'À terminer', title: 'Transcription à reprendre : ' + c.title, text: 'Le son est sauvegardé, il reste une partie à transcrire.', label: 'Reprendre', fn: () => go('#/c/' + c.id + '/atelier') }),
     analyze: () => ({ icon: 'spark', tag: 'À terminer', title: 'Cours à analyser : ' + c.title, text: aiName() + ' en tirera le résumé, les chapitres, les fiches et le quiz.', label: 'Ouvrir le cours', fn: () => go('#/c/' + c.id + '/atelier') }),
     review: () => ({ icon: 'cards', tag: 'À réviser', title: plural(a.n, 'fiche à revoir', 'fiches à revoir') + ' aujourd’hui', text: 'Environ ' + Math.max(1, Math.round(a.n * .4)) + ' min, les plus utiles d’abord.', label: 'Commencer', fn: () => go('#/review') }),
+    validate: () => ({ icon: 'users', tag: 'À valider', title: plural(a.n, 'note proposée', 'notes proposées') + ' par tes élèves', text: 'Lis, puis accepte ou refuse.', label: 'Voir les notes', fn: () => go('#/members') }),
     practice: () => ({ icon: 'check', tag: 'En pratique', title: 'As-tu appliqué ton cours aujourd’hui ?', text: 'Coche tes actions de la semaine, juste en dessous.', label: 'Voir mes actions', fn: () => $('#practice').scrollIntoView({ block: 'center', behavior: 'smooth' }) }),
     continue: () => ({ icon: 'book', tag: 'Dernier cours', title: c.title, text: placeLabel(c) + ' · modifié ' + ago(c.updated || c.created), label: 'Continuer', fn: () => go('#/c/' + c.id) }),
     new: () => ({ icon: 'mic', tag: 'Pour commencer', title: 'Enregistre ton premier cours', text: 'Il sera transcrit, résumé et transformé en fiches.', label: 'Enregistrer un cours', fn: () => newCourse('audio') })
@@ -818,7 +822,7 @@ function viewHome() {
   if (!courses.size && (isStudent() || !meta.modules.length)) return viewWelcome();
   const open = meta.modules.filter(m => !m.closed), wk = weekStats(), practice = practiceList();
   const today = ymd(new Date()), todo = practice.some(c => c.actions.some(x => !x.days.includes(today)));
-  const [first, ...rest] = todayActions({ modules: isStudent() ? [] : open, courses: [...courses.values()], pending: isStudent() ? () => null : pendingOf, due: todayList().length, practice: todo }).map(actionOf);
+  const [first, ...rest] = todayActions({ modules: isStudent() ? [] : open, courses: [...courses.values()], pending: isStudent() ? () => null : pendingOf, due: todayList().length, practice: todo, proposed: toValidate() }).map(actionOf);
   const next = rest.filter(x => x.icon !== 'check').slice(0, 4);   // les actions à cocher ont déjà leur bloc sur la page
   if (pcLate() && !pcState.ready && !pcBusy) next.push({ icon: 'down', color: '#36a6e8', title: 'Copier la sauvegarde sur ce PC', text: 'La copie du jour n’est pas encore faite.', fn: pcGo });
   const hero = h('section', { class: 'rhero', style: '--sc:' + first.color }, h('div', { class: 'rh-body' }, h('span', { class: 'pill' }, first.tag), h('h2', { dir: 'auto' }, first.title), h('p', { class: 'rh-meta', dir: 'auto' }, first.text),
@@ -1723,7 +1727,7 @@ function captureHero(c) {
 function readSource(c) {
   const list = supportsOf(c), text = !!str(tx.get(c.id));
   return h('div', {}, list.length ? h('div', { class: 'card', id: 'sec-supports' }, h('h2', {}, 'Supports du professeur'), supportLinks(list.map(n => ({ c, n })))) : null,
-    text ? h('div', { class: 'card' }, h('h2', {}, 'Transcription'), h('p', { class: 'mute small' }, 'Écrite automatiquement pendant le cours : elle peut contenir des erreurs.'), listenView(c)) : list.length ? null : h('div', { class: 'card empty' }, h('p', {}, 'Ce cours n’a ni transcription ni support à lire.')));
+    text ? h('div', { class: 'card' }, h('h2', {}, 'Transcription'), h('p', { class: 'mute small' }, 'Écrite automatiquement pendant le cours : elle peut contenir des erreurs.'), listenView(c)) : list.length ? null : h('div', { class: 'card empty' }, h('p', {}, 'Ce cours n’a ni transcription ni support à lire.')), proposals.propose(c));
 }
 /* Onglet Source : le son, le texte, les supports et les notes d'un cours. Les consignes d'enregistrement ne s'affichent que pour un cours encore vide. */
 function viewSource(c) {
@@ -1738,7 +1742,7 @@ function viewSource(c) {
       h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
       h('button', { class: 'btn', onmousedown: e => e.preventDefault(), onclick: () => openRule(pickedText()) }, icon('check', 17), 'Corriger un mot partout'),
       fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null));
-  const sound = [text, importing ? null : marksCard(c)], supports = viewSupports(c), notes = viewNotes(c);
+  const sound = [text, importing ? null : marksCard(c)], supports = viewSupports(c), notes = [proposals.review([c]), viewNotes(c)];
   return h('div', {}, importing ? importHero(c) : empty ? captureHero(c) : null, c.analysis ? null : stepper(c), statusBanner(c),
     importing ? null : savedRecs(c).filter(isPartial).map(r => resumeBanner(c, r)),
     c.source === 'notes' && !hasText ? [supports, notes, sound] : [sound, supports, notes],

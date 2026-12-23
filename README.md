@@ -176,11 +176,14 @@ L'IA reçoit la transcription, les notes et les supports du cours. Elle ne reço
 - **Le son** est fermé au départ. Une case l'ouvre à tous les élèves : demande d'abord l'accord du professeur.
 - **Sa progression** (fiches, quiz, examens, jours cochés) est la sienne, et ne change pas la tienne.
 - **Mot de passe oublié** : l'appli n'envoie pas d'e-mail. Clique sur « Nouveau mot de passe » à côté de l'élève et envoie-lui le lien, valable une fois pendant 2 jours.
+- **Ses notes** : dans l'onglet « Source » d'un cours, il propose ses notes en photo, en PDF ou en texte (20 Mo par fichier, 5 en attente par cours). Rien n'est ajouté sans ton accord : l'accueil et la page « Élèves » t'annoncent les notes à valider. « Accepter » les ajoute au cours à son nom, et la prochaine analyse s'en sert ; « Refuser » efface le fichier. Il voit ta réponse au même endroit.
 - **Partir** : un élève peut effacer lui-même son compte et sa progression, dans « Mon compte », onglet Sécurité.
 
 Vingt échecs par adresse IP ou trente par adresse e-mail en dix minutes bloquent les essais. La progression des élèves est dans les sauvegardes, pas leurs comptes : sur un serveur neuf, copie aussi `/data/members.json`, sinon ils devront se réinscrire.
 
 **Choix technique** : la fin d'un accès est calculée à chaque requête (date de départ et durée), pas enregistrée ni contrôlée par une tâche. Changer la durée d'un module vaut ainsi pour tous, tout de suite. Un accès retiré garde une trace, sinon le lien de la classe le rouvrirait.
+
+**Choix technique** : une note proposée est gardée à part dans le cours (`server/proposals.js`), et non parmi les notes avec une marque « en attente ». L'analyse, la recherche et « Demander » lisent toutes les notes : un oubli dans l'une d'elles aurait suffi à utiliser un texte pas encore validé.
 
 **Choix technique** : les élèves ont leurs propres routes (`server/student.js`), et tout ce qui n'y figure pas leur est refusé. Vérifier le rôle dans chaque route existante aurait demandé moins de code, mais un oubli aurait ouvert un accès. Aucune de ces routes n'appelle l'IA : ton abonnement ne sert que tes propres demandes.
 
