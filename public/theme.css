@@ -478,3 +478,8 @@ body.resizing { cursor: col-resize; user-select: none; }
 
 /* mon compte */
 .me { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; } .me > div { flex: 1; min-width: 160px; } .me h2 { margin: 0; } .avatar.big { width: 64px; height: 64px; font-size: 24px; }
+
+/* supports du professeur */
+.doclist { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 10px; }
+.doc { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel2); color: var(--ink); font-weight: 600; text-decoration: none; } .doc:hover { border-color: var(--sc, var(--acc)); }
+.doc .ico { flex: none; color: var(--sc, var(--acc)); } .doc span { flex: 1; min-width: 0; overflow-wrap: anywhere; } .doc small { display: block; margin-top: 2px; color: var(--mute); font-weight: 400; }

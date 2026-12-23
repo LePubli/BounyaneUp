@@ -1,6 +1,6 @@
 'use strict';
 // Analyse d'un cours par Claude, via le CLI `claude -p` (ton abonnement, aucune API payante).
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -66,7 +66,7 @@ const ctx = c => `Matière : ${c.subject || 'non précisée'}. Titre : ${c.title
 // Termes validés du module (server/glossary.js) : Claude les reconnaît même mal transcrits et les écrit toujours pareil.
 const gloss = c => c.glossary ? `\nGLOSSAIRE DU MODULE (écris toujours ces termes ainsi, même s'ils sont mal transcrits) :\n${c.glossary}\n` : '';
 const pNotes = (txt, c) => `Voici un extrait de la transcription brute d'un cours (${ctx(c)}). Elle vient de la reconnaissance vocale : corrige mentalement les erreurs avec le contexte. Rédige des notes détaillées et fidèles sous forme de listes : définitions, noms propres, dates, références, exemples, arguments, avec leurs liens logiques. N'invente rien. Même langue que le cours (garde les termes arabes ou techniques d'origine).\n${gloss(c)}\nEXTRAIT :\n${txt}`;
-const FUSION = `\nLe contenu ci-dessous réunit la TRANSCRIPTION du cours et des NOTES d'élèves (les miennes et celles de camarades, nommées). Fusionne-les : la transcription reste la référence ; complète-la avec ce que les notes apportent (définitions, exemples, précisions, schémas décrits) ; corrige les erreurs de reconnaissance vocale grâce aux notes ; quand deux sources se contredisent sur un point important (date, chiffre, définition), signale-le entre parenthèses en nommant l'élève, par exemple (selon les notes de Sara : …) ; quand une information ne vient que des notes d'un élève, mentionne-le. N'invente rien.\n`;
+const FUSION = `\nLe contenu ci-dessous réunit selon les cas la TRANSCRIPTION du cours, des SUPPORTS donnés par le professeur et des NOTES d'élèves (les miennes et celles de camarades, nommées). Fusionne-les : la transcription et les supports du professeur font référence ; un support peut couvrir plus que ce cours : quand il y a une transcription, ne garde du support que ce qui se rapporte au cours ; complète-la avec ce que les notes apportent (définitions, exemples, précisions, schémas décrits) ; corrige les erreurs de reconnaissance vocale grâce aux notes ; quand deux sources se contredisent sur un point important (date, chiffre, définition), signale-le entre parenthèses en nommant la source, par exemple (selon les notes de Sara : …) ou (selon le support : …) ; quand une information ne vient que des notes d'un élève, mentionne-le. N'invente rien.\n`;
 const pA = (src, c, fusion) => `Tu es un assistant pédagogique. Voici la transcription brute d'un cours (${ctx(c)}).${fusion ? FUSION : ''} Elle vient de la reconnaissance vocale et peut contenir des erreurs (surtout sur les mots arabes et les noms propres) : corrige-les avec le contexte, sans rien inventer. Écris en français et garde les termes arabes ou techniques d'origine.
 ${gloss(c)}
 Réponds UNIQUEMENT par un objet JSON valide, sans texte autour, de cette forme :
@@ -108,7 +108,7 @@ async function explore(course, notes = []) {
   // sans vraie transcription, les chapitres suivent les notes importées
   const main = spoken.reduce((n, p) => n + p.text.length, 0) >= 80 ? spoken : notes.flatMap(n => readable(n.text).map(p => ({ ...p, t: null, note: n.id })));
   const extra = main === spoken ? notes.map(n => n.text).join('\n\n') : '';
-  const src = main.map((p, i) => `[#${i + 1}] ${p.text}`).join('\n') + (extra ? '\n\nNOTES COMPLÉMENTAIRES (pour les termes seulement) :\n' + extra : '');
+  const src = main.map((p, i) => `[#${i + 1}] ${p.text}`).join('\n') + (extra ? '\n\nSUPPORTS ET NOTES (pour les termes seulement) :\n' + extra : '');
   const R = parseJSON(await runClaude(pT(src.slice(0, 250000), course)));
   const seen = new Set();
   const chapters = L(R.chapters).map(k => ({ at: parseInt(k && k.at, 10), title: clip(S(k && k.title), 90), gist: clip(S(k && k.gist), 300) }))
@@ -118,15 +118,36 @@ async function explore(course, notes = []) {
 }
 
 /* ------------------------------ lecture des notes (PDF / photos) ------------------------------ */
-async function extractNote(buf, ext, author, course) {
-  const file = 'note.' + ext;
-  const prompt = `Le fichier ${file} (dans le dossier courant) contient des notes de cours (${ctx(course)}), écrites par ${author}. Elles peuvent être manuscrites, scannées ou tapées, en français avec parfois de l'arabe.
-Lis-le en entier avec l'outil Read${ext === 'pdf' ? ' (si le PDF dépasse 15 pages, lis-le par tranches de 15 pages avec le paramètre pages)' : ''}.
+const SLICE = 15, MAX_PAGES = 150, MAX_TEXT = 600000;   // pages lues à la fois par Claude, pages lues au plus, signes gardés d'un PDF tapé
+/** Nombre de pages d'un PDF (0 si pdftotext, de poppler, ne le lit pas) et son texte s'il est tapé. */
+async function typedText(buf) {
+  const raw = await new Promise(done => {
+    const child = execFile('pdftotext', ['-enc', 'UTF-8', '-', '-'], { maxBuffer: 64 * 1024 * 1024, timeout: 60000 }, (e, out) => done(e ? '' : out));
+    child.stdin.on('error', () => {}); child.stdin.end(buf);
+  });
+  const pages = raw.split('\f').length - 1, count = re => (raw.match(re) || []).length, letters = count(/\p{L}/gu);
+  // scanné, mal codé, ou avec de l'arabe (pdftotext en sépare souvent les lettres) : Claude lira les pages lui-même
+  if (letters < pages * 200 || count(/\uFFFD/g) > letters / 50 || count(/\p{Script=Arabic}/gu) > letters / 200) return { pages, text: '' };
+  // un paragraphe par bloc : les fins de ligne du PDF coupent les phrases
+  return { pages, text: raw.replace(/\f/g, '\n\n').split(/\n\s*\n/).map(x => x.replace(/(\p{L})-\n(?=\p{Ll})/gu, '$1').replace(/\s+/g, ' ').trim()).filter(x => /\p{L}/u.test(x)).join('\n\n') };
+}
+/** Lit une note ou un support. Renvoie { text, cut } ; cut : la fin du document n'a pas été lue. */
+async function extractNote(buf, ext, from, course, progress) {
+  const { pages, text } = ext === 'pdf' ? await typedText(buf) : { pages: 0, text: '' };
+  if (pages > SLICE && text) return { text: text.slice(0, MAX_TEXT), cut: text.length > MAX_TEXT };
+  const file = 'note.' + ext, last = Math.min(pages, MAX_PAGES), out = [];
+  for (let a = 1; a === 1 || a <= last; a += SLICE) {
+    const b = Math.min(a + SLICE - 1, last), part = pages > SLICE;
+    if (part) progress(`pages ${a} à ${b} sur ${pages}`);
+    const prompt = `Le fichier ${file} (dans le dossier courant) contient ${from} (${ctx(course)}). Le document peut être manuscrit, scanné ou tapé, en français avec parfois de l'arabe.
+${part ? `Lis seulement les pages ${a} à ${b} avec l'outil Read (paramètre pages : "${a}-${b}").` : `Lis-le en entier avec l'outil Read${ext === 'pdf' && !pages ? ' (si le PDF dépasse 15 pages, lis-le par tranches de 15 pages avec le paramètre pages)' : ''}.`}
 Retranscris tout le contenu utile en texte clair et structuré (titres, listes), fidèle à l'original : ne résume pas, n'invente rien, garde les termes arabes ou techniques d'origine, décris brièvement les schémas importants entre crochets, et écris [illisible] pour ce qui ne se lit pas.
 Réponds UNIQUEMENT par la transcription, sans commentaire.`;
-  const out = (await runClaude(prompt, 15 * 60 * 1000, { [file]: buf })).trim();
-  if (out.length < 20) throw new ClaudeError('Aucun texte lisible dans ce fichier.');
-  return out.slice(0, 90000);
+    out.push((await runClaude(prompt, 15 * 60 * 1000, { [file]: buf })).trim());
+  }
+  const all = out.join('\n\n').trim();
+  if (all.length < 20) throw new ClaudeError('Aucun texte lisible dans ce fichier.');
+  return { text: all, cut: pages > MAX_PAGES };
 }
 
 /* ------------------------------ synthèse d'un module ------------------------------ */
@@ -243,7 +264,7 @@ async function analyze(course, knownNames, progress, notes = []) {
   if (!hasT && !notes.length) throw new ClaudeError('Ajoute une transcription ou des notes lisibles pour lancer l’analyse.');
   const blocks = [];
   if (hasT) blocks.push('TRANSCRIPTION DU COURS (reconnaissance vocale) :\n' + await reduceLong(text, course, 'du cours', progress));
-  for (const n of notes) blocks.push(`NOTES DE ${n.author.toUpperCase()} (fichier « ${n.name} ») :\n` + await reduceLong(n.text, course, 'des notes de ' + n.author, progress));
+  for (const n of notes) blocks.push(`${n.title} (fichier « ${n.name} ») :\n` + await reduceLong(n.text, course, n.of, progress));
   const key = await markedPassages(course, 'key'), doubt = await markedPassages(course, 'doubt');
   if (key.length) blocks.push('PASSAGES MARQUÉS IMPORTANTS PAR L’ÉLÈVE (ils doivent figurer dans les points clés et les fiches) :\n' + key.join('\n'));
   if (doubt.length) blocks.push('PASSAGES QUE L’ÉLÈVE N’A PAS COMPRIS (explique-les plus clairement dans le résumé, sans rien inventer, et fais-en des fiches) :\n' + doubt.join('\n'));
