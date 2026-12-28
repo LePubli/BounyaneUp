@@ -26,7 +26,7 @@ after(async () => { await stop(); fs.rmSync(DATA, { recursive: true, force: true
 
 test('compte : inscription, connexion, réglages et mot de passe oublié', async () => {
   const session = async () => (await fetch(B + '/api/session')).json();
-  assert.deepEqual(await session(), { account: false, canReset: false });
+  assert.deepEqual(await session(), { account: false, canReset: false, open: true });
   assert.equal(await code('/api/account', ME), 401);
   assert.equal(await code('/api/ai/claude/test', {}), 401);
 
@@ -47,7 +47,7 @@ test('compte : inscription, connexion, réglages et mot de passe oublié', async
   assert.ok(!fs.readFileSync(FILE, 'utf8').includes('motdepasse1'));
   const meta = await (await fetch(B + '/api/meta', { headers: { cookie: mine } })).json();
   assert.deepEqual(meta.students.filter(x => x.me).map(x => x.name), ['Élève']);
-  assert.deepEqual(await session(), { account: true, canReset: false });
+  assert.deepEqual(await session(), { account: true, canReset: false, open: true });
 
   // connexion : « rester connecté » change la durée du cookie
   assert.equal(await code('/api/login', { email: ME.email, password: 'env1' }), 401);
@@ -75,7 +75,7 @@ test('compte : inscription, connexion, réglages et mot de passe oublié', async
   assert.equal(await code('/api/reset', { code: 'env1', password: 'motdepasse3' }), 403);
   await stop(); await start('env2');
   assert.equal((await me(alone)).status, 200);
-  assert.deepEqual(await session(), { account: true, canReset: true });
+  assert.deepEqual(await session(), { account: true, canReset: true, open: true });
   assert.equal(await code('/api/reset', { code: 'env1', password: 'motdepasse3' }), 403);
   const back = cookieOf(await post('/api/reset', { code: 'env2', password: 'motdepasse3' }));
   assert.deepEqual(await (await me(back)).json(), { name: 'Autre', email: 'neuf@exemple.fr', role: 'owner' });
