@@ -520,3 +520,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .zstrip { flex: none; height: 104px; margin: -18px -20px 6px; } .zstrip::before { background-size: 64px; -webkit-mask-image: linear-gradient(90deg, #00000080 30%, #000); mask-image: linear-gradient(90deg, #00000080 30%, #000); }
 .cv > .zhead { align-items: flex-end; min-height: 132px; margin-bottom: 14px; padding: 22px 26px; border-radius: 20px; } .zhead::before { background-size: 72px; }
 @media (max-width: 900px) { .zseal { display: none; } .zstrip { height: 84px; } .cv > .zhead { min-height: 0; padding: 20px 18px; } }
+
+/* Élèves : liens d'un module, création d'un compte ; onglet E-mails */
+.linkadd { margin-top: 10px; } .mrow .linkadd { flex-wrap: wrap; } .linkname { display: block; margin-top: 14px; font-size: .9rem; } .linkname + .linkbox { margin-top: 6px; }
+.linkfoot .durbox .sel, .linkfoot .durbox input { width: 200px; min-height: 38px; }
+.mlist + .btn, .mlist + .addform { margin-top: 14px; } .addform .accrow { margin-top: 12px; } .mailhint { margin: 14px 0 0; }
+.addform .sub-in { width: 100%; max-width: none; } .mailhint a, .mailsteps a { color: var(--acc); } .mrow .bookperm { flex-wrap: nowrap; }
+.guestnote { flex-wrap: wrap; } .guestnote .grow { flex: 1 1 240px; }
+.mailsteps { margin: 16px 0; padding-left: 20px; line-height: 1.7; } .mailon { gap: 12px; flex-wrap: wrap; } .mailon .grow { flex: 1; overflow-wrap: anywhere; }

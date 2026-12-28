@@ -105,7 +105,7 @@ Pose une question en français dans « Demander », sur tous tes cours ou sur un
 
 **Copie automatique** : une par jour dans `/data/backups`, les 7 dernières sont gardées (cours, transcriptions, texte des notes, fiches, réglages, questions). Elle protège d'une erreur, pas d'une panne du serveur, car elle est sur le même disque.
 
-**Sauvegarde complète** : dans « Mon compte », onglet Sauvegardes, télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe, le jeton Claude et les clés des autres IA n'y sont jamais.
+**Sauvegarde complète** : dans « Mon compte », onglet Sauvegardes, télécharge-la de temps en temps sur ton PC. Elle ajoute les fichiers de notes importés et, si tu le choisis, les enregistrements. Le mot de passe, le jeton Claude, les clés des autres IA et la boîte d'envoi n'y sont jamais.
 
 **Copie automatique sur ton PC** : au même endroit, choisis un dossier une seule fois (Chrome ou Edge). Chaque jour où tu ouvres l'appli sur ce PC, la sauvegarde y est copiée (7 gardées), avec les enregistrements terminés qui manquent. Si le navigateur redemande l'accès au dossier, choisis « Autoriser à chaque visite » ; sinon, l'accueil te propose de la copier. Supprimer un enregistrement dans l'appli ne le supprime pas du PC.
 
@@ -145,11 +145,12 @@ Pour les élèves, une case par module dans « Élèves » ouvre le livre, sans 
 
 ## Mon compte
 
-- **Créer le compte principal** : à la première ouverture, choisis ton nom, ton e-mail et un mot de passe, et entre le code du serveur (`APP_PASSWORD`). Ce compte gère les cours. Ensuite, `APP_PASSWORD` ne permet ni d'entrer ni de s'inscrire : les élèves passent par une invitation (voir « Élèves »).
+- **Créer le compte principal** : à la première ouverture, choisis ton nom, ton e-mail et un mot de passe, et entre le code du serveur (`APP_PASSWORD`). Ce compte gère les cours. Ensuite, `APP_PASSWORD` ne permet ni d'entrer ni de s'inscrire : les élèves ont leurs propres comptes (voir « Élèves »).
 - **Se connecter** : e-mail et mot de passe. « Rester connecté » garde la session 30 jours ; sinon elle s'arrête avec le navigateur, au plus tard après un jour.
-- **Les paramètres** (ton initiale, en haut à droite) : Profil, Sécurité, Préférences, IA et Sauvegardes. Un élève n'a que les trois premiers. Changer l'e-mail ou le mot de passe demande le mot de passe actuel. Changer le mot de passe, ou « Déconnecter les autres appareils », ferme les autres sessions.
+- **Les paramètres** (ton initiale, en haut à droite) : Profil, Sécurité, Préférences, IA, E-mails et Sauvegardes. Un élève n'a que les trois premiers. Changer l'e-mail ou le mot de passe demande le mot de passe actuel. Changer le mot de passe, ou « Déconnecter les autres appareils », ferme les autres sessions.
 - **Mot de passe oublié** : change `APP_PASSWORD`, redéploie, puis ouvre « Mot de passe oublié » pour entrer ce nouveau code et choisir un mot de passe. Tes cours ne bougent pas. Un code ne sert qu'une fois.
 - **IA** : voir « L'IA qui analyse ».
+- **E-mails** : voir « E-mails aux élèves ».
 
 **Choix technique** : comptes maison (`server/password.js`, scrypt), dans deux fichiers séparés : `/data/account.json` pour le compte principal (`server/account.js`), `/data/members.json` pour les élèves (`server/members.js`). Un service de connexion externe aurait ajouté une dépendance et sorti les adresses du serveur. Le jeton Claude n'est jamais saisi dans l'appli : Anthropic interdit de collecter les jetons d'abonnement d'autres personnes.
 
@@ -177,11 +178,20 @@ L'IA reçoit la transcription, les notes et les supports du cours. Elle ne reço
 
 ## Élèves
 
-1. Dans « Élèves », choisis la durée d'accès de chaque module : sans limite, de 1 semaine à 1 an, ou jusqu'à une date.
-2. Clique sur « Créer un lien » et envoie ce lien à ta classe. Il marche 30 jours, pour plusieurs élèves. « Nouveau lien » annule l'ancien, « Arrêter » le ferme.
-3. L'élève ouvre le lien, choisit son nom, son e-mail et son mot de passe, et arrive dans le module. S'il a déjà un compte, il se connecte et le module s'ajoute.
-4. Une fois inscrit, il apparaît dans la même page. « Donner un accès » lui ouvre un autre module, avec la durée de ton choix. « Retirer » le ferme, « Supprimer » efface son compte et sa progression.
+Dans « Élèves », choisis d'abord la durée d'accès de chaque module : sans limite, de 1 semaine à 1 an, ou jusqu'à une date. Il y a ensuite quatre façons d'ouvrir un module :
 
+| Façon | Ce que tu fais | Ce que fait la personne |
+|---|---|---|
+| **Créer le compte** | « Créer un compte élève » : nom, e-mail, module | Elle choisit son mot de passe avec un lien, valable une fois pendant 7 jours. |
+| **Valider une demande** | L'accueil t'annonce la demande : choisis le module, puis « Valider » ou « Refuser » | Elle s'inscrit sur la page de connexion, sans code. Elle ne voit rien avant ta validation. |
+| **Lien d'inscription** | Envoie-le à ta classe. Il marche 30 jours, pour plusieurs élèves | Elle crée son compte et entre tout de suite, sans validation. Avec un compte, elle se connecte et le module s'ajoute. |
+| **Lien sans compte** | Envoie-le, choisis sa durée (30 jours au départ) | Elle lit le module sans s'inscrire. |
+
+« Nouveau lien » annule l'ancien, « Arrêter » le ferme. Une case, en bas de la page, coupe les demandes sans invitation.
+
+Une fois inscrit, l'élève apparaît dans la même page. « Donner un accès » lui ouvre un autre module, avec la durée de ton choix. « Retirer » le ferme, « Supprimer » efface son compte et sa progression.
+
+- **Le lien sans compte** montre un seul module, avec les transcriptions et les supports PDF, à toute personne qui a l'adresse : ne le publie pas si le cours doit rester entre vous. Le son n'y est jamais, même ouvert aux élèves. Fiches, quiz et examen marchent, mais rien n'est gardé. « Arrêter » ferme aussi les pages déjà ouvertes.
 - **La durée du module** compte à partir du jour où chaque élève le rejoint. La changer vaut aussi pour les élèves déjà inscrits, sauf ceux à qui tu as donné une durée à part.
 - **La durée d'un élève** repart d'aujourd'hui à chaque changement.
 - **À la fin**, le module se ferme pour l'élève, qui voit un message avec la date. Sa progression est gardée si tu rouvres l'accès. Le lien de la classe ne rouvre ni un accès terminé, ni un accès retiré. Le compte principal garde toujours l'accès à tout.
@@ -189,17 +199,35 @@ L'IA reçoit la transcription, les notes et les supports du cours. Elle ne reço
 - **Ce qu'il ne voit pas** : tes notes personnelles, tes marqueurs, tes scores, « Demander », les réglages. L'analyse a lu tes notes : le résumé peut donc en reprendre des idées et citer leur auteur.
 - **Le son** est fermé au départ. Une case l'ouvre à tous les élèves : demande d'abord l'accord du professeur.
 - **Sa progression** (fiches, quiz, examens, jours cochés) est la sienne, et ne change pas la tienne.
-- **Mot de passe oublié** : l'appli n'envoie pas d'e-mail. Clique sur « Nouveau mot de passe » à côté de l'élève et envoie-lui le lien, valable une fois pendant 2 jours.
+- **Mot de passe oublié** : clique sur « Nouveau mot de passe » à côté de l'élève. Il reçoit le lien par e-mail si une boîte d'envoi est connectée ; sinon, envoie-le-lui. Il est valable une fois pendant 2 jours.
 - **Ses notes** : dans l'onglet « Source » d'un cours, il propose ses notes en photo, en PDF ou en texte (20 Mo par fichier, 5 en attente par cours). Rien n'est ajouté sans ton accord : l'accueil et la page « Élèves » t'annoncent les notes à valider. « Accepter » les ajoute au cours à son nom, et la prochaine analyse s'en sert ; « Refuser » efface le fichier. Il voit ta réponse au même endroit.
 - **Partir** : un élève peut effacer lui-même son compte et sa progression, dans « Mon compte », onglet Sécurité.
 
 Vingt échecs par adresse IP ou trente par adresse e-mail en dix minutes bloquent les essais. La progression des élèves est dans les sauvegardes, pas leurs comptes : sur un serveur neuf, copie aussi `/data/members.json`, sinon ils devront se réinscrire.
+
+**Choix technique** : un visiteur sans compte passe par les mêmes routes qu'un élève (`server/student.js`), avec une session signée par une clé propre au lien. Une page publique à part aurait doublé les règles de visibilité, donc les risques d'oubli.
 
 **Choix technique** : la fin d'un accès est calculée à chaque requête (date de départ et durée), pas enregistrée ni contrôlée par une tâche. Changer la durée d'un module vaut ainsi pour tous, tout de suite. Un accès retiré garde une trace, sinon le lien de la classe le rouvrirait.
 
 **Choix technique** : une note proposée est gardée à part dans le cours (`server/proposals.js`), et non parmi les notes avec une marque « en attente ». L'analyse, la recherche et « Demander » lisent toutes les notes : un oubli dans l'une d'elles aurait suffi à utiliser un texte pas encore validé.
 
 **Choix technique** : les élèves ont leurs propres routes (`server/student.js`), et tout ce qui n'y figure pas leur est refusé. Vérifier le rôle dans chaque route existante aurait demandé moins de code, mais un oubli aurait ouvert un accès. Aucune de ces routes n'appelle l'IA : ton abonnement ne sert que tes propres demandes.
+
+## E-mails aux élèves
+
+Au départ, l'appli n'envoie aucun e-mail : elle te donne les liens à transmettre. Pour qu'ils partent seuls, connecte une boîte dans « Mon compte », onglet E-mails. Un essai part vers ton adresse, et le réglage n'est gardé que s'il réussit.
+
+| Boîte | Coût (relevé le 28/12/2026) | Ce qu'il faut |
+|---|---|---|
+| Gmail | Gratuit, avec une limite d'envois par jour | La validation en deux étapes, puis un [mot de passe d'application](https://myaccount.google.com/apppasswords). |
+| Brevo | Gratuit jusqu'à [300 e-mails par jour](https://www.brevo.com/free-smtp-server) | Un compte, une adresse d'expéditeur validée et une clé SMTP. |
+| Autre boîte | Selon ton hébergeur | Serveur SMTP, port (465 ou 587), identifiant et mot de passe. |
+
+Un e-mail part quand tu crées un compte, valides une demande ou envoies un nouveau mot de passe, et quand un élève s'inscrit avec une invitation. Toi, tu en reçois un à chaque demande de compte. Un envoi raté ne bloque rien : la page donne la raison et le lien à transmettre.
+
+Les liens des e-mails reprennent l'adresse de l'appli au moment de la connexion de la boîte. Si tu changes de domaine, retire la boîte et reconnecte-la.
+
+**Choix technique** : un petit client SMTP (`server/mail.js`) plutôt que `nodemailer`, car le serveur n'a aucune dépendance à installer. Il refuse toute connexion non chiffrée. Le réglage est dans `/data/mail.json`, lisible par le serveur seul, pour ne pas avoir à redéployer.
 
 ## Enregistrements audio
 
@@ -231,10 +259,11 @@ npm test                                                                        
 | Audio non sauvegardé | Survole la pastille pour voir la raison : navigateur trop ancien, serveur injoignable… |
 | Le disque du serveur est plein | Supprime d'anciens sons dans « Mes enregistrements » : l'envoi reprend tout seul. |
 | Transcription incomplète | Clique sur « Reprendre ». Sur un PC lent, choisis le modèle « Rapide ». |
+| Le serveur d'envoi ne répond pas | Ton hébergeur bloque peut-être le port : essaie 587 au lieu de 465 avec « Autre boîte », ou demande-lui de l'ouvrir. |
 | Envoi refusé derrière un proxy | Autorise des requêtes d'au moins 4 Mo (`client_max_body_size 4m;` avec Nginx). |
 
 ## Notes
 
 - Le premier lancement télécharge le modèle Whisper (≈250 Mo, mis en cache ensuite).
-- Données : volume Docker `data` (cours, audio, comptes et clés des IA). Voir « Sauvegardes et PDF ».
+- Données : volume Docker `data` (cours, audio, comptes, clés des IA et boîte d'envoi). Voir « Sauvegardes et PDF ».
 - Si l'analyse dit « Claude n'est pas connecté » : vérifie `CLAUDE_CODE_OAUTH_TOKEN`, puis « Tester la connexion » dans l'onglet IA.
