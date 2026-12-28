@@ -29,7 +29,7 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 - **Accueil** : une seule action en avant selon le jour (enregistrer le cours, terminer un cours resté en plan, préparer celui de demain, réviser, cocher ta pratique), puis la suite et tes statistiques. L'ordre est fixé dans `public/today.js`.
 - **Mes matières** : tes matières et leurs modules, avec **Mes enregistrements** et **Organiser** juste en dessous. **Mon compte**, **Élèves** et **Se déconnecter** s'ouvrent avec ton initiale, en haut à droite. Sur ordinateur, « Se déconnecter » est aussi en bas du menu.
 - **Un module** : Cours, Prochain cours, Synthèse, Examen et glossaire.
-- **Un cours** : Comprendre (résumé, chapitres, carte mentale, mise en pratique), Réviser (fiches, quiz) et Source (son, texte, supports, notes). Le lecteur reste en bas quand tu changes de page.
+- **Un cours** : un onglet par sujet (Résumé, Points clés, Chapitres, Carte, Notions, Pratique, Fiches, Quiz) et Source (son, texte, supports, notes). Avant l'analyse, seuls Résumé et Source s'affichent. Le lecteur reste en bas quand tu changes de page.
 - **Pendant un enregistrement** : un écran épuré avec le temps, l'état du son, « Important », « Pas compris » et « Terminer le cours ». « Revenir à l'appli » n'arrête rien.
 - **Sur téléphone** : la barre du bas donne Accueil, Matières, Enregistrer, Réviser et Demander. Le graphe s'ouvre depuis un module ou un cours.
 
@@ -40,7 +40,7 @@ Sans domaine : laisse `DOMAIN=localhost`, puis depuis ton PC `ssh -L 8000:localh
 3. **Transcription** : le texte apparaît au fil du cours.
 4. **Analyse** : à l'arrêt, le résumé, les fiches, la mindmap et le quiz sont générés automatiquement.
 
-**Supports du professeur** : dans l'onglet « Source » d'un cours, dépose les PDF (ou photos) donnés par ton professeur, puis lance l'analyse. Claude s'en sert comme référence, au même titre que la transcription. Ils se rouvrent depuis « Comprendre » et depuis la page du module, et les chapitres et les réponses de « Demander » peuvent y renvoyer. Un PDF déjà importé dans tes notes devient un support : change son auteur en « Professeur (support) ». Limites : 40 Mo par fichier, 20 supports et notes par cours.
+**Supports du professeur** : dans l'onglet « Source » d'un cours, dépose les PDF (ou photos) donnés par ton professeur, puis lance l'analyse. Claude s'en sert comme référence, au même titre que la transcription. Ils se rouvrent depuis « Résumé » et depuis la page du module, et les chapitres et les réponses de « Demander » peuvent y renvoyer. Un PDF déjà importé dans tes notes devient un support : change son auteur en « Professeur (support) ». Limites : 40 Mo par fichier, 20 supports et notes par cours.
 
 **Lecture d'un PDF** : jusqu'à 15 pages, Claude le lit lui-même, schémas compris. Au-delà, un PDF tapé sans arabe est repris tel quel (`pdftotext`), sans consommer ton abonnement pour la lecture. Un long PDF scanné ou avec de l'arabe est lu par Claude 15 pages à la fois, dans la limite de 150 pages : compte plusieurs minutes.
 
@@ -81,7 +81,7 @@ Dans l'onglet « Source » d'un cours, sélectionne un mot mal transcrit puis «
 
 ## Mise en pratique
 
-À chaque analyse, Claude relève une ou deux actions concrètes dites ou clairement appelées par le cours, sans avis religieux de sa part. Tu peux retirer une action ou ajouter la tienne dans l'onglet « Comprendre ». L'accueil montre celles du dernier cours de chaque module, avec les sept jours de la semaine à cocher. Relancer l'analyse garde les actions déjà cochées ou ajoutées à la main. Pour un cours analysé avant cette version : « Chercher des actions ».
+À chaque analyse, Claude relève une ou deux actions concrètes dites ou clairement appelées par le cours, sans avis religieux de sa part. Tu peux retirer une action ou ajouter la tienne dans l'onglet « Pratique ». L'accueil montre celles du dernier cours de chaque module, avec les sept jours de la semaine à cocher. Relancer l'analyse garde les actions déjà cochées ou ajoutées à la main. Pour un cours analysé avant cette version : « Chercher des actions ».
 
 ## Graphe des notions
 
@@ -123,11 +123,11 @@ Pour une copie automatique, seule la deuxième commande change : `tar -xzf /data
 
 Pour remettre les enregistrements copiés sur le PC, copie le contenu de leur dossier `audio` dans `/data/audio` (`docker cp audio/. cours-studio:/data/audio/`). L'écoute remarche ; une transcription interrompue ne peut plus reprendre là où elle s'était arrêtée.
 
-**PDF** : « Livret du cours », « Fiches en PDF » et « Livre du module » ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF » comme destination ; pour une impression sur papier, garde « Couleur ». Laisse « Graphiques d'arrière-plan » coché.
+**PDF** : « Télécharger le PDF », en haut de la page d'un cours (son livret) ou d'un module (son livre), quel que soit l'onglet, dès qu'un cours est analysé. Les fiches seules sont dans l'onglet « Fiches », bouton « Fiches en PDF ». Ces boutons ouvrent la fenêtre d'impression du navigateur. Choisis « Enregistrer au format PDF » comme destination ; pour une impression sur papier, garde « Couleur ». Laisse « Graphiques d'arrière-plan » coché.
 
-Le livret d'un cours contient la couverture, le résumé en cartes, la carte mentale en pleine page, les points clés, le glossaire, les chapitres, les notions, la mise en pratique, les fiches et le quiz avec ses réponses. Une partie sans contenu n'apparaît pas. Chaque branche de la carte mentale a sa couleur, reprise dans le résumé, les points clés, les notions et les fiches ; dans le livret d'un module, chaque cours a la sienne. Un texte qu'aucune branche ne réclame reste gris. Une carte trop dense se répartit sur plusieurs pages. L'impression ne marche pas dans l'appli Android : utilise le navigateur.
+Le livret d'un cours contient la couverture, le résumé en cartes, la carte mentale en pleine page, les points clés, le glossaire, les chapitres, les notions, la mise en pratique, les fiches et le quiz avec ses réponses. Une partie sans contenu n'apparaît pas. Chaque branche de la carte mentale a sa couleur, reprise dans le résumé, les points clés, les notions et les fiches ; dans le livret d'un module, chaque cours a la sienne. Un texte qu'aucune branche ne réclame reste gris. Une carte trop dense se répartit sur plusieurs pages. L'appli Android ne sait pas créer de PDF : elle affiche un message qui renvoie vers Chrome.
 
-**Livre du module** : bouton dans l'onglet « Synthèse » d'un module, proposé tout seul quand tu le clôtures. Le PDF contient un sommaire cliquable, la synthèse et la carte du module, un chapitre par cours, le glossaire et toutes les fiches. Trois ajouts sont à cocher, décochés à chaque ouverture : les notes personnelles, la transcription et les PDF du professeur (150 pages au plus par document, reproduites en images). La même fenêtre donne un PDF par cours, un clic par cours car le navigateur n'enregistre qu'un fichier par fenêtre d'impression, et un livret court sans le détail des cours. Un cours sans analyse n'est pas dans le livre.
+**Livre du module** : bouton « Télécharger le PDF » en haut du module, proposé tout seul quand tu le clôtures. Le PDF contient un sommaire cliquable, la synthèse et la carte du module, un chapitre par cours, le glossaire et toutes les fiches. Trois ajouts sont à cocher, décochés à chaque ouverture : les notes personnelles, la transcription et les PDF du professeur (150 pages au plus par document, reproduites en images). La même fenêtre donne un PDF par cours, un clic par cours car le navigateur n'enregistre qu'un fichier par fenêtre d'impression, et un livret court sans le détail des cours. Un cours sans analyse n'est pas dans le livre.
 
 Pour les élèves, une case par module dans « Élèves » ouvre le livre, sans les trois ajouts. Elle évite de proposer le livre, mais ne cache pas les cours : un élève les lit déjà dans l'appli et peut télécharger leurs livrets.
 
