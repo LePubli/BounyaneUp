@@ -10,6 +10,7 @@ const { AIError } = ai;
 const createAccount = require('./account');
 const createMembers = require('./members');
 const createStudent = require('./student');
+const createMail = require('./mail');
 const createProposals = require('./proposals');
 const pages = require('./pages');
 const { gradeCard, countReview, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
@@ -281,6 +282,18 @@ for (const mo of meta.modules) for (const job in JOBS) if (['queued', 'analyzing
 
 /* ------------------------------ authentification ------------------------------ */
 const members = createMembers({ dataDir: DATA, sessionSecret: process.env.SESSION_SECRET, newId, hasModule: id => !!moduleOf(id), isOwnerEmail: b => account.isEmail(b) });
+const mail = createMail({ dataDir: DATA });
+/** Prévient un élève ; renvoie 'sent', 'off' ou la raison de l'échec. */
+function notify({ kind, name, email, moduleId, token, until }) {
+  const by = account.info().name, mo = moduleOf(moduleId), course = mo ? ' Tu as accès au module « ' + mo.name + ' ».' : '', hi = 'Bonjour ' + name + ',';
+  const end = until && 'Ce lien sert une seule fois, jusqu’au ' + new Date(until).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }) + '.';
+  return mail.send({ to: email, ...{
+    created: { subject: 'Ton compte Rihla est créé', lines: [hi, by + ' t’a créé un compte sur Rihla pour suivre ses cours.' + course, 'Il te reste à choisir ton mot de passe. ' + end], button: ['Choisir mon mot de passe', 'mot-de-passe/' + token] },
+    accepted: { subject: 'Ton compte Rihla est validé', lines: [hi, by + ' a validé ton compte.' + course, 'Connecte-toi avec ton e-mail et le mot de passe que tu as choisi.'], button: ['Me connecter', 'connexion'] },
+    welcome: { subject: 'Bienvenue sur Rihla', lines: [hi, 'Ton inscription est confirmée.' + course, 'Pour revenir, connecte-toi avec ton e-mail et ton mot de passe.'], button: ['Ouvrir Rihla', 'connexion'] },
+    reset: { subject: 'Ton nouveau mot de passe Rihla', lines: [hi, by + ' t’envoie un lien pour choisir un nouveau mot de passe. ' + end], button: ['Choisir mon mot de passe', 'mot-de-passe/' + token] }
+  }[kind] });
+}
 const sign = (user, v) => crypto.createHmac('sha256', user.secret()).update(v).digest('hex');
 // Jeton de session : « échéance[k][-élève].signature » ; « k » pour « rester connecté », sans élève pour le compte principal.
 function newToken(user, keep) { const v = Date.now() + (keep ? 30 : 1) * 864e5 + (keep ? 'k' : '') + (user.id && '-' + user.id); return v + '.' + sign(user, v); }
@@ -424,29 +437,47 @@ async function api(req, res, url) {
     saveMeta();
   };
 
-  if (p === '/api/session' && m === 'GET') return send(res, 200, { account: account.exists, canReset: account.canReset });
+  if (p === '/api/session' && m === 'GET') return send(res, 200, { account: account.exists, canReset: account.canReset, open: members.open });
   const NO_INVITE = 'Cette invitation n’est pas valable ou a expiré. Demande un nouveau lien.', inviteView = inv => { const mo = moduleOf(inv.moduleId); return { moduleId: mo.id, module: mo.name, subject: (meta.subjects.find(x => x.id === mo.subjectId) || {}).name || '', by: account.info().name, rule: members.rule(mo.id) }; };
   const im = p.match(/^\/api\/invites\/([A-Za-z0-9-]{1,40})$/);
   if (im && m === 'GET') { // ce que montre la page d'inscription avant de créer un compte
     if (await checkPassword(() => members.invite(im[1]), NO_INVITE, 404)) send(res, 200, inviteView(members.invite(im[1])));
     return;
   }
-  if (p === '/api/signup' && m === 'POST') { // le premier compte gère les cours et demande le code du serveur ; les suivants sont des élèves invités
+  if (p === '/api/signup' && m === 'POST') { // le premier compte gère les cours et demande le code du serveur ; les suivants sont des élèves, invités ou qui demandent un compte
     const b = await readBody(req, 4096);
     if (!account.exists) {
       if (!await checkPassword(() => account.isCode(b.code), 'Le code du serveur est incorrect.', 403)) return;
       const error = await account.signup(b); if (error) return send(res, 400, { error });
       syncMe(); return send(res, 201, account.info(), sessionCookie(account, true));
     }
+    if (!b.code && members.open) { // sans invitation : une demande, que le compte principal valide. Cinq essais par adresse IP en dix minutes
+      const key = 'demande ' + ipOf(req), old = attempts.get(key), a = old && Date.now() - old.t < 10 * 60e3 ? old : { n: 0, t: Date.now() }; attempts.set(key, a);
+      if (a.n++ >= 5) return send(res, 429, { error: 'Trop d\'essais, réessaie dans quelques minutes.' });
+      const { error, user } = await members.signup(b); if (error) return send(res, 400, { error });
+      const who = user.info(); mail.send({ to: account.info().email, subject: 'Un élève demande un compte', lines: [who.name + ' (' + who.email + ') demande un compte sur Rihla.', 'Valide ou refuse sa demande dans la page « Élèves ».'], button: ['Voir la demande', 'members'] });
+      return send(res, 202, { pending: true });
+    }
     if (!await checkPassword(() => members.invite(b.code), NO_INVITE, 403)) return;
-    const { error, user } = await members.signup(b, members.invite(b.code)); if (error) return send(res, 400, { error });
+    const inv = members.invite(b.code), { error, user } = await members.signup(b, inv); if (error) return send(res, 400, { error });
+    notify({ kind: 'welcome', ...user.info(), moduleId: inv.moduleId });
     return send(res, 201, user.info(), sessionCookie(user, true));
   }
   if (p === '/api/login' && m === 'POST') {
     const b = await readBody(req, 4096), user = account.isEmail(b) ? account : members.byEmail(b);
     // adresse inconnue : le même calcul est fait, pour ne pas la révéler par le temps de réponse
-    if (await checkPassword(async () => await (user || account).isPassword(b.password) && !!user, 'E-mail ou mot de passe incorrect.', 401, b.email)) send(res, 200, { ok: true }, sessionCookie(user, !!b.keep));
+    if (await checkPassword(async () => await (user || account).isPassword(b.password) && !!user, 'E-mail ou mot de passe incorrect.', 401, b.email)) {
+      if (user.pending) send(res, 403, { error: 'Ton compte attend encore d’être validé par la personne qui gère les cours.' });
+      else send(res, 200, { ok: true }, sessionCookie(user, !!b.keep));
+    }
     return;
+  }
+  if (p === '/api/guest' && m === 'POST') { // lien de partage d'un module, sans compte
+    const b = await readBody(req, 1024); if (!await checkPassword(() => members.guest(b.code), 'Ce lien n’est plus ouvert. Demande un nouveau lien à la personne qui te l’a envoyé.', 404)) return;
+    const guest = members.guest(b.code), [moduleId] = guest.modules, me = sessionUser(req);
+    if (me === account || (me && me.modules.includes(moduleId))) return send(res, 200, { moduleId });   // déjà l'accès : la session en cours reste
+    if (me && me.role === 'student' && !b.leave) return send(res, 409, { error: 'Ouvrir ce lien ferme ta session.' });
+    return send(res, 200, { moduleId }, sessionCookie(guest, true));
   }
   if (p === '/api/reset' && m === 'POST') { // élève : lien reçu ; compte principal : nouveau code du serveur
     const b = await readBody(req, 4096), user = b.token ? members.resetUser(b.token) : account;
@@ -459,6 +490,7 @@ async function api(req, res, url) {
   const user = sessionUser(req);
   if (!user) return send(res, 401, { error: 'Connexion requise.' });
   if (p === '/api/me') return send(res, 200, user.info());
+  if (user.role === 'guest') return student(req, res, url, p, user);   // sans compte : ni réglages, ni invitation
   const own = p.match(/^\/api\/account(?:\/(password|sessions|delete))?$/);
   if (own && m === 'POST') {
     const b = await readBody(req, 4096), confirm = () => checkPassword(() => user.isPassword(b.current), 'Le mot de passe actuel est incorrect.', 403);
@@ -483,10 +515,12 @@ async function api(req, res, url) {
   /* ---------- à partir d'ici : compte principal seulement ---------- */
   const em = p.match(/^\/api\/members(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+)(?:\/([a-zA-Z0-9]+))?)?)?$/);
   if (em) {
-    const out = members.handle(m, em.slice(1), ['POST', 'PATCH'].includes(m) ? await readBody(req, 16384) : {});
-    if (m === 'DELETE' && em[1] && !em[2] && out[0] === 200) proposals.forget(em[1]);
-    return send(res, ...out);
+    const [code, out, notice] = members.handle(m, em.slice(1), ['POST', 'PATCH'].includes(m) ? await readBody(req, 16384) : {});
+    if (m === 'DELETE' && em[1] && !em[2] && code === 200) proposals.forget(em[1]);
+    if (notice) out.mail = await notify(notice);
+    return send(res, code, out);
   }
+  if (p === '/api/mail') return send(res, ...await mail.handle(m, m === 'POST' ? await readBody(req, 4096) : {}, account.info().email));
   const aim = p.match(/^\/api\/ai(?:\/([a-z]{2,20})(?:\/(test))?)?$/);
   if (aim) return send(res, ...await ai.handle(m, aim[1], aim[2], ['POST', 'PATCH'].includes(m) ? await readBody(req, 4096) : {}));
 
@@ -497,7 +531,7 @@ async function api(req, res, url) {
   const bm = p.match(/^\/api\/backups(?:\/([a-z0-9.-]+))?$/);
   if (bm && m === 'GET') return backup.handle(res, bm[1], url.searchParams.get('audio') === '1', send);
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || '', courses.values(), meta.modules));
-  if (p === '/api/meta' && m === 'GET') return send(res, 200, { ...meta, ai: ai.name() });
+  if (p === '/api/meta' && m === 'GET') return send(res, 200, { ...meta, ai: ai.name(), asking: members.asking, mail: mail.on });
   const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score|prep))?)?$/);
   if (mdm) {
     const id = mdm[1], act = mdm[2];

@@ -55,7 +55,7 @@ test('invitation et inscription', async () => {
   assert.deepEqual((await req('/api/invites/' + code.toLowerCase(), 'GET', null, '')).body, { moduleId: mod, module: 'Qana’a', subject: '', by: 'Prof', rule: null });
 
   // le code du serveur n'ouvre plus d'inscription, et une adresse ne sert qu'une fois
-  for (const bad of ['essai', '', old]) assert.equal((await req('/api/signup', 'POST', { ...SARA, code: bad }, '')).status, 403);
+  for (const bad of ['essai', 'FAUX', old]) assert.equal((await req('/api/signup', 'POST', { ...SARA, code: bad }, '')).status, 403);
   for (const bad of [{ email: 'PROF@exemple.fr' }, { password: 'court' }, { name: '' }]) assert.equal((await req('/api/signup', 'POST', { ...SARA, code, ...bad }, '')).status, 400);
   const made = await Promise.all([1, 2].map(() => req('/api/signup', 'POST', { ...SARA, code }, '')));
   assert.deepEqual(made.map(r => r.status).sort(), [201, 400]);

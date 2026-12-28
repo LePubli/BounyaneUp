@@ -4,7 +4,7 @@ const crypto = require('crypto');
 const { promisify } = require('util');
 const scrypt = promisify(crypto.scrypt);
 
-const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/;
 const sha = s => crypto.createHash('sha256').update(String(s)).digest();
 const same = (a, b) => a.length === b.length && crypto.timingSafeEqual(a, b);
 const mailOf = b => String(b.email || '').trim().toLowerCase().slice(0, 200);
