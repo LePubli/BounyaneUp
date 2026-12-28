@@ -6,6 +6,8 @@ on:
   push:
     branches: [main]
     paths: ['mobile/**', '.github/workflows/android.yml']
+  pull_request:          # construit l'APK sans le publier
+    paths: ['mobile/**', '.github/workflows/android.yml']
   workflow_dispatch:
 
 permissions:
@@ -41,10 +43,14 @@ jobs:
           rm -f drawable*/splash.png mipmap-*/ic_launcher*
           cp -r ../../../../../res/. .
 
-      - name: Autoriser le micro (capture de cours en direct)
+      - name: Ajouter le code Android de Rihla (téléchargements, écran allumé)
+        working-directory: mobile
+        run: cp android-src/*.java android/app/src/main/java/fr/lepublicitaire/coursstudio/
+
+      - name: Autoriser le micro et, avant Android 10, l'écriture dans « Téléchargements »
         working-directory: mobile/android/app/src/main
         run: |
-          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' AndroidManifest.xml
+          sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />#' AndroidManifest.xml
           grep -n "uses-permission" AndroidManifest.xml
 
       - name: Construire l'APK
@@ -64,6 +70,7 @@ jobs:
           retention-days: 30
 
       - name: Ajouter l'APK au site (bouton de téléchargement dans l'appli)
+        if: github.event_name != 'pull_request'
         run: |
           mkdir -p public/downloads
           cp cours-studio.apk public/downloads/cours-studio.apk
@@ -75,6 +82,7 @@ jobs:
           git push origin HEAD:main
 
       - name: Publier l'APK dans les Releases (lien de téléchargement fixe)
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest

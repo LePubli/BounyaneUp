@@ -1,5 +1,7 @@
 /* Rihla — interface. Capture audio + Whisper dans le navigateur, analyse par l'IA choisie côté serveur. */
 import { AudioSaver, readSlice } from './recorder.js';
+import { openSound } from './decode.js';
+import { inApp, hasNative, native } from './native.js';
 import { stamp, readable, locate, around, addPassage, plain } from './passages.js';
 import { findFixes, applyFixes, correct, dirOf } from './terms.js';
 import { NAME, NAME_AR, ICON } from './brand.js';
@@ -19,7 +21,8 @@ import { todayActions } from './today.js';
 const SVGNS = 'http://www.w3.org/2000/svg';
 const $ = (s, r = document) => r.querySelector(s);
 const SR = 16000;
-const MEDIA = 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.mp4,.mkv,.aac,.flac';
+const MEDIA = 'audio/*,video/*,.mp3,.m4a,.wav,.ogg,.opus,.webm,.mp4,.mkv,.aac,.flac,application/ogg';
+const onPhone = /Android|iPhone|iPad/i.test(navigator.userAgent);
 const canTab = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 
 /* ============================== helpers ============================== */
@@ -91,6 +94,13 @@ function download(name, text, mime = 'text/plain') {
   const a = h('a', { href: URL.createObjectURL(new Blob([text], { type: mime + ';charset=utf-8' })), download: name.replace(/[\\/:*?"<>|]+/g, ' ') });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 3000);
 }
+
+// L'appli Android n'enregistre que les fichiers du serveur, et seulement depuis la version de décembre 2026 : sans ce message, le bouton ne ferait rien.
+if (inApp) document.addEventListener('click', e => {
+  const a = e.target.closest?.('a[download]'); if (!a || (hasNative && !a.href.startsWith('blob:'))) return;
+  e.preventDefault();
+  flash(hasNative ? 'Ce fichier s’enregistre depuis le navigateur : ouvre ' + location.host + ' dans Chrome.' : 'Cette version de l’application ne sait pas télécharger. Ouvre ' + location.host + ' dans Chrome, puis installe la nouvelle version depuis « Mon compte ».');
+});
 
 /* ============================== texte riche : paragraphes, mots importants en gras surligné ============================== */
 const unmd = s => str(s).replace(/\*\*/g, '').replace(/\s+/g, ' ');
@@ -341,7 +351,7 @@ function updateModelUI() {
 }
 
 /* ============================== capture audio ============================== */
-const rec = { active: false, stopping: false, courseId: null, kind: null, t0: 0, stream: null, ctx: null, node: null, analyser: null, chunks: [], len: 0, queue: [], busy: false, pendingSec: 0, level: 0, wake: null, unlock: null, saver: null, audio: null, audioErr: '', pos: 0, gap: false };
+const rec = { active: false, stopping: false, courseId: null, kind: null, t0: 0, stream: null, ctx: null, node: null, analyser: null, chunks: [], len: 0, queue: [], busy: false, pendingSec: 0, level: 0, wake: null, unlock: null, saver: null, audio: null, audioErr: '', pos: 0, gap: false, late: false };
 const HALLU = /^(sous[- ]?titr\w*.*|merci d'avoir (regard|écout)\w*.*|abonnez[- ]vous.*|amara\.org.*|(sous[- ]titres?|subtitles?) (par|by).*|à bientôt.*|\*[^*]*\*|\[[^\]]*\]|\([^)]*\)|♪.*|\.+|…+)$/i;
 function cleanText(t) {
   t = str(t).replace(/\s+/g, ' ');
@@ -373,16 +383,22 @@ async function startListening(kind, stream) {
     const node = new AudioWorkletNode(ctx, 'pcm'), analyser = ctx.createAnalyser(); analyser.fftSize = 256; analyser.smoothingTimeConstant = .75;
     src.connect(analyser); src.connect(node);
     node.port.onmessage = e => { rec.audio?.push(e.data); rec.chunks.push(e.data); rec.len += e.data.length; drain(false); };
-    Object.assign(rec, { active: true, stopping: false, courseId: c.id, kind, t0: Date.now(), stream, ctx, node, analyser, chunks: [], len: 0, queue: [], pendingSec: 0, audio, audioErr, pos: 0, gap: false });
+    Object.assign(rec, { active: true, stopping: false, courseId: c.id, kind, t0: Date.now(), stream, ctx, node, analyser, chunks: [], len: 0, queue: [], pendingSec: 0, audio, audioErr, pos: 0, gap: false, late: false });
   } catch (e) { stream.getTracks().forEach(t => t.stop()); flash('Audio impossible à initialiser : ' + e.message); return; }
   stream.getTracks().forEach(t => t.addEventListener('ended', () => stopListening()));
   if (!tx.has(c.id)) tx.set(c.id, '');
-  try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {}
+  await keepAwake();
   navigator.locks?.request('cs-rec', () => new Promise(r => rec.unlock = r));
   rec.saver = setInterval(saveAll, 10000);
   ensureModel().catch(e => flash('Whisper : ' + e.message));
   render(); tickUI();
 }
+// Écran éteint, le téléphone coupe le micro.
+async function keepAwake() {
+  if (hasNative) return native('awake', { on: true }).catch(console.error);
+  try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function letSleep() { if (hasNative) native('awake', { on: false }).catch(console.error); rec.wake?.release().catch(() => {}); rec.wake = null; }
 function flatten() { const out = new Float32Array(rec.len); let o = 0; for (const c of rec.chunks) { out.set(c, o); o += c.length; } return out; }
 // Où couper : au moment le plus silencieux entre 16 s et 28 s, pour ne pas trancher un mot.
 function quietCut(pcm) {
@@ -400,10 +416,13 @@ function drain(force) {
     const rest = flat.slice(cut); rec.chunks = rest.length ? [rest] : []; rec.len = rest.length;
   }
 }
+const MAX_LAG = 600;                       // secondes de son en attente de transcription
 function submit(pcm) {
   const from = rec.pos / SR; rec.pos += pcm.length;
   if (rec.gap) return; // Whisper est tombé : le son est sauvegardé, la suite se fera avec « Reprendre »
   const dur = pcm.length / SR;
+  // appareil trop lent : garder tout le cours en mémoire finirait par fermer la page. Le son est sur le serveur, la suite se transcrit à la fin.
+  if (rec.audio && !rec.audio.error && rec.pendingSec > MAX_LAG) { rec.queue = []; rec.gap = rec.late = true; return; }
   rec.queue.push({ pcm: isSilent(pcm) ? null : pcm, from, dur }); rec.pendingSec += dur; pumpAsr();
 }
 async function pumpAsr() {
@@ -482,13 +501,15 @@ async function stopListening() {
   const saved = rec.audio ? rec.audio.finish() : null;
   drain(true);
   while (rec.queue.length || rec.busy) { await sleep(300); if (!rec.busy && rec.queue.length) pumpAsr(); }
-  const audioOk = await saved, gap = rec.gap;
+  const audioOk = await saved, gap = rec.gap, late = rec.late && audioOk, recId = rec.audio?.id;
   if (rec.audio && !audioOk) flash('Audio incomplet : ' + rec.audio.error);
-  clearInterval(rec.saver); try { rec.unlock?.(); } catch {} try { rec.wake?.release(); } catch {}
+  clearInterval(rec.saver); try { rec.unlock?.(); } catch {} letSleep();
   try { await rec.ctx.close(); } catch {}
   rec.active = false; rec.stopping = false; rec.stream = null; rec.audio = null; dirty.add(id);
   await saveAll(); await refreshList().catch(() => {}); render();
-  if (gap) flash('Le son est sauvegardé, mais la transcription est incomplète : clique sur « Reprendre ».');
+  const c = courses.get(id), r = late && c && savedRecs(c).find(x => x.id === recId);
+  if (r) await resumeRec(c, r);
+  else if (gap) flash('Le son est sauvegardé, mais la transcription est incomplète : clique sur « Reprendre ».');
   else if (countWords(tx.get(id)) >= 15) await runAnalyze(id, true);
   else flash('Pas assez de texte capté pour lancer l’analyse.');
 }
@@ -505,7 +526,7 @@ function updateCount() {
 function tickUI() {
   if (!rec.active) return;
   const tm = $('#timer'); if (tm) tm.textContent = stamp((Date.now() - rec.t0) / 1000);
-  const lag = $('#lagchip'); if (lag) { lag.textContent = rec.pendingSec > 3 ? 'Retard de transcription : ' + Math.round(rec.pendingSec) + ' s' : 'Transcription à jour'; lag.className = 'chip' + (rec.pendingSec > 40 ? ' warn' : ' ok'); }
+  const lag = $('#lagchip'); if (lag) { lag.textContent = rec.late ? 'La suite sera transcrite à la fin' : rec.pendingSec > 3 ? 'Retard de transcription : ' + Math.round(rec.pendingSec) + ' s' : 'Transcription à jour'; lag.className = 'chip' + (rec.pendingSec > 40 ? ' warn' : ' ok'); }
   const ac = $('#audchip');
   if (ac) {
     const a = rec.audio, bad = !a || a.error;
@@ -1736,6 +1757,7 @@ function viewSource(c) {
     h('div', { class: 'row', style: 'margin-top:14px' },
       h('button', { id: 'anabtn', class: 'btn' + (c.analysis ? '' : ' pri'), disabled: (str(tx.get(c.id)).length < 80 && !arr(c.notes).length) || isBusy(c) || importing, onclick: () => runAnalyze(c.id) }, icon('spark'), c.analysis ? 'Relancer l’analyse' : 'Analyser avec ' + aiName()),
       h('button', { class: 'btn', onclick: () => download(c.title + ' - transcription.txt', tx.get(c.id) || '') }, icon('down'), 'Exporter le texte'),
+      savedRecs(c).filter(r => !isLive(r)).map((r, i, l) => h('a', { class: 'btn', href: recUrl(c, r) + '?dl=1', download: '' }, icon('down'), 'Télécharger le son' + (l.length > 1 ? ' ' + (i + 1) : ''))),
       h('button', { class: 'btn', onmousedown: e => e.preventDefault(), onclick: () => openRule(pickedText()) }, icon('check', 17), 'Corriger un mot partout'),
       fixes.length ? h('button', { class: 'btn', onclick: () => openFixes(c, fixes) }, icon('check', 17), 'Corriger ' + fixes.length + (fixes.length > 1 ? ' termes' : ' terme')) : null));
   const sound = [text, importing ? null : marksCard(c)], supports = viewSupports(c), notes = [proposals.review([c]), viewNotes(c)];
@@ -1829,7 +1851,7 @@ function viewRecordings() {
       h('div', { class: 'row' }, h('a', { class: 'rectitle', href: '#/c/' + c.id + '/atelier', dir: 'auto' }, c.title), h('span', { class: 'chip' + (live || isPartial(r) ? ' warn' : ' ok') }, live ? 'En cours' : isPartial(r) ? 'Transcrit jusqu’à ' + stamp(r.tr) : 'Transcrit')),
       h('p', { class: 'mute small', dir: 'auto' }, [placeLabel(c), REC_KIND[r.kind], r.name, new Date(r.created).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }), stamp(r.dur), fmtSize(r.size)].filter(Boolean).join(' · ')),
       h('div', { class: 'row' }, live ? null : h('button', { class: 'btn sm', onclick: () => playAt(c, r.base) }, icon('play', 14), 'Écouter'), !live && isPartial(r) ? h('button', { class: 'btn sm pri', disabled: rec.active || !!imp, onclick: () => resumeRec(c, r) }, 'Reprendre la transcription') : null,
-        h('a', { class: 'btn sm', href: recUrl(c, r) + '?dl=1' }, icon('down', 15), 'Télécharger'), del));
+        h('a', { class: 'btn sm', href: recUrl(c, r) + '?dl=1', download: '' }, icon('down', 15), 'Télécharger'), del));
   }));
 }
 
@@ -1846,24 +1868,32 @@ async function importAudio(file) {
   const c = cur(); if (!c || rec.active || imp) { flash('Termine d’abord l’écoute ou l’import en cours.'); return; }
   if (file.size > 1.5e9) { flash('Fichier trop volumineux (max 1,5 Go).'); return; }
   const id = c.id; imp = { id, name: file.name, pct: 0, phase: 'Lecture du fichier…', cancel: false }; render();
-  let pcm;
+  let saver = null, whole = null;
+  const phase = (t, pct) => { imp.phase = t; imp.pct = pct; impUI(); };
+  const drop = () => { if (!saver) return; saver.fail('Import annulé'); return api(saver.url, { method: 'DELETE' }).catch(() => {}); };   // pas de son tronqué sur le serveur
+  try { saver = await AudioSaver.open(id, 'import', file.name); } catch (e) { flash('Audio non sauvegardé : ' + e.message + '. La transcription continue.'); }
   try {
-    const ctx = new AudioContext({ sampleRate: SR });
-    const ab = await ctx.decodeAudioData(await file.arrayBuffer()); ctx.close();
-    pcm = toMono(ab);
-  } catch (e) { imp = null; render(); flash('Impossible de lire ce fichier : ' + (e.message || 'format non pris en charge') + '. Essaie mp3, m4a, wav ou mp4.'); return; }
-  imp.phase = 'Sauvegarde du son…'; impUI();
-  let saver = null;
-  try {
-    saver = await AudioSaver.open(id, 'import', file.name);
-    await saver.pushAll(pcm, () => imp.cancel);
-  } catch (e) { flash('Audio non sauvegardé : ' + e.message + '. La transcription continue.'); saver = null; }
-  if (imp.cancel) { // import annulé avant la fin : pas de son tronqué
-    imp = null; if (saver) { saver.fail('Import annulé'); await api(saver.url, { method: 'DELETE' }).catch(() => {}); }
-    await refreshList().catch(() => {}); render(); return;
+    const sound = saver && await openSound(file).catch(e => { console.error(e); return null; });
+    if (sound) for await (const pcm of sound.blocks()) {
+      await saver.pushAll(pcm, () => imp.cancel); if (imp.cancel || saver.error) break;
+      phase('Préparation du son…', Math.min(1, saver.samples / SR / sound.duration));
+    } else {
+      const ctx = new AudioContext({ sampleRate: SR });
+      whole = toMono(await ctx.decodeAudioData(await file.arrayBuffer()).finally(() => ctx.close()));
+      if (saver) await saver.pushAll(whole, () => imp.cancel);
+    }
+    if (saver && !saver.error && !imp.cancel && !saver.samples) throw new Error('aucun son dans ce fichier');
+  } catch (e) { await drop(); imp = null; await refreshList().catch(() => {}); render(); flash('Impossible de lire ce fichier : ' + (e.message || 'format non pris en charge') + '. Essaie mp3, m4a, wav ou mp4.'); return; }
+  if (saver && !imp.cancel) {
+    let ok; saver.finish().then(x => { ok = x; });
+    while (ok === undefined && !imp.cancel) { phase('Envoi du son vers ton serveur…' + (saver.stalled ? ' ' + saver.stalled : ''), saver.savedTo * SR / saver.samples); await sleep(300); }
+    if (ok === false) { const why = saver.error; await drop(); imp = null; await refreshList().catch(() => {}); render(); flash('Envoi du son impossible : ' + why); return; }
   }
-  // l'envoi se termine pendant la transcription : une coupure du réseau ne la bloque pas
-  await transcribeAll({ audio: saver && { id: saver.id, base: saver.base }, saver, from: 0, total: pcm.length / SR, read: (a, b) => pcm.slice(Math.round(a * SR), Math.round(b * SR)) });
+  if (imp.cancel) { await drop(); imp = null; await refreshList().catch(() => {}); render(); return; }
+  imp.pct = 0;
+  // le son est relu depuis le serveur, comme pour une reprise : rien de long ne reste en mémoire, et un autre appareil peut continuer
+  if (saver) { whole = null; await transcribeAll({ audio: { id: saver.id, base: saver.base }, from: 0, total: saver.samples / SR, read: (a, b) => readSlice(id, saver.id, a, b) }); }
+  else await transcribeAll({ from: 0, total: whole.length / SR, read: (a, b) => whole.slice(Math.round(a * SR), Math.round(b * SR)) });
 }
 // Reprend une transcription interrompue à partir du son gardé sur le serveur.
 async function resumeRec(c, r) {
@@ -1874,8 +1904,8 @@ async function resumeRec(c, r) {
   await transcribeAll({ audio: r, from: r.tr, total: r.dur, read: (a, b) => readSlice(c.id, r.id, a, b) });
 }
 // Boucle commune à l'import et à la reprise. read(a, b) rend le son entre deux instants (secondes).
-async function transcribeAll({ audio, saver, from, total, read }) {
-  const id = imp.id, t0 = Date.now(); let saved = !saver; if (saver) saver.finish().then(ok => { saved = true; if (!ok) flash('Audio incomplet : ' + saver.error); });
+async function transcribeAll({ audio, from, total, read }) {
+  const id = imp.id, t0 = Date.now();
   let pos = from, n = 0, failure = '';
   imp.phase = 'Chargement du modèle Whisper…'; impUI(); updateModelUI();
   try {
@@ -1891,7 +1921,6 @@ async function transcribeAll({ audio, saver, from, total, read }) {
       if (++n % 4 === 0) saveAll();
     }
   } catch (e) { failure = e.message || 'erreur inconnue'; }
-  while (!saved && !(imp.cancel && saver.stalled)) { imp.phase = 'Fin de la sauvegarde du son…' + (saver.stalled ? ' ' + saver.stalled : ''); impUI(); await sleep(300); }
   const cancelled = imp.cancel; imp = null; dirty.add(id); await saveAll(); await refreshList().catch(() => {}); render();
   if (failure) flash('Transcription arrêtée : ' + failure + (audio ? '. Le son est gardé, tu peux reprendre.' : ''));
   else if (cancelled) flash('Transcription mise en pause : le texte déjà transcrit est conservé.');
@@ -2207,8 +2236,10 @@ async function init() {
 }
 addEventListener('hashchange', () => auth.isOpen() ? auth.onHash() : onRoute());
 addEventListener('beforeunload', e => { if (rec.active || imp) { e.preventDefault(); e.returnValue = ''; } });
-document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && rec.active && !rec.wake) { try { rec.wake = await navigator.wakeLock?.request('screen'); } catch {} } });
+// le navigateur retire le maintien de l'écran quand la page passe en arrière-plan
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rec.active && rec.wake?.released !== false) keepAwake(); });
 // Sans carte graphique exploitable, Whisper « small » tourne à peu près en temps réel (1 h de cours = 1 h d'attente) :
 // on démarre alors sur « base », environ 3 à 4 fois plus rapide, tant que tu n'as pas choisi un autre modèle.
-const gpuReady = detectGpu().then(g => { if (!g.gpu && !localStorage.getItem('cs-model')) modelKey = 'base'; });
+// Sur téléphone aussi : « small » prend trop de mémoire à côté de l'enregistrement.
+const gpuReady = detectGpu().then(g => { if ((!g.gpu || onPhone) && !localStorage.getItem('cs-model')) modelKey = 'base'; });
 (async () => { try { await gpuReady; await api('/api/me'); await init(); } catch { /* la page de connexion est déjà ouverte */ } })();
