@@ -13,7 +13,7 @@ const createStudent = require('./student');
 const createMail = require('./mail');
 const createProposals = require('./proposals');
 const pages = require('./pages');
-const { gradeCard, countReview, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
+const { gradeCard, countReview, clearCard, resetTargets, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
 const createAudio = require('./audio');
 const glossary = require('./glossary');
 const createAsk = require('./ask');
@@ -532,6 +532,13 @@ async function api(req, res, url) {
   if (bm && m === 'GET') return backup.handle(res, bm[1], url.searchParams.get('audio') === '1', send);
   if (p === '/api/search' && m === 'GET') return send(res, 200, search(url.searchParams.get('q') || '', courses.values(), meta.modules));
   if (p === '/api/meta' && m === 'GET') return send(res, 200, { ...meta, ai: ai.name(), asking: members.asking, mail: mail.on });
+  if (p === '/api/progress/reset' && m === 'POST') {   // fiches et quiz à repasser : seuls la progression et les scores partent, pas les questions
+    const b = await readBody(req, 1024), list = resetTargets([...courses.values()], b);
+    if (!list) return send(res, 400, { error: 'Choisis un cours ou un module, et ce qu’il faut remettre à zéro.' });
+    if (!list.length) return send(res, 404, { error: 'Cours introuvable' });
+    for (const c of list) { if (b.cards) (c.cards || []).forEach(clearCard); if (b.quiz) c.quizScores = []; persist(c); }
+    return send(res, 200, { ok: true });
+  }
   const mdm = p.match(/^\/api\/meta\/modules(?:\/([a-f0-9]{10})(?:\/(synthesize|close|reopen|exam|score|prep))?)?$/);
   if (mdm) {
     const id = mdm[1], act = mdm[2];

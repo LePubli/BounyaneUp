@@ -75,6 +75,7 @@ Dans l'onglet « Source » d'un cours, sélectionne un mot mal transcrit puis «
 ## Révision et préparation
 
 - **Dose du jour** : 20 fiches par jour au départ, réglable dans « Réviser ». Les fiches ratées passent en premier, puis celles en retard, puis les nouvelles. Relancer une analyse garde la progression des fiches dont la question n'a pas changé.
+- **Tout repasser** : « Remettre à zéro » dans l'onglet « Fiches » ou « Quiz » d'un cours, ou pour tout un module dans son onglet « Cours ». Les fiches redeviennent nouvelles et les scores de quiz sont effacés, définitivement. Les questions, les scores d'examen et le compte de fiches du jour ne changent pas, et aucune analyse n'est relancée. Le bouton n'apparaît que s'il y a quelque chose à effacer. Un élève ne remet à zéro que sa propre progression.
 - **Jours de cours** : choisis-les dans l'onglet « Prochain cours » du module. La veille et le jour même, l'accueil te le rappelle et les fiches de ce module passent devant. Le rappel s'affiche dans l'appli : il n'y a pas de notification sur le téléphone ni d'e-mail.
 - **Prochain cours** : « Préparer le prochain cours » demande à Claude un rappel du dernier cours, tes points fragiles (fiches ratées, erreurs d'examen, passages pas compris) et des questions à poser au professeur.
 - **Marqueurs** : pendant l'écoute, « Important » et « Pas compris » notent l'instant exact. Tu retrouves ces moments dans l'onglet « Source », avec le son, et Claude en tient compte dans l'analyse.
