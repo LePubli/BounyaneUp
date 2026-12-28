@@ -125,6 +125,33 @@ test('la progression de chacun est séparée, et survit à une nouvelle analyse 
   assert.equal(Object.values((await req('/api/meta', 'GET', null, sara)).body.activity)[0], 2);
 });
 
+test('remettre à zéro : chacun ses fiches et ses quiz, par cours ou par module, sans toucher au reste', async () => {
+  const c = '/api/courses/' + shared, get = async as => (await req(c, 'GET', null, as)).body, reset = (body, as) => req('/api/progress/reset', 'POST', body, as);
+  await req(c + '/cards/0/review', 'POST', { ok: true }); await req(c + '/cards/1/review', 'POST', { ok: false });
+  for (const as of [owner, sara]) {
+    for (const bad of [{}, { course: shared }, { cards: true }]) assert.equal((await reset(bad, as)).status, 400);
+    assert.equal((await reset({ course: 'ffffffffffff', cards: true }, as)).status, 404);
+  }
+  assert.equal((await reset({ course: hidden, cards: true }, sara)).status, 404); assert.equal((await reset({ module: other, quiz: true }, sara)).status, 404);
+
+  // l'élève : les fiches d'abord, le quiz reste ; le compte principal garde sa progression
+  const before = await get(sara);
+  assert.equal((await reset({ course: shared, cards: true }, sara)).status, 200);
+  let mine = await get(sara);
+  assert.ok(mine.cards.every(k => !k.box && !k.due && !k.miss)); assert.deepEqual(mine.cards.map(k => k.q), before.cards.map(k => k.q));
+  assert.equal(mine.quizScores.length, 1); assert.deepEqual(mine.actions, before.actions);
+  let prof = await get(owner); assert.deepEqual([prof.cards[0].box, prof.cards[1].miss, prof.quizScores.length], [1, 1, 1]);
+
+  // le compte principal : tout le module, sans toucher à l'élève ni à l'autre module
+  await req(`/api/courses/${hidden}/quiz`, 'POST', { score: 1 });
+  assert.equal((await reset({ module: mod, cards: true, quiz: true })).status, 200);
+  prof = await get(owner);
+  assert.ok(prof.cards.length && prof.cards.every(k => !k.box && !k.due && !k.miss)); assert.deepEqual([prof.quizScores, prof.status.stage], [[], 'done']); assert.ok(prof.analysis.quiz.length);
+  assert.equal((await req('/api/courses/' + hidden)).body.quizScores.length, 1); assert.equal((await get(sara)).quizScores.length, 1);
+  assert.equal((await reset({ course: shared, quiz: true }, sara)).status, 200); assert.deepEqual((await get(sara)).quizScores, []);
+  assert.equal((await req('/api/meta', 'GET', null, sara)).body.modules[0].scores.length, 1, 'les scores d’examen restent');
+});
+
 test('accès aux modules, son, nouveau mot de passe et suppression', async () => {
   const [me] = (await req('/api/members')).body.members, url = '/api/members/' + me.id;
   // un second module, par invitation puis retiré

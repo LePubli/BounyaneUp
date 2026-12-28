@@ -3,7 +3,7 @@
 // Il peut proposer des notes (proposals.js). Il voit les cours analysés de ses modules, sans les notes personnelles, les marqueurs ni les scores du compte principal. Sa progression est la sienne.
 // Un visiteur entré par un lien de partage (rôle « guest ») voit la même chose pour un seul module, sans le son. Il peut essayer fiches, quiz et examen : la réponse est calculée, rien n'est gardé.
 // Aucune de ces routes ne fait appel à Claude : l'abonnement ne sert que les demandes de son titulaire.
-const { gradeCard, countReview, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
+const { gradeCard, countReview, resetTargets, quizEntry, examEntry, setDay, DAY_RE } = require('./study');
 
 module.exports = function createStudent({ courses, proposals, getMeta, members, send, readBody, audio, sendNote, search, light }) {
   const canSee = (user, c) => !!c && !!c.analysis && user.modules.includes(c.moduleId);
@@ -53,6 +53,13 @@ module.exports = function createStudent({ courses, proposals, getMeta, members, 
     if (m === 'GET' && path === '/api/courses') return send(res, 200, visible(user).map(c => courseFor(user, c)));
     if (m === 'GET' && path === '/api/search') return send(res, 200, search(url.searchParams.get('q') || '', visible(user).map(c => courseFor(user, c, true)), modulesOf(user).map(mo => moduleFor(user, mo))));
 
+    if (m === 'POST' && path === '/api/progress/reset') {
+      const b = await readBody(req, 1024), list = resetTargets(visible(user), b);
+      if (!list) return send(res, 400, { error: 'Choisis un cours ou un module, et ce qu’il faut remettre à zéro.' });
+      if (!list.length) return send(res, 404, { error: 'Cours introuvable' });
+      for (const c of list) { if (b.cards) delete p.cards[c.id]; if (b.quiz) delete p.quiz[c.id]; }
+      return done(200, { ok: true });
+    }
     const ms = path.match(/^\/api\/meta\/modules\/([a-f0-9]{10})\/score$/);
     if (ms && m === 'POST') {
       const mo = modulesOf(user).find(x => x.id === ms[1]); if (!mo) return send(res, 404, { error: 'Module introuvable' });

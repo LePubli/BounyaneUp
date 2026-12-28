@@ -14,6 +14,10 @@ function countReview(activity) {
   activity[k] = (activity[k] || 0) + 1;
   const keys = Object.keys(activity).sort(); while (keys.length > 120) delete activity[keys.shift()];
 }
+/** Remet une fiche à zéro : elle redevient nouvelle, donc à revoir tout de suite. */
+function clearCard(card) { card.box = 0; card.due = 0; delete card.miss; }
+/** Cours visés par une remise à zéro { course | module, cards, quiz }, parmi ceux que la personne peut voir ; null si la demande est incomplète. */
+const resetTargets = (list, b) => (b.course || b.module) && (b.cards === true || b.quiz === true) ? list.filter(c => b.course ? c.id === b.course : c.moduleId === b.module) : null;
 /** Score d'un quiz, ou null s'il est impossible. */
 function quizEntry(c, { score }) {
   const total = ((c.analysis && c.analysis.quiz) || []).length;
@@ -29,4 +33,4 @@ function examEntry(mo, { at, answers }) {
 /** Coche ou décoche un jour ; « day » doit déjà respecter DAY_RE. */
 const setDay = (days, { day, on }) => [...days.filter(d => d !== day), ...(on ? [day] : [])].sort().slice(-400);
 
-module.exports = { gradeCard, countReview, quizEntry, examEntry, setDay, DAY_RE };
+module.exports = { gradeCard, countReview, clearCard, resetTargets, quizEntry, examEntry, setDay, DAY_RE };

@@ -57,6 +57,7 @@ const ICONS = {
   upload: '<path d="M12 16V5M7 9l5-5 5 5M5 20h14"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
   logout: '<path d="M10 4H5v16h5M15 8l4 4-4 4M19 12H9"/>',
+  undo: '<path d="M4 5v5h5"/><path d="M4.6 10A8 8 0 1 1 4 14"/>',
   spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
   list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
   book: '<path d="M5 4h10a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h10"/>',
@@ -1674,7 +1675,8 @@ function viewModule(mo) {
     cours: () => [mo.closed || isStudent() ? null : h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', onclick: () => newCourse('audio', mo.id) }, icon('mic', 18), 'Enregistrer un cours'), h('button', { class: 'btn', onclick: () => newCourse('notes', mo.id) }, icon('book', 17), 'À partir d’un support ou de notes'), h('button', { class: 'btn ghost', onclick: () => go('#/members') }, icon('users', 17), 'Inviter des élèves')),
       list.length ? courseRows(list) : h('div', { class: 'card empty' }, h('h2', {}, 'Aucun cours dans ce module'), h('p', {}, isStudent() ? 'Les cours apparaissent ici dès qu’ils sont analysés.' : 'Enregistre ton premier cours, ou pars d’un support ou de tes notes.')),
       supports.length ? h('div', { class: 'card', style: 'margin-top:16px' }, h('h2', {}, 'Supports du professeur'), supportLinks(supports, true)) : null,
-      done.length ? h('div', { class: 'stats' }, t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')) : null],
+      done.length ? h('div', { class: 'stats' }, t(done.length, 'cours analysés', 'var(--acc)'), t(concepts.size, 'notions distinctes', 'var(--warm)'), t(nCards, 'fiches de révision', 'var(--rose)')) : null,
+      h('div', { class: 'row', style: 'margin-top:16px' }, resetBtn('Remettre les fiches et les quiz du module à zéro', list, { module: mo.id }, { cards: true, quiz: true }))],
     prochain: () => prepCard(mo, done),
     synthese: () => [hero, body],
     examen: () => [examCard(mo, done), glossaryCard(mo)]
@@ -2013,10 +2015,23 @@ const COURSE_PARTS = {
   fiches: tabFiches,
   quiz: tabQuiz
 };
+/* Bouton qui remet à zéro les fiches, les quiz ou les deux, pour un cours ou un module. Absent s'il n'y a rien à effacer, et sans compte : rien n'est gardé. */
+const seenCards = list => list.flatMap(c => arr(c.cards)).filter(k => k.due).length;
+function resetBtn(label, list, target, what) {
+  const cards = what.cards ? seenCards(list) : 0, scores = what.quiz ? list.reduce((n, c) => n + arr(c.quizScores).length, 0) : 0;
+  if (isGuest() || !cards && !scores) return null;
+  const lost = [cards ? 'la progression de ' + plural(cards, 'fiche', 'fiches') : '', scores ? plural(scores, 'score de quiz', 'scores de quiz') : ''].filter(Boolean).join(' et ');
+  return h('button', { class: 'btn ghost', onclick: async () => {
+    if (!confirm(label + ' ?\n\nCela efface ' + lost + ', c’est définitif. Les questions restent les mêmes.')) return;
+    try { await api('/api/progress/reset', { method: 'POST', body: { ...target, ...what } }); } catch (e) { return flash(e.message); }
+    for (const c of list) { if (what.cards) { arr(c.cards).forEach(k => { k.box = 0; k.due = 0; delete k.miss; }); rv = null; } if (what.quiz) { c.quizScores = []; quiz = null; } }
+    flash('✓ Remis à zéro. Tu peux tout repasser.'); render();
+  } }, icon('undo', 17), label);
+}
 let allCards = '';                         // cours dont toutes les fiches sont affichées
 function tabFiches(c) {
   const due = dueList(c.id).length, list = arr(c.cards), shown = allCards === c.id ? list : list.slice(0, 6);
-  return h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Fiches'), h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', disabled: !list.length, onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + list.length + ')'), h('button', { class: 'btn', onclick: () => printCards(c) }, icon('down'), 'Fiches en PDF'), h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
+  return h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Fiches'), h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', disabled: !list.length, onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + list.length + ')'), h('button', { class: 'btn', onclick: () => printCards(c) }, icon('down'), 'Fiches en PDF'), h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)'), resetBtn('Remettre les fiches à zéro', [c], { course: c.id }, { cards: true }), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
       h('div', { class: 'fcs' }, shown.map(f => { const el = h('button', { class: 'fc', onclick: () => el.classList.toggle('flip') }, h('div', {}, h('div', { class: 'f', dir: 'auto' }, f.q), h('div', { class: 'b', dir: 'auto' }, f.a))); return el; })),
       shown.length < list.length ? h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => { allCards = c.id; renderMain(); } }, 'Voir les ' + list.length + ' fiches') : null));
 }
@@ -2024,7 +2039,8 @@ function tabQuiz(c) {
   const qs = c.analysis.quiz;
   if (!qs.length) return h('div', { class: 'card empty' }, 'Pas de quiz pour ce cours.');
   if (!quiz || quiz.id !== c.id) quiz = { id: c.id, i: 0, score: 0, picked: null };
-  if (quiz.i >= qs.length) return h('div', { class: 'card empty' }, h('h2', {}, 'Score : ' + quiz.score + ' / ' + qs.length), scoreList(c.quizScores), h('button', { class: 'btn pri', onclick: () => { quiz = null; renderMain(); } }, 'Recommencer'));
+  const wipe = resetBtn('Remettre le quiz à zéro', [c], { course: c.id }, { quiz: true });
+  if (quiz.i >= qs.length) return h('div', { class: 'card empty' }, h('h2', {}, 'Score : ' + quiz.score + ' / ' + qs.length), scoreList(c.quizScores), h('div', { class: 'row', style: 'justify-content:center' }, h('button', { class: 'btn pri', onclick: () => { quiz = null; renderMain(); } }, 'Recommencer'), wipe));
   const q = qs[quiz.i], ans = Math.min(q.answer, q.choices.length - 1);
   return h('div', { class: 'card' }, h('div', { class: 'eyebrow' }, 'Question ' + (quiz.i + 1) + ' sur ' + qs.length),
     h('h2', { dir: 'auto', style: 'font-size:22px;margin:8px 0 14px' }, q.q),
@@ -2033,7 +2049,7 @@ function tabQuiz(c) {
       quiz.i++; quiz.picked = null;
       if (quiz.i >= qs.length) try { c.quizScores = await api('/api/courses/' + c.id + '/quiz', { method: 'POST', body: { score: quiz.score } }); } catch (e) { flash('Score non enregistré : ' + e.message); }
       renderMain();
-    } }, quiz.i + 1 >= qs.length ? 'Voir le score' : 'Question suivante')) : null);
+    } }, quiz.i + 1 >= qs.length ? 'Voir le score' : 'Question suivante')) : quiz.i || !wipe ? null : h('div', { class: 'row', style: 'margin-top:12px' }, wipe));
 }
 
 /* ---------- mindmap ---------- */
