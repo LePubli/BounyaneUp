@@ -19,10 +19,9 @@ setTimeout(() => { console.log('TROP LONG'); process.exit(1) }, 400000);
   await wait(4000); await guide(true); console.log('MODALE', await p.evaluate(() => [document.querySelector('#modal')?.innerText, document.querySelector('#toast')?.textContent].join(' | ').replace(/\n/g, ' ').slice(0, 400)));
   await p.click('text=Cours en salle ou dictée'); await p.waitForSelector('#timer', { timeout: 15000 });
   await wait(9000); console.log('MICRO', await p.textContent('#audchip'));
-  const at = await p.evaluate(() => { const b = document.querySelector('.endbtn'); b.scrollIntoView({ block: 'center' }); const r = b.getBoundingClientRect(); return [(r.x + r.width / 2) * devicePixelRatio, (r.y + r.height / 2) * devicePixelRatio, innerHeight * devicePixelRatio] });
-  const top = +(adb('dumpsys window windows').match(/statusBars[^\n]*frame=\[0,0\]\[\d+,(\d+)\]/)?.[1] || 0), sleep2 = n => new Promise(r => setTimeout(r, n));
+  const sleep2 = n => new Promise(r => setTimeout(r, n)); await p.evaluate(() => { setTimeout(() => document.querySelector('.endbtn').click(), 9000) });
   await dev.close(); await sleep2(3000); console.log('ECRAN pendant, sans débogueur', awake()); shot('micro');
-  console.log('TAP', at, top, adb(`input tap ${at[0] | 0} ${(at[1] + top) | 0}`)); await sleep2(8000); console.log('ECRAN après, sans débogueur', awake()); shot('apres');
+  await sleep2(16000); console.log('ECRAN après, sans débogueur', awake()); shot('apres');
   const L = JSON.parse(fs.readdirSync(D + '/courses').map(f => fs.readFileSync(D + '/courses/' + f, 'utf8'))[0]); console.log(JSON.stringify(L.recordings)); process.exit(0);
   // envoi
   await p.goto('http://localhost:8000/#/'); await guide(false); await p.click('text=Fichier audio ou vidéo'); await wait(4000);
