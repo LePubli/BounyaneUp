@@ -175,6 +175,7 @@ async function compose(box, { title, kind, word, lines, stats, sections, dirOf, 
  * @returns {Promise<void>} quand la fenêtre d'impression est fermée
  */
 export async function printDoc(doc) {
+  if (/; wv\)/.test(navigator.userAgent)) throw new Error('l’appli Android ne sait pas créer de PDF. Ouvre Rihla dans Chrome.');   // print() y reste sans effet, sans erreur
   document.getElementById('print')?.remove();
   const box = el('div'); box.id = 'print'; document.body.append(box);
   await Promise.all(['400 16px Inter', '700 16px Inter', '400 16px Amiri'].map(f => document.fonts.load(f, f.includes('Amiri') ? 'ق' : 'a'))).catch(() => {});

@@ -298,8 +298,9 @@ mark.hl { background: color-mix(in srgb, var(--h) 15%, transparent); color: colo
 .cvgrid { display: grid; grid-template-columns: minmax(0, 1fr) 20px min(var(--cvside-w, 300px), 45vw); gap: 0; align-items: start; }
 .cvgrid.solo { grid-template-columns: minmax(0, 1fr); }
 .cvgrid .cvmain { min-width: 0; }
-.cvgrid .cvmain .tabs { margin-top: 0; }
-.cvside { position: sticky; top: 8px; display: grid; gap: 12px; }
+/* onglets d'un cours : sur toute la largeur, tous visibles sans défilement (grille de trois colonnes sur téléphone) */
+.ctabs { position: sticky; top: 8px; z-index: 5; } .ctabs .tabs { position: static; flex-wrap: wrap; } .ctabs .tab { padding: 13px 14px; }
+.cvside { position: sticky; top: 72px; display: grid; gap: 12px; }
 .cvside .livestrip { margin: 0; padding: 14px; }
 .cvside .livestrip .lh { flex-wrap: wrap; gap: 6px; }
 .cvside .livestrip .btn { margin-top: 4px; }
@@ -459,6 +460,8 @@ body.resizing { cursor: col-resize; user-select: none; }
   .title-in { font-size: 23px !important; }
   .subjs { grid-template-columns: 1fr; gap: 10px; }
   .cv .tabs { margin-left: 0; margin-right: 0; padding: 0; } .cv .tab { flex: 1 0 auto; padding: 13px 8px; font-size: 14px; } .cv.mv .tab { padding: 13px 3px; font-size: 12.5px; }
+  .ctabs.many { position: static; } .ctabs.many .tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; border: 0; } .ctabs.many .tab { min-height: 44px; padding: 8px 4px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+  .ctabs.many .tabs .tab.on { border: 1px solid var(--sc); border-radius: 12px; background: color-mix(in srgb, var(--sc) 14%, var(--panel)); } .ctabs.many .tab.on::after { display: none; }
   #dock { position: fixed; left: 0; right: 0; bottom: calc(65px + env(safe-area-inset-bottom)); z-index: 34; }
   .docked .wrap { padding-bottom: calc(170px + env(safe-area-inset-bottom)); } .docked .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
   .dockrow { padding: 6px 10px; gap: 6px; } .dockname span { display: none; } .dockname { flex: none; } .dockrow audio { flex: 1; }
@@ -515,11 +518,11 @@ body.resizing { cursor: col-resize; user-select: none; }
 .zel :is(h1, h2, .title-in, .rh-meta) { color: #fff; } .zel .title-in:is(:hover, :focus) { border-bottom-color: #ffffff90; }
 .zel .pill { padding-left: 0; background: none; color: #fff; }
 .zel .btn, .zel .btn.ghost { background: #1b164440; border: 1px solid #ffffff80; color: #fff; box-shadow: none; } .zel .btn:hover:not(:disabled) { background: #1b164470; }
-:root .zel .rh-act .btn.pri { background: #fff; border-color: #fff; color: #4b35b5; } :root .zel .rh-act .btn.pri:hover:not(:disabled) { background: #f1efff; } .zel :is(.btn, .title-in):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+:root .zel :is(.rh-act .btn.pri, .pdfbtn) { background: #fff; border-color: #fff; color: #4b35b5; } :root .zel :is(.rh-act .btn.pri, .pdfbtn):hover:not(:disabled) { background: #f1efff; } .zel :is(.btn, .title-in):focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .zseal { display: grid; place-items: center; width: 192px; height: 192px; margin-right: 20px; border-radius: 50%; background: #1b1644e0; outline: 1.5px solid #f3cf8b; outline-offset: -10px; } .zseal bdi { font: 400 76px/1 Amiri, "Noto Naskh Arabic", serif; color: #f3cf8b; transform: translateY(-4px); }
 .zstrip { flex: none; height: 104px; margin: -18px -20px 6px; } .zstrip::before { background-size: 64px; -webkit-mask-image: linear-gradient(90deg, #00000080 30%, #000); mask-image: linear-gradient(90deg, #00000080 30%, #000); }
 .cv > .zhead { align-items: flex-end; min-height: 132px; margin-bottom: 14px; padding: 22px 26px; border-radius: 20px; } .zhead::before { background-size: 72px; }
-@media (max-width: 900px) { .zseal { display: none; } .zstrip { height: 84px; } .cv > .zhead { min-height: 0; padding: 20px 18px; } }
+@media (max-width: 900px) { .cv > .head > .row .btn { min-height: 44px; padding: 6px 9px; } .cv > .head > .row .pdfbtn { flex: 1 1 auto; font-size: 14px; } .zseal { display: none; } .zstrip { height: 84px; } .cv > .zhead { min-height: 0; padding: 20px 18px; } }
 
 /* Élèves : liens d'un module, création d'un compte ; onglet E-mails */
 .linkadd { margin-top: 10px; } .mrow .linkadd { flex-wrap: wrap; } .linkname { display: block; margin-top: 14px; font-size: .9rem; } .linkname + .linkbox { margin-top: 6px; }

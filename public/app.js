@@ -172,7 +172,7 @@ const courses = new Map();      // id -> cours (sans transcription)
 const tx = new Map();           // id -> transcription complète
 const dirty = new Set();
 const progress = new Map();     // id du cours -> { enregistrement: secondes transcrites }, envoyé avec le texte
-let route = { name: 'home' }, tab = 'atelier', focusOn = '';   // tab : 'resume' (Comprendre), 'fiches' (Réviser) ou 'atelier' (Source) ; focusOn : partie de la page à montrer
+let route = { name: 'home' }, tab = 'atelier', focusOn = '';   // tab : clé de COURSE_TABS ; focusOn : partie de la page à montrer
 let quiz = null, rv = null, gsel = null, showCourseNodes = true, gmode = (() => { try { return localStorage.getItem('cs-graph') === 'progress' ? 'progress' : 'family'; } catch { return 'family'; } })();
 const prevStage = new Map();
 
@@ -205,8 +205,8 @@ const sorted = () => [...courses.values()].sort((a, b) => b.created - a.created)
 const cur = () => route.name === 'course' ? courses.get(route.id) : null;
 
 /* ============================== routage ============================== */
-const COURSE_TABS = [['resume', 'Comprendre'], ['fiches', 'Réviser'], ['atelier', 'Source']];
-const TAB_PART = { mindmap: 'resume', quiz: 'fiches', notes: 'atelier', supports: 'atelier', proposals: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/quiz ouvre Réviser au quiz
+const COURSE_TABS = [['resume', 'Résumé'], ['points', 'Points clés'], ['chapitres', 'Chapitres'], ['mindmap', 'Carte'], ['notions', 'Notions'], ['pratique', 'Pratique'], ['fiches', 'Fiches'], ['quiz', 'Quiz'], ['atelier', 'Source']];
+const TAB_PART = { notes: 'atelier', supports: 'atelier', proposals: 'atelier' };   // liens vers une partie d'un onglet : #/c/<id>/notes ouvre Source aux notes
 const MODULE_TABS = [['cours', 'Cours'], ['prochain', 'Prochain cours'], ['synthese', 'Synthèse'], ['examen', 'Examen et glossaire']];
 const ACCOUNT_TABS = [['profil', 'Profil'], ['securite', 'Sécurité'], ['preferences', 'Préférences'], ['ia', 'IA'], ['emails', 'E-mails'], ['sauvegardes', 'Sauvegardes']];
 const accountTabs = () => isGuest() ? ACCOUNT_TABS.slice(2, 3) : isStudent() ? ACCOUNT_TABS.slice(0, 3) : ACCOUNT_TABS;
@@ -1152,13 +1152,17 @@ function viewCourse(c) {
   const editBtn = h('button', { class: 'btn sm', onclick: () => { editFor = editFor === c.id ? '' : c.id; const o = editFor === c.id; pills.hidden = o; meta2.hidden = !o; editBtn.textContent = o ? 'Terminé' : 'Modifier'; if (!o) renderMain(); } }, open ? 'Terminé' : 'Modifier');
   const head = h('div', { class: 'head' },
     h('div', { class: 'grow' }, isStudent() ? h('h1', { class: 'page', dir: 'auto' }, c.title) : titleBox(c)),
-    h('div', { class: 'row' }, isStudent() ? null : editBtn, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe')));
-    const content = tab === 'atelier' ? (isStudent() ? readSource(c) : viewSource(c))
+    h('div', { class: 'row' }, c.analysis ? pdfBtn('le livret du cours', () => printCourse(c)) : null, isStudent() ? null : editBtn, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe')));
+  // sans analyse, seuls Résumé et Source ont un contenu ; un élève ne voit pas les onglets sans contenu pour lui
+  const tabs = COURSE_TABS.filter(([k]) => ['resume', 'atelier'].includes(k) || (c.analysis && !(isStudent() && ((k === 'chapitres' && !arr(c.chapters).length) || (k === 'pratique' && !arr(c.actions).length)))));
+  const at = tabs.some(([k]) => k === tab) ? tab : 'resume';
+  const content = at === 'atelier' ? (isStudent() ? readSource(c) : viewSource(c))
     : !c.analysis ? h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? aiName() + ' y travaille…' : 'Ajoute le son, le texte, un support ou tes notes dans « Source », puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => go('#/c/' + c.id + '/atelier') }, 'Ouvrir la source'))
-    : tab === 'fiches' ? tabReviser(c) : tabComprendre(c);
+    : h('div', {}, isBusy(c) ? statusBanner(c) : null, COURSE_PARTS[at](c));
   const side = courseAside(c);
-  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2, h('div', { class: 'cvgrid' + (side ? '' : ' solo') },
-    h('div', { class: 'cvmain' }, tabBar(COURSE_TABS, tab, k => '#/c/' + c.id + '/' + k, { fiches: arr(c.cards).length }), content), side ? resizer('cvside-w', () => side) : null, side));
+  return h('div', { class: 'cv', style: '--sc:' + subjColor(c.subject) }, head, pills, meta2,
+    h('div', { class: 'ctabs' + (tabs.length > 2 ? ' many' : '') }, tabBar(tabs, at, k => '#/c/' + c.id + '/' + k, { fiches: arr(c.cards).length })),
+    h('div', { class: 'cvgrid' + (side ? '' : ' solo') }, h('div', { class: 'cvmain' }, content), side ? resizer('cvside-w', () => side) : null, side));
 }
 
 /* ============================== supports du professeur et notes (PDF, photos) ============================== */
@@ -1405,6 +1409,8 @@ function printInfo(c) {
 const printCourse = c => printing(booklets.course(c, printInfo(c)));
 const printCards = c => printing(booklets.fiches(c, printInfo(c)));
 const moduleInfo = mo => ({ subject: subjectOf(mo.subjectId)?.name });
+// bouton de l'en-tête d'un cours ou d'un module, visible dans tous les onglets
+const pdfBtn = (what, onclick) => h('button', { class: 'btn sm pri pdfbtn', 'aria-label': 'Télécharger ' + what + ' en PDF', onclick }, icon('down', 16), 'Télécharger le PDF');
 const printModule = mo => printing(booklets.module(mo, modCourses(mo).filter(c => c.analysis), moduleInfo(mo)));
 const moduleBook = createModuleBook({ h, icon, api, flash, showModal, booklets, readable, isSupport, moduleInfo, coursesOf: mo => modCourses(mo), info: printInfo, isOwner: () => !isStudent(),
   authorOf: n => meta.students.find(s => s.id === n.studentId)?.name || '',
@@ -1619,12 +1625,11 @@ function viewModule(mo) {
   const acts = h('div', { class: 'row modacts' },
     isStudent() ? null : [h('button', { class: 'btn' + (sy ? '' : ' pri'), disabled: working || !done.length, onclick: () => call('synthesize') }, icon('spark', 18), sy ? 'Mettre à jour la synthèse' : 'Générer la synthèse'),
     mo.closed ? h('button', { class: 'btn', onclick: () => call('reopen') }, icon('folder', 18), 'Rouvrir le module') : h('button', { class: 'btn closebtn', disabled: working || !done.length, onclick: closeIt }, icon('lock', 18), 'Clôturer le module')],
-    isStudent() && !mo.book ? h('button', { class: 'btn ghost', disabled: !done.length, onclick: () => printModule(mo) }, icon('down', 18), 'Livret du module (PDF)')
-      : h('button', { class: 'btn' + (closedFinal ? ' pri' : ' ghost'), disabled: !done.length, onclick: () => moduleBook.open(mo) }, icon('down', 18), closedFinal ? 'Télécharger le livre du module' : 'Livre du module (PDF)'),
     sy ? h('button', { class: 'btn ghost', onclick: () => download(mo.name + ' - synthèse.md', mdOfModule(mo), 'text/markdown') }, icon('down', 18), 'Synthèse (.md)') : null);
   const open = editFor === mo.id;
   const head = h('div', { class: 'head zel zhead', style: zellige(mo) }, h('div', { class: 'grow' }, isStudent() ? h('h1', { class: 'page', dir: 'auto' }, mo.name) : title),
-    h('div', { class: 'row' }, isStudent() ? null : h('button', { class: 'btn sm', onclick: () => { editFor = open ? '' : mo.id; renderMain(); } }, open ? 'Terminé' : 'Modifier'),
+    h('div', { class: 'row' }, !done.length ? null : isStudent() && !mo.book ? pdfBtn('le livret du module', () => printModule(mo)) : pdfBtn('le livre du module', () => moduleBook.open(mo)),
+      isStudent() ? null : h('button', { class: 'btn sm', onclick: () => { editFor = open ? '' : mo.id; renderMain(); } }, open ? 'Terminé' : 'Modifier'),
       h('button', { class: 'btn sm ghost', disabled: !done.length, onclick: () => go('#/graph/module/' + mo.id) }, icon('graph', 16), 'Graphe')));
   const supports = list.flatMap(c => supportsOf(c).map(n => ({ c, n }))), next = classOf(mo), pill = (ic, x, cls = '') => h('span', { class: 'cpill ' + cls }, ic ? icon(ic, 14) : null, x);
   const info = open ? h('div', { class: 'metarow editrow' }, subjSel, delBtn)
@@ -1965,28 +1970,26 @@ function practiceHome(list) {
   return h('section', { class: 'panel', id: 'practice', style: 'margin-top:18px' }, h('div', { class: 'ph' }, h('div', {}, h('h3', {}, 'À mettre en pratique cette semaine'), h('small', {}, 'Coche chaque jour où tu l’as fait'))), list.flatMap(c => c.actions.map(a => actionRow(c, a, c.title))));
 }
 
-function tabComprendre(c) {
-  const a = c.analysis;
-  return h('div', {}, isBusy(c) ? statusBanner(c) : null,
+/* Contenu de chaque onglet d'un cours analysé ; l'onglet Source a ses propres vues. */
+const COURSE_PARTS = {
+  resume: c => { const a = c.analysis; return [
     h('div', { class: 'card' }, h('h2', {}, 'Résumé'), h('div', { class: 'summary', dir: 'auto' }, rich(a.summary, richNames(a))), h('p', { class: 'mute small', style: 'margin:14px 0 0' }, 'Préparé par une IA à partir du cours : elle peut se tromper. En cas de doute, demande à ton professeur.')),
     supportsOf(c).length ? h('div', { class: 'card' }, h('h2', {}, 'Supports du professeur'), supportLinks(supportsOf(c).map(n => ({ c, n })))) : null,
-    chaptersCard(c),
-    h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, a.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(a), 2)))))),
-    h('div', { class: 'card', id: 'sec-mindmap' }, h('h2', {}, 'Carte mentale'), mindmap(c)),
-    h('div', { class: 'card ccard' }, h('h2', {}, 'Notions du cours'), a.concepts.length ? a.concepts.map(k => h('div', { class: 'concept', dir: 'auto' }, h('b', {}, k.name), k.def ? ' — ' + k.def : '', k.links.length ? h('div', {}, k.links.map(l => h('span', { class: 'tag' }, (l.rel ? l.rel + ' → ' : '→ ') + l.to))) : null)) : h('span', { class: 'mute' }, 'Aucune notion extraite.')),
-    practiceCard(c),
-    h('div', { class: 'row' },
-      h('button', { class: 'btn', onclick: () => printCourse(c) }, icon('down'), 'Livret du cours (PDF)'),
-      h('button', { class: 'btn', onclick: () => download(c.title + '.md', mdOf(c), 'text/markdown') }, icon('down'), 'Notes Obsidian (.md)'),
-      h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)')));
-}
+    h('div', { class: 'row' }, h('button', { class: 'btn', onclick: () => download(c.title + '.md', mdOf(c), 'text/markdown') }, icon('down'), 'Notes Obsidian (.md)'))]; },
+  points: c => h('div', { class: 'card' }, h('h2', {}, 'Points clés'), h('ul', { class: 'kp', dir: 'auto' }, c.analysis.keyPoints.map(k => h('li', {}, h('span', {}, inline(k, richNames(c.analysis), 2)))))),
+  chapitres: c => chaptersCard(c) || h('div', { class: 'card empty' }, h('p', {}, 'Les chapitres arrivent dès la fin de l’analyse.')),
+  mindmap: c => h('div', { class: 'card' }, h('h2', {}, 'Carte mentale'), mindmap(c)),
+  notions: c => h('div', { class: 'card ccard' }, h('h2', {}, 'Notions du cours'), c.analysis.concepts.length ? c.analysis.concepts.map(k => h('div', { class: 'concept', dir: 'auto' }, h('b', {}, k.name), k.def ? ' — ' + k.def : '', k.links.length ? h('div', {}, k.links.map(l => h('span', { class: 'tag' }, (l.rel ? l.rel + ' → ' : '→ ') + l.to))) : null)) : h('span', { class: 'mute' }, 'Aucune notion extraite.')),
+  pratique: practiceCard,
+  fiches: tabFiches,
+  quiz: tabQuiz
+};
 let allCards = '';                         // cours dont toutes les fiches sont affichées
-function tabReviser(c) {
+function tabFiches(c) {
   const due = dueList(c.id).length, list = arr(c.cards), shown = allCards === c.id ? list : list.slice(0, 6);
-  return h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Fiches'), h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', disabled: !list.length, onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + list.length + ')'), h('button', { class: 'btn', onclick: () => printCards(c) }, icon('down'), 'Fiches en PDF'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
+  return h('div', {}, h('div', { class: 'card' }, h('h2', {}, 'Fiches'), h('div', { class: 'row', style: 'margin-bottom:16px' }, h('button', { class: 'btn pri', disabled: !list.length, onclick: () => { startReview(c.id, true); go('#/review'); } }, icon('cards'), 'Réviser ces fiches (' + list.length + ')'), h('button', { class: 'btn', onclick: () => printCards(c) }, icon('down'), 'Fiches en PDF'), h('button', { class: 'btn', onclick: () => download(c.title + ' - fiches Anki.txt', ankiOf(c)) }, icon('down'), 'Fiches Anki (.txt)'), h('span', { class: 'mute small' }, due + ' à revoir aujourd’hui · touche une fiche pour la retourner')),
       h('div', { class: 'fcs' }, shown.map(f => { const el = h('button', { class: 'fc', onclick: () => el.classList.toggle('flip') }, h('div', {}, h('div', { class: 'f', dir: 'auto' }, f.q), h('div', { class: 'b', dir: 'auto' }, f.a))); return el; })),
-      shown.length < list.length ? h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => { allCards = c.id; renderMain(); } }, 'Voir les ' + list.length + ' fiches') : null),
-    h('div', { id: 'sec-quiz' }, h('div', { class: 'dsec' }, h('h3', {}, 'Quiz')), tabQuiz(c)));
+      shown.length < list.length ? h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => { allCards = c.id; renderMain(); } }, 'Voir les ' + list.length + ' fiches') : null));
 }
 function tabQuiz(c) {
   const qs = c.analysis.quiz;
