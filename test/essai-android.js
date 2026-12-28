@@ -29,6 +29,7 @@ setTimeout(() => { console.log('TROP LONG'); process.exit(1) }, 400000);
   // téléchargement
   await p.goto('http://localhost:8000/#/c/' + r.c + '/atelier'); const a = p.locator('a:has-text("Télécharger le son")').first(); await a.scrollIntoViewIfNeeded(); shot('bouton'); await a.click(); await wait(1500); shot('telechargement'); await wait(6000);
   console.log('DOSSIER', adb('ls -la /sdcard/Download')); const got = adb('cat /sdcard/Download/*.ogg | md5sum'), want = sh(`md5sum < ${D}/audio/${r.c}/${r.id}.ogg`); console.log(got.trim(), want.trim(), got.slice(0, 32) === want.slice(0, 32) ? 'IDENTIQUE' : 'DIFFERENT');
+  console.log('PAGE', p.url(), await p.locator('main').innerText().then(t => t.slice(0, 200).replace(/\n/g, ' '))); await p.goto('http://localhost:8000/#/'); await p.goto('http://localhost:8000/#/c/' + r.c + '/atelier'); await wait(1500);
   await p.locator('button:has-text("Exporter le texte")').first().evaluate(b => b.click()); await wait(300); console.log('TEXTE', await p.textContent('#toast'));
   process.exit(0);
 })().catch(e => { console.log(e); sh('adb exec-out screencap -p > /tmp/e/erreur.png'); console.log(sh('adb logcat -d -t 150')); process.exit(1) });
