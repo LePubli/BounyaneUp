@@ -1130,8 +1130,8 @@ function viewCourse(c) {
   const head = h('div', { class: 'head' },
     h('div', { class: 'grow' }, isStudent() ? h('h1', { class: 'page', dir: 'auto' }, c.title) : titleBox(c)),
     h('div', { class: 'row' }, c.analysis ? pdfBtn('le livret du cours', () => printCourse(c)) : null, isStudent() ? null : editBtn, h('button', { class: 'btn sm ghost', disabled: !c.analysis, onclick: () => go('#/graph/course/' + c.id) }, icon('graph', 16), 'Graphe')));
-  // sans analyse, seuls Résumé et Source ont un contenu ; un élève ne voit pas l'onglet d'un cours sans chapitres
-  const tabs = COURSE_TABS.filter(([k]) => ['resume', 'atelier'].includes(k) || (c.analysis && (k !== 'chapitres' || !isStudent() || arr(c.chapters).length)));
+  // sans analyse, seuls Résumé et Source ont un contenu ; un élève ne voit pas les onglets sans contenu pour lui
+  const tabs = COURSE_TABS.filter(([k]) => ['resume', 'atelier'].includes(k) || (c.analysis && !(isStudent() && ((k === 'chapitres' && !arr(c.chapters).length) || (k === 'pratique' && !arr(c.actions).length)))));
   const at = tabs.some(([k]) => k === tab) ? tab : 'resume';
   const content = at === 'atelier' ? (isStudent() ? readSource(c) : viewSource(c))
     : !c.analysis ? h('div', { class: 'card empty' }, h('h2', {}, 'Pas encore d’analyse'), h('p', {}, isBusy(c) ? aiName() + ' y travaille…' : 'Ajoute le son, le texte, un support ou tes notes dans « Source », puis lance l’analyse.'), h('button', { class: 'btn pri', onclick: () => go('#/c/' + c.id + '/atelier') }, 'Ouvrir la source'))
