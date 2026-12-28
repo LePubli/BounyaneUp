@@ -14,7 +14,7 @@ setTimeout(() => { console.log('TROP LONG'); process.exit(1) }, 400000);
   const recs = () => p.evaluate(async () => { const l = await (await fetch('/api/courses')).json(); return (l.courses || l).flatMap(c => (c.recordings || []).map(r => ({ c: c.id, ...r }))).sort((a, b) => b.created - a.created) });
   const shot = n => sh(`adb exec-out screencap -p > /tmp/e/${n}.png`);
   const guide = async first => { await p.click('.bn.plus'); await wait(600); if (first) { await p.fill('input[placeholder="ex. Qana’a"]', 'M'); await p.fill('input[placeholder="ex. Spiritualité"]', 'S') } await p.click('#modal button:has-text("Continuer")'); await wait(500) };
-  const awake = () => /KEEP_SCREEN_ON/.test(adb('dumpsys window windows').split('Window #').filter(w => w.includes(PKG)).join(''));
+  const awake = () => { const d = adb('dumpsys window windows').split(/Window #\d+ /).find(w => w.includes(PKG + '/' + PKG)) || ''; return /\bfl=[^\n]*KEEP_SCREEN_ON/.test(d) + ' [' + (d.match(/fl=.*/)?.[0] || d.slice(0, 200)).slice(0, 160) + ']' };
   // micro
   console.log('ECRAN avant', awake());
   await guide(true); await p.click('text=Cours en salle ou dictée'); await p.waitForSelector('#timer', { timeout: 15000 }).catch(async () => console.log('PAS DE MICRO', await p.textContent('#toast')));
@@ -29,6 +29,6 @@ setTimeout(() => { console.log('TROP LONG'); process.exit(1) }, 400000);
   // téléchargement
   await p.goto('http://localhost:8000/#/c/' + r.c + '/atelier'); const a = p.locator('a:has-text("Télécharger le son")').first(); await a.scrollIntoViewIfNeeded(); shot('bouton'); await a.click(); await wait(1500); shot('telechargement'); await wait(6000);
   console.log('DOSSIER', adb('ls -la /sdcard/Download')); const got = adb('cat /sdcard/Download/*.ogg | md5sum'), want = sh(`md5sum < ${D}/audio/${r.c}/${r.id}.ogg`); console.log(got.trim(), want.trim(), got.slice(0, 32) === want.slice(0, 32) ? 'IDENTIQUE' : 'DIFFERENT');
-  await p.click('text=Exporter le texte'); await wait(300); console.log('TEXTE', await p.textContent('#toast'));
+  await p.locator('button:has-text("Exporter le texte")').first().evaluate(b => b.click()); await wait(300); console.log('TEXTE', await p.textContent('#toast'));
   process.exit(0);
 })().catch(e => { console.log(e); sh('adb exec-out screencap -p > /tmp/e/erreur.png'); console.log(sh('adb logcat -d -t 150')); process.exit(1) });
