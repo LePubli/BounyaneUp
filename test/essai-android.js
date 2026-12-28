@@ -16,10 +16,11 @@ setTimeout(() => { console.log('TROP LONG'); process.exit(1) }, 400000);
   const guide = async first => { await p.click('.bn.plus'); await wait(600); if (first) { await p.fill('input[placeholder="ex. Qana’a"]', 'M'); await p.fill('input[placeholder="ex. Spiritualité"]', 'S') } await p.click('#modal button:has-text("Continuer")'); await wait(500) };
   const awake = () => { const d = adb('dumpsys window windows').split(/Window #\d+ /).find(w => w.includes(PKG + '/' + PKG)) || ''; return /\bfl=[^\n]*KEEP_SCREEN_ON/.test(d) + ' [' + (d.match(/fl=.*/)?.[0] || d.slice(0, 200)).slice(0, 160) + ']' };
   // micro
+  await p.evaluate(() => { window.__a = []; const f = Capacitor.nativePromise; Capacitor.nativePromise = (...a) => { const r = f(...a); r.then(() => __a.push(a[2]), e => __a.push(String(e))); return r } });
   console.log('ECRAN avant', awake());
   await guide(true); await p.click('text=Cours en salle ou dictée'); await p.waitForSelector('#timer', { timeout: 15000 }).catch(async () => console.log('PAS DE MICRO', await p.textContent('#toast')));
   await wait(12000); console.log('MICRO', await p.textContent('#audchip'), 'ECRAN pendant', awake()); shot('micro');
-  await p.click('text=Terminer le cours'); await wait(5000); console.log('ECRAN après', awake(), JSON.stringify((await recs())[0]));
+  await p.click('text=Terminer le cours'); for (const n of [3, 4, 8]) { await wait(n * 1000); console.log('ECRAN après', n, awake(), await p.evaluate(() => [document.querySelector('.airstate')?.textContent, JSON.stringify(window.__a)].join(' '))) } console.log( JSON.stringify((await recs())[0]));
   // envoi
   await p.goto('http://localhost:8000/#/'); await guide(false); await p.click('text=Fichier audio ou vidéo'); await wait(4000);
   console.log('SELECTEUR', adb('dumpsys activity activities').match(/topResumedActivity.*/)?.[0]); shot('selecteur'); adb('input keyevent 4'); await wait(1500);
@@ -27,7 +28,7 @@ setTimeout(() => { console.log('TROP LONG'); process.exit(1) }, 400000);
   let last = '', mem = 0; for (;;) { await wait(1500); const x = await p.evaluate(() => [document.querySelector('#impeta')?.textContent, document.querySelector('#toast:not([hidden])')?.textContent].join('|')); const k = x.replace(/[\d:]+/g, '#'); if (k !== last) { console.log(' ', ((Date.now() - t) / 1000 | 0) + 's', x); last = k } for (const m of adb('ps -A -o RSS,NAME').matchAll(/(\d+)\s+\S*sandboxed_process\S*/g)) mem = Math.max(mem, m[1] / 1024 | 0); if (Date.now() - t > 4000 && !await p.$('#impeta')) break }
   const r = (await recs())[0]; console.log('ENVOI', JSON.stringify(r), 'pic Mo', mem);
   // téléchargement
-  await p.goto('http://localhost:8000/#/c/' + r.c + '/atelier'); const a = p.locator('a:has-text("Télécharger le son")').first(); await a.scrollIntoViewIfNeeded(); shot('bouton'); await a.click(); await wait(1500); shot('telechargement'); await wait(6000);
+  await p.goto('http://localhost:8000/#/c/' + r.c + '/atelier'); const a = p.locator('a:has-text("Télécharger le son")').first(); await wait(5000); await a.evaluate(b => b.click()); await wait(1500); shot('telechargement'); await wait(6000);
   console.log('DOSSIER', adb('ls -la /sdcard/Download')); const got = adb('cat /sdcard/Download/*.ogg | md5sum'), want = sh(`md5sum < ${D}/audio/${r.c}/${r.id}.ogg`); console.log(got.trim(), want.trim(), got.slice(0, 32) === want.slice(0, 32) ? 'IDENTIQUE' : 'DIFFERENT');
   console.log('PAGE', p.url(), await p.locator('main').innerText().then(t => t.slice(0, 200).replace(/\n/g, ' '))); await p.goto('http://localhost:8000/#/'); await p.goto('http://localhost:8000/#/c/' + r.c + '/atelier'); await wait(1500);
   await p.locator('button:has-text("Exporter le texte")').first().evaluate(b => b.click()); await wait(300); console.log('TEXTE', await p.textContent('#toast'));
