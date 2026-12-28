@@ -234,7 +234,10 @@ Les liens des e-mails reprennent l'adresse de l'appli au moment de la connexion 
 - **Pendant le cours**, la pastille « Audio sauvegardé » confirme que le son arrive sur le serveur. Si le réseau coupe, le son attend dans l'onglet et part dès le retour de la connexion.
 - **Onglet fermé, PC trop lent ou Whisper en panne** : rouvre le cours et clique sur **Reprendre**. La transcription repart de là où elle s'était arrêtée. Après une coupure brutale, attends environ une minute avant que le bouton apparaisse.
 - **Réécouter** : chaque passage commence par son heure, par exemple `[12:34]`. Dans l'onglet « Source », « Réécouter » lance le son à cet endroit. Garde les repères quand tu corriges le texte ; ils sont ignorés par l'analyse et le compte de mots.
-- **Mes enregistrements** (dans « Mes matières ») : écouter, télécharger (`.ogg`, lisible avec VLC, Chrome ou Edge) ou supprimer le son en gardant le texte.
+- **Télécharger le son** : bouton dans l'onglet « Source » du cours, ou dans « Mes enregistrements ». Le fichier est un `.ogg`, lisible avec VLC, Chrome ou Edge. Dans l'appli Android, il arrive dans le dossier « Téléchargements » du téléphone.
+- **Mes enregistrements** (dans « Mes matières ») : écouter, télécharger ou supprimer le son en gardant le texte.
+- **Importer un fichier** : le son est lu par petits morceaux et envoyé sur ton serveur, puis transcrit. Dès que « Transcription » s'affiche, tu peux fermer la page et cliquer sur « Reprendre » plus tard, même sur un autre appareil.
+- **Au micro sur un téléphone** : garde Rihla au premier plan. L'écran reste allumé tout seul, car Android coupe le micro d'une appli passée en arrière-plan. Si le téléphone transcrit trop lentement (10 minutes de retard), le texte s'arrête, le son continue d'être sauvegardé, et la suite est transcrite à la fin.
 - **Place** : environ 15 Mo par heure, dans `/data/audio/<cours>/`. Supprimer un cours supprime aussi son audio.
 
 Préviens ton professeur et demande son accord avant d'enregistrer.
@@ -242,6 +245,16 @@ Préviens ton professeur et demande son accord avant d'enregistrer.
 **Limites** : il faut Chrome ou Edge à jour ; sinon la transcription marche, mais « Audio non sauvegardé » s'affiche. Fermer l'onglet pendant une coupure réseau perd le son pas encore envoyé (la page te prévient). Les cours faits avant cette version n'ont pas d'audio.
 
 **Choix technique** : Opus dans un fichier Ogg écrit au fil de l'eau (`public/recorder.js`, `public/ogg.js`, `server/audio.js`), plutôt que `MediaRecorder` en WebM. Un WebM en cours d'écriture ne permet pas de relire un extrait seul, ce dont la reprise a besoin, et `ffmpeg` alourdirait le serveur.
+
+**Choix technique** : à l'import, `public/decode.js` lit le fichier au fil de l'eau avec [Mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.8 (licence MPL-2.0, copie non modifiée dans `public/vendor/`, chargée seulement à l'import) et WebCodecs. `decodeAudioData` décompresse tout d'un coup : pour une heure de MP3 stéréo, la page montait à 2,5 Go de mémoire, contre environ 400 Mo maintenant. Il ne sert plus que pour les formats que WebCodecs ne lit pas.
+
+## Appli Android
+
+`mobile/` ne contient que ce qui est propre à Rihla ; `.github/workflows/android.yml` crée le projet Android avec Capacitor, y copie `mobile/res/` et `mobile/android-src/`, puis construit l'APK. Sur une pull request, l'APK est construit sans être publié.
+
+- `RihlaPlugin.java` confie les téléchargements à Android (une WebView les ignore) et garde l'écran allumé pendant un enregistrement. Côté page : `public/native.js`.
+- Une appli installée avant ce module affiche un message au lieu de télécharger : il faut la réinstaller depuis « Mon compte », dans Chrome.
+- Limite : les exports de texte (transcription, Anki, Obsidian) et l'impression restent à faire dans le navigateur.
 
 ## Développement
 
@@ -258,6 +271,7 @@ npm test                                                                        
 |---|---|
 | Audio non sauvegardé | Survole la pastille pour voir la raison : navigateur trop ancien, serveur injoignable… |
 | Le disque du serveur est plein | Supprime d'anciens sons dans « Mes enregistrements » : l'envoi reprend tout seul. |
+| Cette version de l'application ne sait pas télécharger | Dans Chrome, ouvre Rihla puis « Mon compte », désinstalle l'ancienne appli et installe la nouvelle. |
 | Transcription incomplète | Clique sur « Reprendre ». Sur un PC lent, choisis le modèle « Rapide ». |
 | Le serveur d'envoi ne répond pas | Ton hébergeur bloque peut-être le port : essaie 587 au lieu de 465 avec « Autre boîte », ou demande-lui de l'ouvrir. |
 | Envoi refusé derrière un proxy | Autorise des requêtes d'au moins 4 Mo (`client_max_body_size 4m;` avec Nginx). |
