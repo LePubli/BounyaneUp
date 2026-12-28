@@ -5,7 +5,7 @@ setTimeout(() => { console.log('TROP LONG'); process.exit(1) }, 400000);
   fs.writeFileSync(R + '/public/asr-worker.js', `onmessage=({data})=>{if(data.type==='load')postMessage({type:'ready',device:'wasm'});else setTimeout(()=>postMessage({type:'result',id:data.id,text:'Le professeur explique la patience et le contentement '+data.id}),20)}`);
   const srv = spawn('node', ['server/server.js'], { cwd: R, env: { ...process.env, PORT: 8000, DATA_DIR: D, HOME: D + '/home', APP_PASSWORD: 'essai', CLAUDE_BIN: 'node ' + R + '/test/fake-claude.js' } });
   await new Promise(r => srv.stdout.once('data', r));
-  sh('adb reverse tcp:8000 tcp:8000'); console.log(sh('adb install -g cours-studio.apk'));
+  await wait(45000); sh('adb reverse tcp:8000 tcp:8000'); console.log(sh('adb install -g cours-studio.apk'));
   const [dev] = await _android.devices(); adb('am start -n ' + PKG + '/.MainActivity');
   const wv = await dev.webView({ pkg: PKG }), p = await wv.page(); p.on('console', m => m.type() === 'error' && console.log('CON', m.text())); p.on('pageerror', e => console.log('ERR', e.message));
   await p.waitForSelector('#login:not([hidden])', { timeout: 60000 });
