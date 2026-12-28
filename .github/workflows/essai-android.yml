@@ -1,0 +1,38 @@
+name: Essai Android (temporaire)
+on:
+  push:
+    branches: [claude/project-thread-pa0yk4]
+jobs:
+  essai:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Construire l'APK avec les étapes de android.yml, vers un serveur local
+        run: |
+          sed -i 's#https://cours.le-publicitaire.fr#http://localhost:8000#; s#"cleartext": false#"cleartext": true#' mobile/capacitor.config.json
+          python3 - <<'P'
+          import yaml,subprocess
+          w=yaml.safe_load(open('.github/workflows/android.yml'))
+          for s in w['jobs']['apk']['steps']:
+              if 'run' in s and 'if' not in s: print('##',s['name'],flush=True); subprocess.run(['bash','-e','-c',s['run']],cwd=s.get('working-directory','.'),check=True)
+          P
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq ffmpeg
+          mkdir -p /tmp/e && cd /tmp/e && npm init -y >/dev/null && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm i playwright@1.56
+          ffmpeg -v error -y -f lavfi -i "sine=440:d=1800:r=44100" -ac 2 -b:a 96k son.m4a
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          script: cp test/essai-android.js /tmp/e/ && node /tmp/e/essai-android.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: essai, path: /tmp/e/*.png }
